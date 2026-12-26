@@ -1,4 +1,4 @@
-﻿param([switch]$Check)
+﻿param([switch]$Check, [switch]$SkipBuild)
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()
@@ -23,9 +23,15 @@ try {
     $compiler = Join-Path $projectRoot 'node_modules\typescript\bin\tsc'
     if (-not (Test-Path -LiteralPath $compiler)) { throw '项目依赖尚未安装。请先在项目目录运行 pnpm install --frozen-lockfile。' }
 
-    Write-Host "正在编译项目（Node.js $nodeVersion）..."
-    & $nodePath $compiler
-    if ($LASTEXITCODE -ne 0) { throw '编译失败，请查看上方错误。' }
+    if (-not $SkipBuild) {
+        Write-Host "正在编译项目（Node.js $nodeVersion）..."
+        & $nodePath $compiler
+        if ($LASTEXITCODE -ne 0) { throw '编译失败，请查看上方错误。' }
+    } elseif (-not (Test-Path -LiteralPath (Join-Path $projectRoot 'dist\examples\companion.js'))) {
+        Write-Host "未找到编译产物，正在编译项目（Node.js $nodeVersion）..."
+        & $nodePath $compiler
+        if ($LASTEXITCODE -ne 0) { throw '编译失败，请查看上方错误。' }
+    }
     if ($Check) { Write-Host '启动环境检查通过；未连接服务器。'; exit 0 }
 
     $configPath = Join-Path $projectRoot '.companion.local.json'

@@ -1,5 +1,5 @@
-import { ActionError } from './executor.js';
-import { DEFAULT_SKILLS } from './builtin-skills.js';
+import { ActionError, abortReason } from './executor.js';
+import { createCompanionSkills } from './companion-skills.js';
 import {
   SkillRunner,
   createSkillContext,
@@ -57,7 +57,7 @@ export class ActionController implements ControllerPort {
 
   constructor(
     private readonly actions: ActionPort,
-    readonly skills: SkillRegistry = DEFAULT_SKILLS,
+    readonly skills: SkillRegistry = createCompanionSkills(),
   ) {
     this.runner = new SkillRunner(skills);
   }
@@ -100,8 +100,9 @@ export class ActionController implements ControllerPort {
       });
     }
     if (command.signal?.aborted) {
-      return this.result(command, 'cancelled', [], {
-        error: { code: 'CANCELLED', message: '请求已经取消' },
+      const reason = abortReason(command.signal, '请求已经取消');
+      return this.result(command, reason.code === 'TIMEOUT' ? 'timeout' : 'cancelled', [], {
+        error: { code: reason.code, message: reason.message },
       });
     }
 
@@ -112,8 +113,9 @@ export class ActionController implements ControllerPort {
     let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
 
     const externalAbort = () => {
-      abort.abort(new ActionError('CANCELLED', '调用方取消'));
-      this.actions.stop('调用方取消');
+      const reason = abortReason(command.signal!);
+      abort.abort(reason);
+      this.actions.stop(reason.message);
     };
     command.signal?.addEventListener('abort', externalAbort, { once: true });
     if (command.deadline !== undefined) {
@@ -135,6 +137,7 @@ export class ActionController implements ControllerPort {
       if (command.step.skill) {
         const context = createSkillContext(this.actions, {
           signal: abort.signal,
+          ...(command.step.operationPolicy ? { operationPolicy: command.step.operationPolicy } : {}),
           ...(command.deadline !== undefined ? { deadline: command.deadline } : {}),
         });
         const skillResult = await this.runner.run(
@@ -150,6 +153,7 @@ export class ActionController implements ControllerPort {
           ...(skillResult.output && typeof skillResult.output === 'object'
             ? skillResult.output as Record<string, unknown>
             : {}),
+          skillId: command.step.skill.id,
           output: skillResult.output,
           progress: skillResult.progress,
           partialEffects: skillResult.partialEffects,
@@ -165,7 +169,7 @@ export class ActionController implements ControllerPort {
             });
           }
         }
-        const evidence = status === 'ok' ? 'step_verified' : this.skillEvidence(skillResult);
+        const evidence = status === 'ok' && command.step.postconditions?.length ? 'step_verified' : this.skillEvidence(skillResult);
         return this.result(command, status, actionResults, {
           ...(evidence ? { evidence } : {}),
           data: skillData,
@@ -176,9 +180,10 @@ export class ActionController implements ControllerPort {
 
       for (const action of command.step.actions) {
         if (abort.signal.aborted) {
-          return this.result(command, 'cancelled', partialEffects, {
+          const reason = abortReason(abort.signal);
+          return this.result(command, reason.code === 'TIMEOUT' ? 'timeout' : 'cancelled', partialEffects, {
             evidence,
-            error: { code: 'CANCELLED', message: '步骤已取消' },
+            error: { code: reason.code, message: reason.message },
           });
         }
         if (command.deadline !== undefined && Date.now() >= command.deadline) {
@@ -206,9 +211,10 @@ export class ActionController implements ControllerPort {
       }
 
       if (abort.signal.aborted) {
-        return this.result(command, 'cancelled', partialEffects, {
+        const reason = abortReason(abort.signal);
+        return this.result(command, reason.code === 'TIMEOUT' ? 'timeout' : 'cancelled', partialEffects, {
           evidence,
-          error: { code: 'CANCELLED', message: '步骤已取消' },
+          error: { code: reason.code, message: reason.message },
         });
       }
       if (command.deadline !== undefined && Date.now() >= command.deadline) {
@@ -229,18 +235,21 @@ export class ActionController implements ControllerPort {
       }
 
       const data = [...partialEffects].reverse().find(result => result.status === 'succeeded')?.data;
-      return this.result(command, 'ok', partialEffects, { evidence: 'step_verified', data });
+      return this.result(command, 'ok', partialEffects, {
+        evidence: command.step.postconditions?.length ? 'step_verified' : evidence, data,
+      });
     } catch (error) {
       const cancelled = abort.signal.aborted;
+      const reason = cancelled ? abortReason(abort.signal) : undefined;
       return this.result(
         command,
-        cancelled ? 'cancelled' : 'error',
+        reason ? (reason.code === 'TIMEOUT' ? 'timeout' : 'cancelled') : 'error',
         partialEffects,
         {
           evidence,
           error: {
-            code: cancelled ? 'CANCELLED' : 'CONTROLLER_EXCEPTION',
-            message: error instanceof Error ? error.message : String(error),
+            code: reason?.code ?? 'CONTROLLER_EXCEPTION',
+            message: reason?.message ?? (error instanceof Error ? error.message : String(error)),
           },
         },
       );
@@ -311,7 +320,7 @@ export class ActionController implements ControllerPort {
       case 'busy':
         return { status: 'busy', error: { code: 'BUSY', message: result.error?.message ?? '动作接口忙' } };
       case 'cancelled':
-        return { status: 'cancelled', error: { code: 'CANCELLED', message: result.error?.message ?? '动作已取消' } };
+        return { status: 'cancelled', error: { code: result.error?.code ?? 'CANCELLED', message: result.error?.message ?? '动作已取消' } };
       case 'timed_out':
         return {
           status: partial('timeout'),

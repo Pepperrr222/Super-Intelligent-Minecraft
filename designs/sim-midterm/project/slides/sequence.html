@@ -1,0 +1,34 @@
+<section id="sequence" style="background:#ffffff">
+  <p id="e1-gpz2aw" style="position:absolute; bottom:64px; left:128px; font-family:'Noto Sans SC', sans-serif; font-size:24px; color:#79837f">SIM · 项目展示</p>
+  <p id="e2-gpz2aw" style="position:absolute; right:128px; bottom:64px; font-family:'Noto Sans SC', sans-serif; font-size:24px; color:#79837f">05 / 11</p>
+  <p id="p6698d8f544bar0-c936079e" style="position:absolute; top:128px; left:128px; width:1664px; font-family:'Noto Sans SC', sans-serif; font-size:26px; letter-spacing:4px; color:#2f6b52">02 · 一次任务的时序</p>
+  <h2 id="p6698d8f544bar1-c936079e" style="position:absolute; top:188px; left:128px; width:1560px; font-family:'Noto Serif SC', Georgia, serif; font-size:56px; font-weight:600; line-height:1.2; color:#14191c">以「砍 10 个原木」为例，任务时序图展示</h2>
+  <div id="p6698d8f544bar2-c936079e" style="position:absolute; top:280px; left:128px; width:1664px; height:500px; display:flex; flex-direction:column">
+    <p style="position:absolute; top:0; left:0; width:300px; font-family:'Noto Sans SC', sans-serif; font-size:26px; font-weight:600; text-align:center; color:#14191c">玩家</p>
+    <p style="position:absolute; top:0; left:450px; width:300px; font-family:'Noto Sans SC', sans-serif; font-size:26px; font-weight:600; text-align:center; color:#14191c">编排层</p>
+    <p style="position:absolute; top:0; left:900px; width:300px; font-family:'Noto Sans SC', sans-serif; font-size:26px; font-weight:600; text-align:center; color:#14191c">决策模型</p>
+    <p style="position:absolute; top:0; left:1350px; width:300px; font-family:'Noto Sans SC', sans-serif; font-size:26px; font-weight:600; text-align:center; color:#14191c">执行器与服务器</p>
+    <div style="position:absolute; top:56px; left:149px; width:2px; height:380px; display:flex; flex-direction:column; background:#d7ded9">
+    </div>
+    <div style="position:absolute; top:56px; left:599px; width:2px; height:380px; display:flex; flex-direction:column; background:#d7ded9">
+    </div>
+    <div style="position:absolute; top:56px; left:1049px; width:2px; height:380px; display:flex; flex-direction:column; background:#d7ded9">
+    </div>
+    <div style="position:absolute; top:56px; left:1499px; width:2px; height:380px; display:flex; flex-direction:column; background:#d7ded9">
+    </div>
+    <x-connector x1="150" y1="100" x2="600" y2="100" style="color:#2f6b52"></x-connector>
+    <p style="position:absolute; top:33.92px; left:162px; width:420px; font-family:'Noto Sans SC', sans-serif; font-size:24px; line-height:1.35; color:#3f4a4c">「帮我砍 10 个原木」，先过权限、限流、去重</p>
+    <x-connector x1="600" y1="165" x2="1050" y2="165" style="color:#2f6b52"></x-connector>
+    <p style="position:absolute; top:119px; left:612px; width:430px; font-family:'Noto Sans SC', sans-serif; font-size:24px; line-height:1.35; color:#3f4a4c">第 1 次调用：目标与当前观测摘要</p>
+    <x-connector x1="1050" y1="230" x2="600" y2="230" style="color:#2f6b52"></x-connector>
+    <p style="position:absolute; top:184px; left:612px; width:430px; font-family:'Noto Sans SC', sans-serif; font-size:24px; line-height:1.35; color:#3f4a4c">返回 plan：选用 collect_items 技能</p>
+    <x-connector x1="600" y1="295" x2="1500" y2="295" style="color:#2f6b52"></x-connector>
+    <p style="position:absolute; top:249px; left:612px; width:880px; font-family:'Noto Sans SC', sans-serif; font-size:24px; line-height:1.35; color:#3f4a4c">技能内部连续执行动作，模型调用 0 次</p>
+    <x-connector x1="1500" y1="360" x2="600" y2="360" style="color:#2f6b52"></x-connector>
+    <p style="position:absolute; top:314px; left:612px; width:880px; font-family:'Noto Sans SC', sans-serif; font-size:24px; line-height:1.35; color:#3f4a4c">每批动作的真实结果与背包变化</p>
+    <x-connector x1="600" y1="425" x2="1050" y2="425" style="color:#2f6b52"></x-connector>
+    <p style="position:absolute; top:379px; left:612px; width:430px; font-family:'Noto Sans SC', sans-serif; font-size:24px; line-height:1.35; color:#3f4a4c">最后 1 次调用：请求确认完成</p>
+  </div>
+  <p id="p6698d8f544bar3-c936079e" style="position:absolute; top:804px; left:128px; width:1640px; font-family:'Noto Sans SC', sans-serif; font-size:24px; line-height:1.5; color:#55605f">模型给出的 plan 只是提议，编排层会先校验前置条件；第六步之后还要重新观测、跑一遍 checks 才算完成。同一件事的代价：逐动作询问约 30 次，先建一次计划 1 次，本项目约 3 次。</p>
+  <aside>重点看中间那段空白：第四步到第五步之间，技能在连续跑几十个动作，模型一次都没出现。整条任务的调用只有三次，这就是分层带来的直接收益——延迟和费用都按“决策点”而不是“动作数”计费。</aside>
+</section>

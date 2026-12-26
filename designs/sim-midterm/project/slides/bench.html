@@ -1,0 +1,32 @@
+<section id="bench" style="display:flex; flex-direction:column; gap:26px; padding:128px 128px 160px; background:#ffffff">
+  <p style="font-family:'Noto Sans SC', sans-serif; font-size:26px; letter-spacing:4px; color:#2f6b52">03 · 评测基准</p>
+  <h2 style="width:1600px; font-family:'Noto Serif SC', Georgia, serif; font-size:56px; font-weight:600; line-height:1.2; color:#14191c">CoCraftBench： Agent 能力测试任务集</h2>
+  <p style="width:1640px; font-family:'Noto Sans SC', sans-serif; font-size:24px; line-height:1.5; color:#3f4a4c">面向 Minecraft Java 1.21.1，给所有跑在 Mineflayer 上的 Agent 提供同一套任务、判据和工具契约。</p>
+  <div style="display:flex; flex-direction:row; gap:24px">
+    <div style="display:flex; flex-direction:column; gap:10px; flex:1; padding:24px; background:#f8faf7; border:1px solid #e3e8e1; border-radius:16px">
+      <p style="font-family:'Noto Sans SC', sans-serif; font-size:46px; font-weight:600; line-height:1; color:#2f6b52">100</p>
+      <p style="font-family:'Noto Sans SC', sans-serif; font-size:23px; font-weight:600; color:#14191c">条中文任务</p>
+      <p style="font-family:'Noto Sans SC', sans-serif; font-size:21px; line-height:1.5; color:#55605f">每题都绑定 success 谓词，判分只看世界状态，不看 Agent 自己怎么说。</p>
+    </div>
+    <div style="display:flex; flex-direction:column; gap:10px; flex:1; padding:24px; background:#f8faf7; border:1px solid #e3e8e1; border-radius:16px">
+      <p style="font-family:'Noto Sans SC', sans-serif; font-size:46px; font-weight:600; line-height:1; color:#2f6b52">42</p>
+      <p style="font-family:'Noto Sans SC', sans-serif; font-size:23px; font-weight:600; color:#14191c">个动作契约</p>
+      <p style="font-family:'Noto Sans SC', sans-serif; font-size:21px; line-height:1.5; color:#55605f">参数与返回都按请求/结果 schema 固定，非法武器、杜撰接口会被校验拒绝。</p>
+    </div>
+    <div style="display:flex; flex-direction:column; gap:10px; flex:1; padding:24px; background:#f8faf7; border:1px solid #e3e8e1; border-radius:16px">
+      <p style="font-family:'Noto Sans SC', sans-serif; font-size:46px; font-weight:600; line-height:1; color:#2f6b52">230</p>
+      <p style="font-family:'Noto Sans SC', sans-serif; font-size:23px; font-weight:600; color:#14191c">条验收谓词</p>
+      <p style="font-family:'Noto Sans SC', sans-serif; font-size:21px; line-height:1.5; color:#55605f">覆盖 140 种原版能力，逐题绑定到具体动作和世界状态。</p>
+    </div>
+  </div>
+  <div style="display:flex; flex-direction:column">
+    <div style="display:flex; flex-direction:row; gap:32px; padding:14px 0; border-top:1px solid #e3e8e1">
+      <p style="width:130px; font-family:'Noto Sans SC', sans-serif; font-size:22px; color:#2f6b52">已经做完</p>
+      <p style="width:1500px; font-family:'Noto Sans SC', sans-serif; font-size:22px; line-height:1.5; color:#3f4a4c">100 题正文与判据、42 个动作的输入契约、观测与证据边界、静态校验（谓词可绑定、动作可解析、schema 可编译）。</p>
+    </div>
+  </div>
+  <p style="width:1640px; font-family:'Noto Sans SC', sans-serif; font-size:21px; line-height:1.5; color:#55605f">对 Agent 的硬约束：只读公开感知范围内的状态、禁用作弊分支与管理权限、一次只持有一个写世界动作的租约；工具缺失按 tool_gap 计入成功率分母，不能从分母里删掉。</p>
+  <p style="position:absolute; bottom:64px; left:128px; font-family:'Noto Sans SC', sans-serif; font-size:24px; color:#79837f">SIM · 项目展示</p>
+  <p style="position:absolute; right:128px; bottom:64px; font-family:'Noto Sans SC', sans-serif; font-size:24px; color:#79837f">08 / 11</p>
+  <aside>这一页讲的是另一个工作：光是“我们做成了”没有说服力，得有共同的考卷。特别说明现状——规范和任务都写完了，但运行器和判分器还没写，所以现在没有任何成功率数字，这一页不吹结果，只交付可复用的判据。</aside>
+</section>

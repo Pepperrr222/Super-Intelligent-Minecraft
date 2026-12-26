@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SIM · Minecraft 智能伙伴 — 中期展示</title>
+<style>
+  :root{
+    --bg:#f3f8f3; --bg2:#e9f2e9; --card:#ffffff; --card2:#eef5ee;
+    --line:#d8e4d8; --txt:#1b2a1e; --muted:#4e5d52; --dim:#6b7a6f;
+    --green:#1e7e34; --green-bg:rgba(30,126,52,.12);
+    --amber:#a06a12; --amber-bg:rgba(160,106,18,.14);
+    --blue:#0b7285; --blue-bg:rgba(11,114,133,.12);
+    --gray:#6e7a6f; --gray-bg:rgba(110,122,111,.16);
+    --accent:#1e7e34; --accent2:#0b7285;
+    --radius:16px;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    background:radial-gradient(1200px 800px at 70% -10%,#e3f0e3 0%,var(--bg) 55%);
+    color:var(--txt);
+    font-family:"PingFang SC","Microsoft YaHei","Noto Sans SC","Segoe UI",system-ui,-apple-system,sans-serif;
+    overflow:hidden;
+    -webkit-font-smoothing:antialiased;
+  }
+  /* progress bar */
+  #progress{position:fixed;top:0;left:0;height:3px;background:linear-gradient(90deg,var(--green),var(--blue));width:0;z-index:50;transition:width .35s ease}
+  /* deck */
+  #deck{height:100vh;width:100vw;position:relative}
+  .slide{
+    position:absolute;inset:0;
+    display:flex;flex-direction:column;justify-content:center;
+    padding:6vh 8vw;
+    opacity:0;visibility:hidden;transform:translateX(40px);
+    transition:opacity .4s ease,transform .4s ease,visibility .4s;
+    overflow-y:auto;
+  }
+  .slide.active{opacity:1;visibility:visible;transform:translateX(0);z-index:2}
+  .slide.prev{transform:translateX(-40px)}
+  .kicker{color:var(--accent);font-weight:700;letter-spacing:.18em;font-size:clamp(12px,1.4vw,15px);text-transform:uppercase;margin-bottom:14px}
+  h1{font-size:clamp(34px,5.4vw,68px);line-height:1.1;font-weight:800;letter-spacing:-.01em}
+  h2{font-size:clamp(26px,3.4vw,42px);font-weight:800;margin-bottom:26px;line-height:1.15}
+  h2 .num{color:var(--accent);font-variant-numeric:tabular-nums;margin-right:.4em}
+  .lead{font-size:clamp(16px,1.9vw,23px);color:var(--muted);line-height:1.6;max-width:60ch}
+  .accent{color:var(--green)}
+  .accent2{color:var(--blue)}
+  strong{color:#14532d;font-weight:700}
+  p{line-height:1.65}
+  /* badges */
+  .badge{display:inline-flex;align-items:center;gap:6px;padding:3px 11px;border-radius:999px;font-size:12.5px;font-weight:700;white-space:nowrap;line-height:1.6}
+  .b-live{color:var(--green);background:var(--green-bg)}
+  .b-sim{color:var(--amber);background:var(--amber-bg)}
+  .b-todo{color:var(--gray);background:var(--gray-bg)}
+  .b-info{color:var(--blue);background:var(--blue-bg)}
+  .dot{width:7px;height:7px;border-radius:50%;background:currentColor}
+  /* cards & grids */
+  .grid{display:grid;gap:18px}
+  .g2{grid-template-columns:repeat(2,1fr)}
+  .g3{grid-template-columns:repeat(3,1fr)}
+  .card{background:linear-gradient(180deg,var(--card),var(--bg2));border:1px solid var(--line);border-radius:var(--radius);padding:22px 24px}
+  .card h3{font-size:clamp(16px,1.7vw,20px);margin-bottom:10px;font-weight:700}
+  .card p{color:var(--muted);font-size:clamp(13.5px,1.4vw,16px)}
+  .card .big{font-size:clamp(28px,3.6vw,46px);font-weight:800;color:var(--green);line-height:1}
+  .card .unit{font-size:14px;color:var(--dim);font-weight:600}
+  /* tables */
+  table{width:100%;border-collapse:collapse;font-size:clamp(13px,1.45vw,16.5px)}
+  th,td{text-align:left;padding:11px 14px;border-bottom:1px solid var(--line);vertical-align:top;line-height:1.5}
+  th{color:var(--accent2);font-weight:700;font-size:.92em;letter-spacing:.02em}
+  tr:last-child td{border-bottom:none}
+  td .badge{font-size:11.5px}
+  .tbl-wrap{background:linear-gradient(180deg,var(--card),var(--bg2));border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+  /* lists */
+  ul.clean{list-style:none;display:flex;flex-direction:column;gap:13px}
+  ul.clean li{position:relative;padding-left:26px;color:var(--muted);font-size:clamp(14px,1.6vw,18px);line-height:1.55}
+  ul.clean li::before{content:"";position:absolute;left:2px;top:.55em;width:9px;height:9px;border-radius:3px;background:var(--accent)}
+  ul.clean li strong{color:var(--txt)}
+  /* architecture */
+  .arch{display:grid;grid-template-columns:1fr 230px;gap:22px;align-items:stretch}
+  .layers{display:flex;flex-direction:column;gap:12px}
+  .layer{border-radius:14px;padding:16px 20px;border:1px solid var(--line);position:relative;background:var(--card)}
+  .layer .tag{font-weight:800;font-size:clamp(15px,1.7vw,19px)}
+  .layer .desc{color:var(--muted);font-size:clamp(12.5px,1.35vw,15px);margin-top:4px}
+  .layer .llm{position:absolute;right:16px;top:16px;font-size:11.5px;font-weight:700;padding:2px 9px;border-radius:999px}
+  .l3{border-color:rgba(11,114,133,.45);background:linear-gradient(180deg,rgba(11,114,133,.12),var(--card))}
+  .l3 .tag{color:var(--blue)} .l3 .llm{color:var(--blue);background:var(--blue-bg)}
+  .l2{border-color:rgba(30,126,52,.45)} .l2 .tag{color:var(--green)} .l2 .llm{color:var(--green);background:var(--green-bg)}
+  .l1 .tag{color:var(--amber)} .l1 .llm{color:var(--amber);background:var(--amber-bg)}
+  .l0 .tag{color:var(--txt)} .l0 .llm{color:var(--gray);background:var(--gray-bg)}
+  .flowlabel{text-align:center;color:var(--dim);font-size:12px;margin:-4px 0}
+  .cross{display:flex;flex-direction:column;gap:12px}
+  .cross .x{flex:1;border:1px dashed var(--line);border-radius:14px;padding:14px 16px;background:rgba(30,126,52,.05)}
+  .cross .x b{display:block;font-size:14.5px;margin-bottom:3px}
+  .cross .x span{color:var(--dim);font-size:12.5px}
+  /* principle chips */
+  .chips{display:flex;flex-wrap:wrap;gap:12px;margin-top:8px}
+  .chip{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:14px 18px;flex:1;min-width:220px}
+  .chip b{color:var(--accent2);display:block;margin-bottom:5px;font-size:15px}
+  .chip span{color:var(--muted);font-size:13.5px;line-height:1.5}
+  /* cover */
+  .cover-badges{display:flex;flex-wrap:wrap;gap:10px;margin-top:30px}
+  .tech{border:1px solid var(--line);background:var(--card);color:var(--muted);padding:7px 15px;border-radius:999px;font-size:14px;font-weight:600}
+  .cover-meta{margin-top:34px;color:var(--dim);font-size:15px;display:flex;gap:26px;flex-wrap:wrap}
+  .cover-meta b{color:var(--muted)}
+  .logo{display:inline-flex;align-items:center;gap:14px;margin-bottom:26px}
+  .logo .cube{width:46px;height:46px;border-radius:11px;background:linear-gradient(135deg,#2f9e44,#1e7e34);display:grid;place-items:center;font-weight:900;color:#04140a;font-size:22px;box-shadow:0 8px 24px rgba(30,126,52,.3)}
+  .logo .name{font-weight:800;font-size:20px;letter-spacing:.04em}
+  /* nav */
+  #nav{position:fixed;bottom:22px;right:26px;display:flex;align-items:center;gap:12px;z-index:40}
+  #nav button{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--txt);font-size:18px;cursor:pointer;transition:.2s;display:grid;place-items:center}
+  #nav button:hover{background:var(--card2);border-color:var(--accent)}
+  #counter{color:var(--dim);font-size:14px;font-variant-numeric:tabular-nums;min-width:54px;text-align:center}
+  #hint{position:fixed;top:20px;left:26px;color:var(--dim);font-size:12.5px;z-index:40}
+  #fs{position:fixed;top:16px;right:20px;z-index:40;border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:10px;padding:7px 13px;font-size:12.5px;cursor:pointer}
+  #fs:hover{color:var(--txt);border-color:var(--accent)}
+  .foot{position:absolute;bottom:22px;left:8vw;color:var(--dim);font-size:12px;letter-spacing:.04em}
+  .two-col{display:grid;grid-template-columns:1fr 1fr;gap:26px;align-items:start}
+  .note{margin-top:18px;color:var(--dim);font-size:13.5px;border-left:3px solid var(--accent);padding-left:14px;line-height:1.6}
+  @media (max-width:820px){
+    .g2,.g3,.two-col,.arch{grid-template-columns:1fr}
+    .slide{padding:8vh 7vw}
+    .cross{flex-direction:row;flex-wrap:wrap}
+  }
+</style>
+</head>
+<body>
+<div id="progress"></div>
+<button id="fs">⛶ 全屏</button>
+<div id="deck">
+
+  <!-- 1 封面 -->
+  <section class="slide active">
+    <div class="logo"><div class="cube">S</div><div class="name">SIM PROJECT</div></div>
+    <div class="kicker">中期展示 · Mid-term Showcase</div>
+    <h1>Minecraft <span class="accent">智能伙伴</span><br>底层动作库与决策大脑</h1>
+    <p class="lead" style="margin-top:22px">用自然语言指挥一个能自主<strong>感知 · 决策 · 执行 · 验收</strong>的 AI 伙伴，<br>并在危险时自动保命。</p>
+    <div class="cover-badges">
+      <span class="tech">TypeScript</span><span class="tech">Node.js 22+</span>
+      <span class="tech">Mineflayer 4.39.0</span><span class="tech">Pathfinder</span>
+      <span class="tech">Zod</span><span class="tech">DeepSeek</span>
+      <span class="tech">Minecraft Java 1.21.1</span>
+    </div>
+    <div class="cover-meta"><span><b>展示阶段</b> 中期</span><span><b>日期</b> 2026-11-13</span><span><b>测试</b> 388 项模拟通过</span></div>
+    <div class="foot">SIM · 可复用 Minecraft 底层动作库与智能伙伴大脑</div>
+  </section>
+
+  <!-- 2 概述 -->
+  <section class="slide">
+    <div class="kicker">Overview</div>
+    <h2><span class="num">01</span>项目概述</h2>
+    <p class="lead" style="margin-bottom:26px">玩家说"帮我砍 10 个原木""跟着我""把地上的东西捡起来"，伙伴自主完成闭环，无需重复指令。</p>
+    <div class="grid g3">
+      <div class="card"><div class="big">47<span class="unit"> 动作</span></div><h3 style="margin-top:14px">可复用动作库</h3><p>46 种模型操作 / 14 种只读查询，统一校验、单一控制权、取消与超时、证据分级。</p></div>
+      <div class="card"><div class="big">4<span class="unit"> 层</span></div><h3 style="margin-top:14px">快慢分层大脑</h3><p>LLM 只在顶层被咨询，下面全是确定性程序；程序验收、有界预算、持久恢复。</p></div>
+      <div class="card"><div class="big">0<span class="unit"> 次</span></div><h3 style="margin-top:14px">保命反射调用</h3><p>窒息/重伤/饥饿反射走本地快路径，模型等待时也能保命。</p></div>
+    </div>
+    <div class="note">核心一句话：<strong>把大脑分成快慢不同的层，LLM 只在顶层被咨询，下面全是确定性程序在跑。</strong></div>
+  </section>
+
+  <!-- 3 背景 -->
+  <section class="slide">
+    <div class="kicker">Background</div>
+    <h2><span class="num">02</span>背景与意义</h2>
+    <div class="two-col">
+      <div>
+        <h3 style="color:var(--accent2);margin-bottom:14px;font-size:19px">为什么选 Minecraft</h3>
+        <ul class="clean">
+          <li>开放世界沙盒，任务<strong>长程、动态、部分可观测</strong>。</li>
+          <li>采集→合成→放置→再合成，多步骤依赖。</li>
+          <li>检验规划、工具使用、纠错与"是否真正完成"的理想试验场。</li>
+          <li>环境<strong>可重置、可复现、成本低</strong>。</li>
+        </ul>
+      </div>
+      <div>
+        <h3 style="color:var(--amber);margin-bottom:14px;font-size:19px">现有 LLM 智能体的痛点</h3>
+        <div class="tbl-wrap"><table>
+          <tr><td>每动作都问 LLM</td><td style="color:var(--muted)">慢、成本高</td></tr>
+          <tr><td>模型自夸"做到了"</td><td style="color:var(--muted)">假完成</td></tr>
+          <tr><td>失败盲目重试</td><td style="color:var(--muted)">失控、副作用叠加</td></tr>
+          <tr><td>多模块抢机器人</td><td style="color:var(--muted)">双控冲突</td></tr>
+          <tr><td>一次性空想几十步</td><td style="color:var(--muted)">计划脆弱</td></tr>
+        </table></div>
+      </div>
+    </div>
+    <div class="note">意义：探索"<strong>快慢分层 + 程序验收 + 有界可取消</strong>"的可靠智能体架构，既做游戏伙伴，也沉淀可复用框架。</div>
+  </section>
+
+  <!-- 4 目标 -->
+  <section class="slide">
+    <div class="kicker">Goals</div>
+    <h2><span class="num">03</span>项目目标</h2>
+    <div class="grid g3" style="margin-bottom:24px">
+      <div class="card"><h3 class="accent">良好运行</h3><p>可靠、不卡死、不假完成</p></div>
+      <div class="card"><h3 class="accent">反应较快</h3><p>玩家感知延迟低</p></div>
+      <div class="card"><h3 class="accent">灵活</h3><p>能处理任意新请求</p></div>
+      <div class="card"><h3 class="accent">玩家便利</h3><p>自然语言、不用催、可打断</p></div>
+      <div class="card"><h3 class="accent">有记忆</h3><p>跨动作 / 跨重启持久</p></div>
+      <div class="card"><h3 class="accent">按需长程规划</h3><p>复杂多阶段任务</p></div>
+    </div>
+    <div class="chips">
+      <div class="chip"><b>原理一</b><span>LLM 是慢且会幻觉的顾问，不是电机控制器——只坐在决策点。</span></div>
+      <div class="chip"><b>原理二</b><span>完成由程序验收，不由模型自夸——"做到了"必须被证据复核。</span></div>
+      <div class="chip"><b>原理三</b><span>一切有界、可取消、可观测、可恢复。</span></div>
+    </div>
+  </section>
+
+  <!-- 5 架构 -->
+  <section class="slide">
+    <div class="kicker">Architecture</div>
+    <h2><span class="num">04</span>技术方案 · 四层执行</h2>
+    <div class="arch">
+      <div class="layers">
+        <div class="layer l3"><span class="llm">本身即 LLM</span><div class="tag">L3 决策层</div><div class="desc">理解 · 选下一步 · 解释结果 · 判断完成（只产出决定）</div></div>
+        <div class="flowlabel">↑ 每决策点咨询 1 次 ↓ 分派执行</div>
+        <div class="layer l2"><span class="llm">每决策点 1 次</span><div class="tag">L2 编排层</div><div class="desc">控制流 · 预算 · 对账 · 调度（唯一写者）</div></div>
+        <div class="flowlabel">↓ 选技能 / 阶段</div>
+        <div class="layer l1"><span class="llm">内部 0 调用</span><div class="tag">L1 技能 + 阶段解释器</div><div class="desc">有界确定性程序，内部多动作连续跑</div></div>
+        <div class="flowlabel">↓ 原生动作</div>
+        <div class="layer l0"><span class="llm">否</span><div class="tag">L0 身体层</div><div class="desc">单动作执行 · 单一租约 · 取消 · 安全快路径</div></div>
+      </div>
+      <div class="cross">
+        <div class="x"><b>记忆系统</b><span>工作 / 情景 / 语义 / 持久</span></div>
+        <div class="x"><b>感知与接地</b><span>观测 · ref · 证据分级</span></div>
+        <div class="x"><b>校验与安全</b><span>schema · 前置 · 预算</span></div>
+        <div class="x"><b>可观测性</b><span>事件日志 · 诊断台</span></div>
+      </div>
+    </div>
+    <div class="note">"砍 10 原木" ≈ <strong>3 次</strong>模型调用（建目标 + 决策点 + 完成），而非 30 次。技能/阶段内部零调用。</div>
+  </section>
+
+  <!-- 6 单模型闭环 + 验收 -->
+  <section class="slide">
+    <div class="kicker">Decision Loop & Verification</div>
+    <h2><span class="num">05</span>单模型闭环 · 程序验收</h2>
+    <div class="two-col">
+      <div>
+        <h3 style="color:var(--accent2);margin-bottom:14px;font-size:19px">唯一 decision 模型</h3>
+        <ul class="clean">
+          <li>从多角色<strong>收敛为单模型</strong>，去掉转述与重复复核。</li>
+          <li>只输出受 JSON Schema 约束的结构化决定，<strong>不直接操作游戏</strong>。</li>
+          <li>所有写操作经<strong>唯一执行器</strong>。</li>
+          <li>停止/暂停/保命走本地快路径，<strong>0 模型调用</strong>。</li>
+        </ul>
+      </div>
+      <div>
+        <h3 style="color:var(--green);margin-bottom:14px;font-size:19px">防假完成的命门</h3>
+        <ul class="clean">
+          <li>目标拆成 criteria，绑定程序可执行 <strong>checks</strong>。</li>
+          <li>finish 时程序<strong>重新观测</strong>跑 checks。</li>
+          <li>模型 met <strong>不能覆盖</strong>程序 false / unknown。</li>
+          <li>缺 checks 等待人工核实，<strong>绝不偷偷删减要求</strong>。</li>
+        </ul>
+        <div class="chips" style="margin-top:16px">
+          <span class="badge b-info">inventory_at_least</span>
+          <span class="badge b-live">collected_at_least（新增）</span>
+          <span class="badge b-info">equipment_is</span>
+          <span class="badge b-info">player_near</span>
+          <span class="badge b-info">block_is</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 7 已完成 -->
+  <section class="slide">
+    <div class="kicker">Completed Work</div>
+    <h2><span class="num">06</span>已完成工作</h2>
+    <div class="tbl-wrap"><table>
+      <tr><th>子系统</th><th>内容</th><th>验证级别</th></tr>
+      <tr><td>底层动作库</td><td>47 动作 / 46 操作 / 14 查询</td><td><span class="badge b-live"><span class="dot"></span>动作层实机</span></td></tr>
+      <tr><td>执行控制</td><td>单租约 · 调度 · 取消 · 超时</td><td><span class="badge b-live"><span class="dot"></span>实机+模拟</span></td></tr>
+      <tr><td>观测与接地</td><td>统一 ref · 三值验证 · 证据分级</td><td><span class="badge b-live"><span class="dot"></span>34 项实机</span></td></tr>
+      <tr><td>决策大脑 V2</td><td>单模型闭环 · 校验 · 对账 · 恢复</td><td><span class="badge b-sim"><span class="dot"></span>模拟+初步现场</span></td></tr>
+      <tr><td>有界技能</td><td>靠近 / 限时跟随 / 拾取</td><td><span class="badge b-sim"><span class="dot"></span>模拟+试跑</span></td></tr>
+      <tr><td>生存反射 P-A</td><td>窒息 / 重伤 / 饥饿（0 LLM）</td><td><span class="badge b-live"><span class="dot"></span>窒息实机</span></td></tr>
+      <tr><td>配方知识</td><td>本地配方 · 递归需求 · 容器记忆</td><td><span class="badge b-live"><span class="dot"></span>合成实机</span></td></tr>
+      <tr><td>自动测试</td><td>388 项模拟测试 + 编译通过</td><td><span class="badge b-sim"><span class="dot"></span>模拟</span></td></tr>
+    </table></div>
+    <div class="note"><span class="badge b-live"><span class="dot"></span>实机验证</span>&nbsp; <span class="badge b-sim"><span class="dot"></span>模拟测试</span>&nbsp; <span class="badge b-todo"><span class="dot"></span>未实现</span>&nbsp;——诚实区分，不把模拟写成实机。</div>
+  </section>
+
+  <!-- 8 实机成果 -->
+  <section class="slide">
+    <div class="kicker">Real-server Evidence</div>
+    <h2><span class="num">07</span>已实机验证的关键成果</h2>
+    <div class="grid g2">
+      <div class="card"><h3 class="accent">动作层冒烟 · 18 项</h3><p>连接/出生、只读查询、移动导航、非法参数拒绝、busy 互斥、stop 取消、超时归类、租约释放，全过。</p></div>
+      <div class="card"><h3 class="accent">观测/验证层 · 34 项</h3><p>挖→掉落→拾取→背包增量毕业链；三值验证、ref 失效路径、耐久如实报告。</p></div>
+      <div class="card"><h3 class="accent">多批合成失步修复</h3><p>shaped 木棍 repetitions:3 gained <strong>12/12</strong>、光标干净（批前停顿 + 逐批对账）。</p></div>
+      <div class="card"><h3 class="accent">窒息生存反射</h3><p>真实入水 oxygen 20→6 触发反射，经唯一租约上浮，头部破水氧气回升，全程存活、<strong>模型调用 0 次</strong>。</p></div>
+    </div>
+    <div class="note">基础回归：原生导航、云杉原木采集、木板与工作台制作；工作台重登后仍在。</div>
+  </section>
+
+  <!-- 9 进度 -->
+  <section class="slide">
+    <div class="kicker">Progress</div>
+    <h2><span class="num">08</span>进度对照</h2>
+    <div class="tbl-wrap"><table>
+      <tr><th>计划阶段</th><th>目标</th><th>状态</th></tr>
+      <tr><td>P0 基本操作实机诊断</td><td>合成与背包对账可靠</td><td><span class="badge b-live"><span class="dot"></span>已完成</span></td></tr>
+      <tr><td>P1 配方与递归需求</td><td>理论配方 / 材料计算</td><td><span class="badge b-live"><span class="dot"></span>已实现</span></td></tr>
+      <tr><td>P2 操作网关 + 观测引用</td><td>LLM 可指定基本操作</td><td><span class="badge b-live"><span class="dot"></span>已实现</span></td></tr>
+      <tr><td>P3 持续目标与滚动规划</td><td>单目标自主闭环</td><td><span class="badge b-live"><span class="dot"></span>已实现</span></td></tr>
+      <tr><td>P4 持久化与恢复对账</td><td>重启辨认副作用</td><td><span class="badge b-live"><span class="dot"></span>已实现</span></td></tr>
+      <tr><td>理想大脑 P-A 生存反射</td><td>保命 + 输入独立</td><td><span class="badge b-live"><span class="dot"></span>已落地</span></td></tr>
+      <tr><td>完整 LLM 任务系统验收</td><td>按实机手册逐项验收</td><td><span class="badge b-sim"><span class="dot"></span>进行中</span></td></tr>
+      <tr><td>P-B/P-C · 长期记忆 · 多 Bot</td><td>仲裁 / 经验学习 / 并发</td><td><span class="badge b-todo"><span class="dot"></span>未实现</span></td></tr>
+      <tr><td>CoCraftBench 基准评测</td><td>协议适配 + 真实跑分</td><td><span class="badge b-todo"><span class="dot"></span>仅静态分析</span></td></tr>
+    </table></div>
+  </section>
+
+  <!-- 10 问题 -->
+  <section class="slide">
+    <div class="kicker">Problems & Solutions</div>
+    <h2><span class="num">09</span>遇到的问题与解决</h2>
+    <div class="grid g2">
+      <div class="card"><h3 class="accent2">多批合成只到账 4/12</h3><p><strong>根因</strong>：mineflayer clickWindow 是 fire-and-forget，过期 stateId 被服务器拒收。<br><strong>解决</strong>：逐批循环 + 批前停顿 400ms + 每批对账；新增 clear_cursor 安全放回。</p></div>
+      <div class="card"><h3 class="accent2">模型额度被复核耗尽</h3><p><strong>根因</strong>：23 次方案复核 22 次否决。<br><strong>解决</strong>：删除冗余复核角色，方案经程序校验后直接执行。</p></div>
+      <div class="card"><h3 class="accent2">捡拾完成却"无法确认"</h3><p><strong>根因</strong>：采集目标缺可执行验收条件。<br><strong>解决</strong>：新增 collected_at_least，按技能真实增量累加判定。</p></div>
+      <div class="card"><h3 class="accent2">窒息反射陆地误触发</h3><p><strong>根因</strong>：疑似位置/水体观测失配。<br><strong>状态</strong>：已定位现象，待排查（真实浅水池 + 等区块加载可消除假象）。</p></div>
+    </div>
+    <div class="note">工程态度：区分"请求发出 / 客户端观测 / API 完成 / 任务成功"，不据假象宣称通过。</div>
+  </section>
+
+  <!-- 11 下一步 -->
+  <section class="slide">
+    <div class="kicker">Next Steps</div>
+    <h2><span class="num">10</span>下一步计划</h2>
+    <div class="two-col">
+      <div>
+        <h3 style="color:var(--green);margin-bottom:14px;font-size:19px">近期 · 实机验收优先</h3>
+        <ul class="clean">
+          <li>真实模型<strong>整任务验收</strong>：采集→合成→放置→再合成完整链。</li>
+          <li>复验去重复回执、捡拾自动确认两处修复。</li>
+          <li>排查窒息反射陆地误触发。</li>
+          <li>重伤/饥饿反射实机诱导验证。</li>
+        </ul>
+      </div>
+      <div>
+        <h3 style="color:var(--blue);margin-bottom:14px;font-size:19px">中期 · 能力扩展</h3>
+        <ul class="clean">
+          <li>P-B/P-C：反射升级决策层、GoalArbiter 目标仲裁。</li>
+          <li>长期记忆：玩家偏好、地标、失败经验。</li>
+          <li>更多技能实机逐项验收（建造/熔炼/耕种/战斗）。</li>
+          <li>CoCraftBench 协议适配与真实跑分。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 12 成果 + 小结 -->
+  <section class="slide">
+    <div class="kicker">Outcomes & Summary</div>
+    <h2><span class="num">11</span>预期成果与小结</h2>
+    <div class="grid g2" style="margin-bottom:24px">
+      <div class="card"><h3 class="accent">可用的智能伙伴</h3><p>自然语言下达 → 自主采集/合成/放置 → 程序验收完成；支持打断、改目标、断线恢复。</p></div>
+      <div class="card"><h3 class="accent">可复用框架</h3><p>与游戏解耦的动作库 + 快慢分层决策框架，附 Schema、设计文档与交互架构图。</p></div>
+      <div class="card"><h3 class="accent">真实评测报告</h3><p>基于真实运行（非接口覆盖表），明确成功率、调用成本与能力边界。</p></div>
+      <div class="card"><h3 class="accent">文档与测试体系</h3><p>设计文档、动作目录、实机记录、388+ 项自动测试。</p></div>
+    </div>
+    <div class="note" style="font-size:15px">中期已打通最小闭环，建成 47 动作库与单模型大脑，落地程序验收、持久恢复与生存反射，并完成多项关键实机验收。特色是<strong>把可靠性放在第一位</strong>：快慢分层、程序验收、有界可取消可恢复。下一阶段从"建起来"转向"<strong>真实跑通、逐项验收、按需扩展</strong>"。</div>
+    <div style="margin-top:30px;text-align:center;color:var(--dim);font-size:15px">谢谢观看 · SIM Project · 2026-11-13</div>
+  </section>
+
+</div>
+
+<div id="hint">← → 翻页 · 空格下一页 · F 全屏</div>
+<div id="nav">
+  <button id="prev" aria-label="上一页">‹</button>
+  <span id="counter">1 / 12</span>
+  <button id="next" aria-label="下一页">›</button>
+</div>
+
+<script>
+  const slides=[...document.querySelectorAll('.slide')];
+  let i=0;const n=slides.length;
+  const counter=document.getElementById('counter');
+  const progress=document.getElementById('progress');
+  function show(k){
+    k=Math.max(0,Math.min(n-1,k));
+    slides.forEach((s,idx)=>{
+      s.classList.toggle('active',idx===k);
+      s.classList.toggle('prev',idx<k);
+    });
+    i=k;counter.textContent=(k+1)+' / '+n;
+    progress.style.width=((k+1)/n*100)+'%';
+  }
+  function next(){show(i+1)} function prev(){show(i-1)}
+  document.getElementById('next').onclick=next;
+  document.getElementById('prev').onclick=prev;
+  document.addEventListener('keydown',e=>{
+    if(['ArrowRight','PageDown',' '].includes(e.key)){e.preventDefault();next();}
+    else if(['ArrowLeft','PageUp'].includes(e.key)){e.preventDefault();prev();}
+    else if(e.key==='Home'){show(0);} else if(e.key==='End'){show(n-1);}
+    else if(e.key==='f'||e.key==='F'){toggleFs();}
+  });
+  // touch swipe
+  let tx=null;
+  document.addEventListener('touchstart',e=>tx=e.touches[0].clientX,{passive:true});
+  document.addEventListener('touchend',e=>{if(tx===null)return;const dx=e.changedTouches[0].clientX-tx;if(Math.abs(dx)>50){dx<0?next():prev();}tx=null;},{passive:true});
+  // fullscreen
+  const fs=document.getElementById('fs');
+  function toggleFs(){if(!document.fullscreenElement){document.documentElement.requestFullscreen?.();}else{document.exitFullscreen?.();}}
+  fs.onclick=toggleFs;
+  document.addEventListener('fullscreenchange',()=>{fs.textContent=document.fullscreenElement?'⛶ 退出全屏':'⛶ 全屏';});
+  show(0);
+</script>
+</body>
+</html>

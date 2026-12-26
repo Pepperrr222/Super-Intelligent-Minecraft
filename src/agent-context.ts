@@ -1,4 +1,43 @@
-const bytes = (value:unknown) => Buffer.byteLength(JSON.stringify(value),'utf8');
+import { buildPersonaContext, type CompanionPersona } from './companion-persona.js';
+import { operationCatalog } from './basic-operations.js';
+import { publicEvidence, type AgentEvent, type AgentGoal, type AgentState } from './agent-contract.js';
+import { summarizeGoalBacklog } from './goal-arbiter.js';
+import { retrieveCompanionMemory } from './companion-memory.js';
+import { buildLongHorizonAdvisory } from './long-horizon.js';
+import { AGENT_PROMPT_VERSION } from './agent-prompts.js';
+import { QUERY_CONTRACTS } from './tool-contracts.js';
+import { companionSkillCatalog } from './companion-skills.js';
+import type { SkillRegistry } from './skill-runtime.js';
+import type { ActionPort } from './task.js';
+import type { LearnedSkillStore } from './learned-skills.js';
+import { goalReceiptsFromEvents } from './goal-receipts.js';
+import { buildFactLedger, type FactLedgerInput } from './cognitive/fact-ledger.js';
+import { summarizeLargeBatchEvent, type StrategyGuard } from './cognitive/failure-memory.js';
+import { analyzeSurvivalAffordances } from './cognitive/mc-knowledge.js';
+import { packCognitiveContext, projectCompactCatalog, projectCompactSkills } from './cognitive/context-projector.js';
+import type { WorldModel } from './cognitive/world-model.js';
+
+export function executionLedger(state: AgentState, snapshot: FactLedgerInput['snapshot'],
+  runningId?: string, containers?: FactLedgerInput['containers']) {
+  const goal = state.goal;
+  const pending = goal?.pendingBatch;
+  const batch = [...state.events].reverse().find(e => e.kind === 'batch' && (!goal || e.goalId === goal.id));
+  const task = batch?.data as any;
+  const submitted = task && [...state.events].reverse().find(e => e.kind === 'submitted' && (e.data as any)?.id === task.id)?.data as AgentGoal['pendingBatch'];
+  const operation = submitted?.operations?.[task?.currentStep ?? 0] ?? submitted?.operations?.at(-1);
+  return buildFactLedger({
+    snapshot, baselineInventory: goal?.inventoryBaseline, containers,
+    activeAction: pending && pending.id === runningId && goal?.status === 'active'
+      ? { running: true, skill: pending.skill?.id, operations: pending.operations } : undefined,
+    lastBatch: task && { ...task, skill: submitted?.skill?.id ?? operation?.type ?? task.skill },
+    receipts: goal ? goalReceiptsFromEvents(state.events, goal.id) : undefined,
+  });
+}
+
+export function summarizedBatch(event: AgentEvent) {
+  return { ...event, summarized: true, data: { ...summarizeLargeBatchEvent(event.data as Record<string, unknown>), summarized: true } };
+}
+
 /** Remove redundant scheduler mirrors; retain actual per-action effects and error evidence. */
 function compact(value:any):any {
   if(Array.isArray(value)) return value.map(compact);
@@ -6,43 +45,173 @@ function compact(value:any):any {
   if(Array.isArray(value.stepResults)) {
     return {id:value.id,state:value.state,currentStep:value.currentStep,totalSteps:value.totalSteps,
       stepResults:value.stepResults.map((s:any)=>({stepId:s.stepId,status:s.status,error:compact(s.error),
-        partialEffects:compact(s.partialEffects),...(!s.partialEffects?.length?{data:compact(s.data)}:{})}))};
+        partialEffects:compact(s.partialEffects),
+        data:s.partialEffects?.length && JSON.stringify(s.data) === JSON.stringify(s.partialEffects.at(-1)?.data)
+          ? undefined : compact(s.data),
+        progress:compact(s.progress)}))};
   }
   return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,compact(v)]));
 }
 
+/** Assemble the bounded working context handed to the single decision model. */
+export function buildDecisionContext(input: {
+  worldModel?: WorldModel;
+  strategyGuard?: StrategyGuard;
+  runningId?: string | null;
+  persona?: CompanionPersona;
+  state: AgentState;
+  actions: Pick<ActionPort, 'query'>;
+  skills?: SkillRegistry;
+  learnedSkills?: LearnedSkillStore;
+  capabilities?: readonly string[];
+  extra?: Record<string, unknown>;
+}): Record<string, unknown> {
+  const { state, actions, skills, learnedSkills, capabilities, extra = {} } = input;
+  const goal = state.goal;
+  const runningId = input.runningId === undefined ? goal?.pendingBatch?.id : input.runningId ?? undefined;
+  // Before the first goal exists, observations are stored with goalId=null.
+  // They must still ground the routing call; filtering by undefined used to
+  // hide the inventory, position, version and every available capability.
+  const all = goal
+    ? state.events.filter(e => e.goalId === goal.id)
+    : state.events.filter(e => e.goalId === null && ['observation', 'query', 'batch', 'reply', 'message'].includes(e.kind));
+  const evidence = all.filter(e => ['observation', 'query', 'batch'].includes(e.kind));
+  const containerMemory = publicEvidence(actions.query({ type: 'container_memory', limit: 16 })) as any;
+  if (Array.isArray(containerMemory?.data?.containers)) {
+    containerMemory.data.containers = containerMemory.data.containers.map((record: any) => {
+      const { slots, ...rest } = record;
+      const items = new Map<string, { name: string; count: number; special: boolean }>();
+      for (const slot of slots ?? []) {
+        const key = `${slot.name}:${slot.special}`;
+        const entry = items.get(key) ?? { name: slot.name, count: 0, special: slot.special };
+        entry.count += slot.count;
+        items.set(key, entry);
+      }
+      const primaryPos = record.positions?.[0] ?? record.position;
+      return {
+        ...rest,
+        ...(primaryPos ? { position: primaryPos } : {}),
+        items: [...items.values()].slice(0, 12),
+        itemsTruncated: items.size > 12,
+      };
+    });
+  }
+  // Preserve the goal intact, offer an index for on-demand older evidence retrieval.
+  const stage = goal?.stage;
+  const modelGoal = goal && stage ? {
+    ...goal,
+    stage: {
+      id: stage.id, status: stage.status, cursor: stage.cursor,
+      pendingNode: stage.pendingNode, reason: stage.reason, operations: stage.operations, transitions: stage.transitions,
+      purpose: stage.plan.purpose, storedOutputNodes: Object.keys(stage.outputs),
+      planEvidenceId: all.filter(e => e.kind === 'memory' && (e.data as any)?.stageId === stage.id
+        && ['stage_validated', 'stage_approved'].includes((e.data as any)?.reason)).at(-1)?.id,
+    },
+  } : goal;
+  const latestObservation = all.filter(e => e.kind === 'observation').at(-1);
+  const latestObsData = (latestObservation?.data as any)?.data;
+  const version = latestObsData?.version;
+  const latestTool = all.filter(e => e.kind === 'query' || e.kind === 'batch' || e.kind === 'memory' && ['read_evidence', 'search_memory'].includes((e.data as any)?.reason)).at(-1);
+  const lastFailure = all.filter(e => e.kind === 'error' && (!goal || e.revision === goal.revision)).at(-1);
+  const goalBacklog = summarizeGoalBacklog(state);
+  const queryText = [goal?.objective, state.recent.at(-1)?.text].filter(Boolean).join(' ');
+  const companionMemory = retrieveCompanionMemory(state.companionMemory, {
+    query: queryText,
+    position: latestObsData?.position,
+    dimension: typeof latestObsData?.dimension === 'string' ? latestObsData.dimension : undefined,
+  });
+  const retrievedSkills = learnedSkills?.retrieve(queryText, 5) ?? [];
+  const longHorizonStatus = buildLongHorizonAdvisory(goal, latestObsData, containerMemory);
+  let activeAction: Record<string, unknown> | undefined;
+  if (goal?.pendingBatch && goal.status === 'active' && runningId === goal.pendingBatch.id) {
+    const batchId = goal.pendingBatch.id;
+    const submittedEvent = [...all].reverse().find(e => e.kind === 'submitted' && (e.data as any)?.id === batchId);
+    const submittedAt = submittedEvent?.at ?? Date.now();
+    const isFollowing = goal.pendingBatch.skill?.id === 'follow_player_for';
+    activeAction = {
+      batchId,
+      status: 'running',
+      elapsedMs: Math.max(0, Date.now() - submittedAt),
+      ...(goal.pendingBatch.skill ? { skill: goal.pendingBatch.skill.id, params: goal.pendingBatch.skill.params } : {}),
+      ...(goal.pendingBatch.operations.length ? { operations: goal.pendingBatch.operations.map(o => o.type) } : {}),
+      note: isFollowing
+        ? '当前正在执行限时跟随 follow_player_for。如果玩家说“到了”“这里”“种地”“开始”“干活”等表示已经到地点或准备切换动手的话，绝不要只回 respond（respond 不会停止跟随！）；请立刻输出 goal(mode="amend") 结束跟随并马上动手（如种地直接用 run_script 调 await sim.farm() 清雪、用锄头犁水边草地并播种，不必等待现成农田）。'
+        : '该动作正在执行中尚未结束；lastTool 仅为上一条已完成的历史结果，回答玩家当前状态时请优先说明正在进行的 activeAction，不要把旧的 lastTool 误报成现状。',
+    };
+  }
+  const bounded = (e: AgentEvent | undefined) => {
+    if (!e) return e;
+    const c = e.kind === 'batch' ? { ...e, data: compact(e.data) } : e;
+    if (e.kind === 'batch' && JSON.stringify(c).length > 6000) return summarizedBatch(e);
+    if (e.kind === 'memory' && (e.data as any)?.reason === 'read_evidence') return e;
+    return JSON.stringify(c).length > 12000 ? { ...c, data: { omitted: true, instruction: 'read_evidence 或缩小查询分页' } } : c;
+  };
+  const factLedger = executionLedger(state, latestObsData ?? {}, runningId, containerMemory?.data?.containers);
+  const affordances = analyzeSurvivalAffordances(latestObsData, containerMemory, goal?.objective);
+  const failures = input.strategyGuard?.getPromptDigest();
+  const world = input.worldModel;
+  const brief = world && factLedger.position && factLedger.dimension
+    ? world.buildCompactBrief(factLedger.position, factLedger.dimension) : undefined;
+  const registry = extra.trigger === 'player_message' ? undefined : companionSkillCatalog(skills, version, capabilities);
+  const tools = registry && projectCompactSkills(
+    registry, goal?.objective, failures?.recentFailures);
+  const { inventoryBaseline: _baseline, ...projectedGoal } = modelGoal ?? {};
+  return {
+    promptVersion: AGENT_PROMPT_VERSION,
+    goal: modelGoal ? projectedGoal : null,
+    factLedger,
+    ...(affordances.needs.length || affordances.immediateOptions.length ? { affordances } : {}),
+    ...(failures?.recentFailures.length ? { failureDigest: failures.recentFailures, bannedStrategies: failures.bannedStrategies } : {}),
+    ...(brief ? { worldBrief: brief, playerContext: brief.player } : {}),
+    ...(activeAction ? { activeAction } : {}),
+    ...(longHorizonStatus ? { longHorizonStatus } : {}),
+    ...(goalBacklog ? { goalBacklog } : {}),
+    ...(state.goalHistory?.length ? { goalHistory: state.goalHistory } : {}),
+    ...(input.persona ? { persona: buildPersonaContext(input.persona, state.companionMemory, state.recent,
+      extra.trigger === 'player_message' ? state.recent.at(-1)?.player : goal?.owner) } : {}),
+    ...(companionMemory ? { companionMemory } : {}),
+    ...(retrievedSkills.length ? { learnedSkills: retrievedSkills } : {}),
+    ...(state.survivalAlert ? { survivalAlert: state.survivalAlert } : {}),
+    freshEvidenceId: latestObservation?.id,
+    lastTool: bounded(latestTool),
+    lastFailure: bounded(lastFailure),
+    ...(tools ? {
+      queryContracts: QUERY_CONTRACTS,
+      catalog: projectCompactCatalog(operationCatalog(version, capabilities).filter(c => c.type !== 'say'), 'goal_step'),
+      skills: tools.cards.map(card => ({ ...card, available: registry?.find(s => s.id === card.id)?.available })),
+      ...(tools.expanded.length ? { expandedSkillParams: tools.expanded } : {}),
+    } : {}),
+    pendingRequest: state.pendingRequest,
+    recent: state.recent,
+    craftingKnowledge: (state.craftingRequests ?? []).filter(r => r.goalId === goal?.id).slice(-2)
+      .map(r => {
+        const result = publicEvidence(actions.query(r.query));
+        return {
+          query: r.query,
+          result: JSON.stringify(result).length < 16000 ? result : { omitted: true, instruction: '缩小 goals 或 includeDependencies=false' },
+        };
+      }),
+    containerMemory,
+    evidence: evidence.slice(-6).map(e => {
+      if (e.kind === 'query' && (e.data as any)?.query?.type === 'crafting_options') {
+        return { ...e, data: { query: (e.data as any).query, instruction: '当前材料结果见 craftingKnowledge；历史完整结果可 read_evidence' } };
+      }
+      return bounded(e);
+    }),
+    evidenceIndex: evidence.slice(-64).map(({ id, at, kind, revision }) => ({ id, at, kind, revision })),
+    lastEvents: all.filter(e => !['observation', 'query'].includes(e.kind)).slice(-6).map(bounded),
+    ...extra,
+  };
+}
+
 /** Byte-bounded working context. Full events remain in the durable store for read_evidence. */
 export function packAgentContext(payload:unknown, maxBytes:number):any {
-  const p:any=compact(payload);
-  if(bytes(p)<=maxBytes) return p;
-  p.contextCompaction={omitted:true,instruction:'历史内容省略不等于不存在或失败；需要具体事实时 read_evidence(id)。当前玩家要求不得更改。'};
-  // Goal, latest message, direction, proposal and natural-language acceptance criteria stay intact.
-  for(const key of ['lastEvents','recent','evidenceIndex','containerMemory']) {
-    if(bytes(p)<=maxBytes) return p;
-    if(p[key]!==undefined) {delete p[key];p.contextCompaction[key]='omitted';}
-  }
-  // Preserve the newest successful observation and the newest batch; shrink older evidence first.
-  const evidence:any[]=p.evidence ?? [];
-  const fresh=evidence.filter(e=>e.kind==='observation').at(-1);
-  const batch=evidence.filter(e=>e.kind==='batch').at(-1);
-  const order=[...evidence.filter(e=>e!==fresh && e!==batch),...evidence.filter(e=>e===batch),...evidence.filter(e=>e===fresh)];
-  for(const e of order) {
-    if(bytes(p)<=maxBytes) return p;
-    if(e===fresh) {
-      const data=e.data?.data;
-      if(data?.entities) {data.entitiesOmitted=data.entities.length;delete data.entities;}
-      // Keep current inventory/equipment/position; never replace the only fresh observation with a success claim.
-      continue;
+  try {
+    return packCognitiveContext(compact(payload), maxBytes);
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('COGNITIVE_CONTEXT_LIMIT')) {
+      throw new Error('V2_CORE_CONTEXT_LIMIT: ' + error.message, { cause: error });
     }
-    e.data={omitted:true,instruction:'read_evidence 获取完整记录'};
+    throw error;
   }
-  for(const key of ['results','craftingKnowledge']) {
-    if(bytes(p)<=maxBytes) return p;
-    if(Array.isArray(p[key]) && p[key].length>1) {p[key]=p[key].slice(-1);p.contextCompaction[key]='older entries omitted';}
-  }
-  if(bytes(p)>maxBytes && p.craftingKnowledge) {delete p.craftingKnowledge;p.contextCompaction.craftingKnowledge='请按需查询 crafting_options，缩小 goals/includeDependencies';}
-  if(bytes(p)>maxBytes && Array.isArray(p.results)) p.results=p.results.map((r:any)=>r.readEvidence
-    ? {readEvidence:r.readEvidence.map((e:any)=>e?{...e,data:compact(e.data)}:e)} : r);
-  if(bytes(p)>maxBytes) throw new Error('V2_CORE_CONTEXT_LIMIT: 当前要求或单份证据过大，无法在保留必要事实的前提下压缩');
-  return p;
 }

@@ -22,3 +22,16 @@ export async function physicsTicks(c: Context, source: EventSource, ticks: numbe
   finally { source.removeListener('physicsTick',increment); }
   return elapsed;
 }
+
+/** Cancellable polling for state changes that do not produce a reliable client event. */
+export async function observeUntil(c: Context, predicate: () => boolean, start?: () => void, intervalMs = 50): Promise<void> {
+  c.check();
+  await new Promise<void>((resolve,reject) => {
+    const cleanup = () => { clearInterval(timer); c.signal.removeEventListener('abort',abort); };
+    const check = () => { try { c.check(); if (predicate()) { cleanup(); resolve(); } } catch (e) { cleanup(); reject(e); } };
+    const abort = () => { cleanup(); reject(c.signal.reason); };
+    const timer = setInterval(check,intervalMs);
+    c.signal.addEventListener('abort',abort,{once:true});
+    try { start?.(); check(); } catch (e) { cleanup(); reject(e); }
+  });
+}

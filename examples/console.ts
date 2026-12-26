@@ -1,14 +1,16 @@
+import { protocolCompatibility } from '../src/protocol-compat.js';
 import mineflayer from 'mineflayer';
 import { createInterface } from 'node:readline';
 import { MinecraftActions } from '../src/index.js';
 
 const bot = mineflayer.createBot({
+  ...protocolCompatibility(process.env.MC_VERSION ?? '1.21.1'),
   host: process.env.MC_HOST ?? '127.0.0.1',
   port: Number(process.env.MC_PORT ?? 25565),
   username: process.env.MC_USERNAME ?? 'SIMCompanion',
   auth: process.env.MC_AUTH === 'offline' ? 'offline' : 'microsoft',
   profilesFolder: '.auth',
-  ...(process.env.MC_VERSION ? { version:process.env.MC_VERSION } : {})
+  version: process.env.MC_VERSION ?? '1.21.1'
 });
 const actions = new MinecraftActions(bot);
 bot.on('spawn', () => console.log('已出生。输入 JSON 动作；observe 查看状态；stop 停止；quit 退出。'));

@@ -1,0 +1,31 @@
+<section id="principles" style="display:flex; flex-direction:column; gap:28px; padding:128px 128px 160px; background:#ffffff">
+  <p style="font-family:'Noto Sans SC', sans-serif; font-size:26px; letter-spacing:4px; color:#2f6b52">01 · 设计原则</p>
+  <h2 style="font-family:'Noto Serif SC', Georgia, serif; font-size:56px; font-weight:600; line-height:1.2; color:#14191c">设计原则</h2>
+  <div style="display:flex; flex-direction:column">
+    <div style="display:flex; flex-direction:row; gap:40px; align-items:start; padding:16px 0; border-top:2px solid #2f6b52">
+      <p style="width:96px; font-family:'Noto Serif SC', Georgia, serif; font-size:52px; font-weight:600; line-height:1; color:#2f6b52">01</p>
+      <div style="width:1470px; display:flex; flex-direction:column; gap:8px">
+        <p style="font-family:'Noto Sans SC', sans-serif; font-size:31px; font-weight:600; color:#14191c">模型负责判断，程序负责执行</p>
+        <p style="font-family:'Noto Sans SC', sans-serif; font-size:23px; line-height:1.5; color:#55605f">模型只在决策点被调用：理解意图、选择下一步、解释结果。动作怎么发、失败怎么重试、危险怎么保命，都由确定性代码完成。</p>
+      </div>
+    </div>
+    <div style="display:flex; flex-direction:row; gap:40px; align-items:start; padding:16px 0; border-top:1px solid #e3e8e1">
+      <p style="width:96px; font-family:'Noto Serif SC', Georgia, serif; font-size:52px; font-weight:600; line-height:1; color:#2f6b52">02</p>
+      <div style="width:1470px; display:flex; flex-direction:column; gap:8px">
+        <p style="font-family:'Noto Sans SC', sans-serif; font-size:31px; font-weight:600; color:#14191c">任务完成状态程序化验收</p>
+        <p style="font-family:'Noto Sans SC', sans-serif; font-size:23px; line-height:1.5; color:#55605f">模型说“做完了”只是一个提议。程序会重新读取背包、方块和位置，跑一遍预先绑定的检查项，才判定目标完成，否则继续纠错或如实上报失败。</p>
+      </div>
+    </div>
+    <div style="display:flex; flex-direction:row; gap:40px; align-items:start; padding:16px 0; border-top:1px solid #e3e8e1; border-bottom:1px solid #e3e8e1">
+      <p style="width:96px; font-family:'Noto Serif SC', Georgia, serif; font-size:52px; font-weight:600; line-height:1; color:#2f6b52">03</p>
+      <div style="width:1470px; display:flex; flex-direction:column; gap:8px">
+        <p style="font-family:'Noto Sans SC', sans-serif; font-size:31px; font-weight:600; color:#14191c">有界执行与取消</p>
+        <p style="font-family:'Noto Sans SC', sans-serif; font-size:23px; line-height:1.5; color:#55605f">每次执行都有预算：步数、墙钟时间、调用次数。多步动作在产生下一个副作用前检查取消；写操作前先把意图落盘，异常退出后可接着核对。</p>
+      </div>
+    </div>
+  </div>
+  <p style="width:1640px; font-family:'Noto Sans SC', sans-serif; font-size:23px; line-height:1.5; color:#55605f">为什么选 Minecraft：任务天然分多步、世界一直在变、只能看到局部，而且可以低成本反复重置——适合压出长程问题，代价又低。</p>
+  <p style="position:absolute; bottom:64px; left:128px; font-family:'Noto Sans SC', sans-serif; font-size:24px; color:#79837f">SIM · 项目展示</p>
+  <p style="position:absolute; right:128px; bottom:64px; font-family:'Noto Sans SC', sans-serif; font-size:24px; color:#79837f">03 / 11</p>
+  <aside>三条原则是后面所有取舍的依据。最后一行顺便回答了“为什么是 Minecraft”：不是因为好玩，而是它能稳定地制造长程、动态、部分可观测的任务，并且随时可以重来。</aside>
+</section>

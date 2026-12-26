@@ -1,33 +1,36 @@
+import { loadCompanionPersona, saveCompanionPersona, type CompanionPersona } from './companion-persona.js';
+import { CompanionPresence } from './companion-presence.js';
 import type { Bot } from 'mineflayer';
+import { isHostileEntity } from './observation.js';
 import { MinecraftActions } from './actions.js';
 import { ActionController } from './controller.js';
 import { TaskScheduler } from './scheduler.js';
-import {
-  InteractionService,
-  IntentRouter,
-  type ActionResolverPort,
-  type InteractionConfig,
-} from './interaction.js';
 import { MineflayerChatTransport } from './chat.js';
-import { CompanionBrain, type CompanionBrainOptions } from './brain.js';
-import { loadLlmFromSecrets, type LlmClient } from './llm.js';
+import { loadLlmFromSecrets, loadSimpleLlmFromSecrets, type LlmClient } from './llm.js';
 import { DiagnosticBus } from './diagnostics.js';
 import { wireDiagnostics } from './diagnostic-wiring.js';
 import { AgentLoop, type AgentLoopOptions } from './agent-loop.js';
-import { SkillRegistry } from './skill-runtime.js';
+import { createCompanionSkills } from './companion-skills.js';
 import type { AgentBrain } from './agent-brain.js';
 import { loadPromptApproval } from './prompt-approval.js';
+import { MemoryLearnedSkillStore, type LearnedSkillStore } from './learned-skills.js';
+import { BlueprintCatalog } from './building/index.js';
 
-export type CompanionRuntimeOptions = Partial<InteractionConfig> & {
+export type CompanionRuntimeOptions = {
+  /** Authorized player names; empty means local development mode (all players allowed). */
+  owners?: string[];
   /** Change when resetting/replacing the world; agent store separately isolates server/account. */
-  knowledgeScope?:string;
-  /** V2 by default; legacy must be explicit, never a model-failure fallback. */
-  agentMode?: 'legacy' | 'v2';
+  knowledgeScope?: string;
   agent?: AgentLoopOptions;
   diagnostics?: DiagnosticBus;
-  actionResolver?: ActionResolverPort;
-  brain?: CompanionBrainOptions;
   llm?: LlmClient;
+  capabilities?: readonly string[];
+  learnedSkills?: LearnedSkillStore;
+  blueprintCatalog?: BlueprintCatalog;
+  /** File path where in-game `!人设` changes are persisted (defaults to runtime/persona.json when persistPersona=true). */
+  personaFile?: string;
+  /** Persist in-game `!人设` updates to disk (enabled in companion entrypoint, off by default in unit tests unless personaFile is set). */
+  persistPersona?: boolean;
 };
 
 export type CompanionLlmInfo = {
@@ -38,7 +41,7 @@ export type CompanionLlmInfo = {
 
 /**
  * Composition root for one Bot:
- * player chat -> AgentLoop / AgentBrain (or explicit legacy) -> TaskScheduler
+ * player chat -> AgentLoop / AgentBrain -> TaskScheduler
  *   -> ActionController -> MinecraftActions -> Mineflayer.
  */
 export class CompanionRuntime {
@@ -47,83 +50,183 @@ export class CompanionRuntime {
   readonly controller: ActionController;
   readonly scheduler: TaskScheduler;
   readonly transport: MineflayerChatTransport;
-  readonly brain: CompanionBrain;
-  /** Active V2 model boundary; brain above remains the legacy compatibility API. */
-  readonly agentBrain?: AgentBrain;
-  readonly interaction: InteractionService | AgentLoop;
-  readonly agentMode: 'legacy' | 'v2';
+  persona: CompanionPersona;
+  readonly presence: CompanionPresence;
+  readonly agentBrain: AgentBrain;
+  readonly interaction: AgentLoop;
+  readonly learnedSkills: LearnedSkillStore;
+  readonly blueprintCatalog: BlueprintCatalog;
+  readonly agentMode = 'v2' as const;
   readonly llmInfo?: CompanionLlmInfo;
+  readonly simpleLlmInfo?: CompanionLlmInfo;
 
   constructor(bot: Bot, options: CompanionRuntimeOptions = {}) {
+    const persona = options.agent?.persona ?? loadCompanionPersona({ botName: bot.username, file: options.personaFile });
+    this.persona = persona;
     this.diagnostics = options.diagnostics ?? new DiagnosticBus();
-    this.agentMode = options.agentMode ?? 'v2';
     this.actions = new MinecraftActions(bot, options.knowledgeScope ?? 'default-world');
-    const registry = this.agentMode === 'v2' ? new SkillRegistry() : undefined;
+    this.learnedSkills = options.agent?.learnedSkills ?? options.learnedSkills ?? new MemoryLearnedSkillStore();
+    this.blueprintCatalog = options.blueprintCatalog ?? new BlueprintCatalog();
+    const registry = createCompanionSkills(this.learnedSkills, this.blueprintCatalog);
     this.controller = new ActionController(this.actions, registry);
     this.scheduler = new TaskScheduler(this.controller, undefined, registry);
-    this.transport = new MineflayerChatTransport(bot);
+    const prefixOverride = process.env.SIM_CHAT_PREFIX_PLAYER === 'true'
+      ? true
+      : process.env.SIM_CHAT_PREFIX_PLAYER === 'false'
+        ? false
+        : undefined;
+    this.transport = new MineflayerChatTransport(bot, {
+      dialogueMode: persona.dialogueMode,
+      ...(prefixOverride !== undefined ? { prefixPlayer: prefixOverride } : {}),
+    });
 
-    const loaded = options.llm || options.brain?.llm || options.agent?.model || options.agent?.director ? undefined : loadLlmFromSecrets();
-    const llm = options.llm ?? options.brain?.llm ?? options.agent?.model ?? options.agent?.director ?? loaded?.client;
-    this.llmInfo = loaded
-      ? { provider: loaded.provider, model: loaded.model, baseUrl: loaded.baseUrl }
+    const hasExplicitPrimary = Boolean(options.llm || options.agent?.model || options.agent?.director);
+    const loaded = hasExplicitPrimary ? undefined : loadLlmFromSecrets();
+    const loadedSimple = hasExplicitPrimary || options.agent?.simpleModel !== undefined
+      ? undefined
+      : loadSimpleLlmFromSecrets();
+    const distinctSimple = loadedSimple && (!loaded
+      || loadedSimple.baseUrl !== loaded.baseUrl
+      || loadedSimple.model !== loaded.model)
+      ? loadedSimple
+      : undefined;
+
+    const llm = options.llm ?? options.agent?.model ?? options.agent?.director ?? loaded?.client ?? distinctSimple?.client;
+    const primarySource = loaded ?? (!hasExplicitPrimary ? distinctSimple : undefined);
+    this.llmInfo = primarySource
+      ? { provider: primarySource.provider, model: primarySource.model, baseUrl: primarySource.baseUrl }
       : llm
         ? { provider: 'custom', model: 'custom', baseUrl: 'custom' }
         : undefined;
 
-    const fastLlm = this.agentMode === 'legacy'
-      ? options.brain?.fastLlm ?? (loaded && process.env.LLM_FAST_MODEL ? loadLlmFromSecrets('LLM_FAST_MODEL')?.client : undefined) ?? llm
+    const simpleModel = options.agent?.simpleModel === false
+      ? false
+      : options.agent?.simpleModel ?? (loaded && distinctSimple ? distinctSimple.client : undefined);
+    this.simpleLlmInfo = simpleModel
+      ? (options.agent?.simpleModel
+        ? { provider: 'custom', model: 'custom', baseUrl: 'custom' }
+        : distinctSimple
+          ? { provider: distinctSimple.provider, model: distinctSimple.model, baseUrl: distinctSimple.baseUrl }
+          : undefined)
       : undefined;
-    const plannerLlm = options.brain?.plannerLlm ?? (loaded && process.env.LLM_PLANNER_MODEL ? loadLlmFromSecrets('LLM_PLANNER_MODEL')?.client : undefined) ?? llm;
-    this.brain = new CompanionBrain(
-      { query: input => this.actions.query(input) },
-      { ...options.brain, diagnostics: this.diagnostics, ...(llm ? { llm } : {}), ...(fastLlm ? { fastLlm } : {}), ...(plannerLlm ? { plannerLlm } : {}) },
-    );
-    this.interaction = this.agentMode === 'v2' ? new AgentLoop(this.transport, this.actions, this.controller, this.scheduler, {
-      ...options.agent, owners: options.owners ?? options.agent?.owners, botName: bot.username,
-      memory:options.agent?.memory ?? this.actions.observations.containers,
-      validateOperations:options.agent?.validateOperations ?? (operations => {
+
+    const plannerLlm = (loaded && process.env.LLM_PLANNER_MODEL ? loadLlmFromSecrets('LLM_PLANNER_MODEL')?.client : undefined) ?? llm;
+    this.interaction = new AgentLoop(this.transport, this.actions, this.controller, this.scheduler, {
+      ...options.agent,
+      persona,
+      owners: options.owners ?? options.agent?.owners,
+      botName: bot.username,
+      playerDetails: options.agent?.playerDetails ?? (id => {
+        const entity = bot.entities[id];
+        if (!entity?.username) return {};
+        return { yaw: entity.yaw, pitch: entity.pitch, health: entity.health, heldItem: entity.heldItem?.name };
+      }),
+      skills: registry,
+      learnedSkills: this.learnedSkills,
+      memory: options.agent?.memory ?? this.actions.observations.containers,
+      validateOperations: options.agent?.validateOperations ?? (operations => {
         try {
           this.actions.observations.validateTargets(operations);
           return this.actions.observations.validateCrafts(operations);
-        } catch (error) { return error instanceof Error ? error.message : String(error); }
+        } catch (error) {
+          return error instanceof Error ? error.message : String(error);
+        }
       }),
       model: options.agent?.model ?? options.agent?.director ?? plannerLlm,
+      ...(simpleModel !== undefined ? { simpleModel } : {}),
       requirePromptApproval: true,
       approvedPromptHash: options.agent?.approvedPromptHash ?? loadPromptApproval(),
-      diagnostics: this.diagnostics, capabilities: options.brain?.capabilities ?? options.agent?.capabilities,
-      subscribeWorld: options.agent?.subscribeWorld ?? (wake => {
-        bot.on('blockUpdate', wake); bot.on('playerCollect', wake); bot.on('health', wake);
+      diagnostics: this.diagnostics,
+      capabilities: options.capabilities ?? options.agent?.capabilities,
+      onPlayerMessage: player => {
+        options.agent?.onPlayerMessage?.(player);
+        void this.presence?.onPlayerChat(player);
+      },
+      onWorkStart: () => {
+        options.agent?.onWorkStart?.();
+        this.presence?.yield();
+      },
+      onPersonaChange: nextPersona => {
+        this.persona = nextPersona;
+        this.presence?.setBehaviorStyle(nextPersona.behaviorStyle);
+        this.transport.setDialogueMode(nextPersona.dialogueMode);
+        if (options.persistPersona || options.personaFile) {
+          try {
+            saveCompanionPersona(nextPersona, { file: options.personaFile });
+          } catch (error) {
+            this.diagnostics.emit('runtime', 'error', '人设保存失败', error);
+          }
+        }
+        options.agent?.onPersonaChange?.(nextPersona);
+      },
+      onPersonaReload: () => {
+        const reloaded = loadCompanionPersona({ botName: bot.username, file: options.personaFile });
+        this.persona = reloaded;
+        this.presence?.setBehaviorStyle(reloaded.behaviorStyle);
+        this.transport.setDialogueMode(reloaded.dialogueMode);
+        return reloaded;
+      },
+      subscribeWorld: options.agent?.subscribeWorld ?? ((wake, changed) => {
+        let lastHostileWake = -Infinity;
+        const onEntityHurt = (entity: Bot['entity']) => {
+          if (entity === bot.entity || entity.type === 'player' || entity.username) wake();
+        };
+        const onEntitySpawn = (entity: Bot['entity']) => {
+          const pos = bot.entity?.position;
+          if (!pos || !isHostileEntity(entity) || pos.distanceTo(entity.position) > 12) return;
+          const now = Date.now();
+          if (now - lastHostileWake < 250) return;
+          lastHostileWake = now;
+          wake();
+        };
+        bot.on('entityHurt', onEntityHurt);
+        bot.on('entitySpawn', onEntitySpawn);
+        const onBlockUpdate = (before: { stateId: number } | null, after: { stateId: number; position: Bot['entity']['position'] }) => {
+          if (before && after && before.stateId !== after.stateId) changed?.(bot.game.dimension, after.position);
+          wake();
+        };
+        bot.on('blockUpdate', onBlockUpdate);
+        bot.on('playerCollect', wake);
+        bot.on('health', wake);
         bot.inventory?.on('updateSlot', wake);
-        return () => { bot.removeListener('blockUpdate', wake); bot.removeListener('playerCollect', wake);
-          bot.removeListener('health', wake); bot.inventory?.removeListener('updateSlot', wake); };
+        return () => {
+          bot.removeListener('entityHurt', onEntityHurt);
+          bot.removeListener('entitySpawn', onEntitySpawn);
+          bot.removeListener('blockUpdate', onBlockUpdate);
+          bot.removeListener('playerCollect', wake);
+          bot.removeListener('health', wake);
+          bot.inventory?.removeListener('updateSlot', wake);
+        };
       }),
-    }) : new InteractionService(
-      this.transport,
-      new IntentRouter(fastLlm, options.brain?.fastTimeoutMs),
-      this.brain,
-      this.scheduler,
-      this.controller,
-      options.actionResolver,
-      options,
-      // The decision loop needs a reasoning model; without one the legacy
-      // intent router keeps its deterministic behaviour.
-      (options.brain?.plannerLlm ?? llm) ? this.brain : undefined,
-      this.diagnostics,
-    );
-    if (this.interaction instanceof AgentLoop) this.agentBrain = this.interaction.brain;
+    });
+    this.agentBrain = this.interaction.brain;
+    this.presence = new CompanionPresence(bot, {
+      isBusy: () => this.actions.busy || this.controller.busy || this.actions.inCombat || this.interaction.hasActiveWork,
+      behaviorStyle: persona.behaviorStyle,
+    });
     wireDiagnostics(this, this.diagnostics);
   }
 
   start(): () => void {
     this.diagnostics.emit('runtime', 'ok', '伙伴运行时启动');
-    return this.interaction.start();
+    const stopInteraction = this.interaction.start();
+    const stopPresence = this.presence.start();
+    return () => {
+      stopPresence();
+      stopInteraction();
+    };
   }
 
   stop(): void {
     this.diagnostics.emit('runtime', 'cancelled', '伙伴运行时停止');
+    this.presence.stop();
     this.interaction.stop();
     this.transport.dispose();
     this.actions.dispose();
+  }
+
+  /** Wait until any active V2 loop worker and its durable store finish closing after stop(). */
+  async whenStopped(): Promise<void> {
+    await this.interaction.whenIdle();
   }
 }

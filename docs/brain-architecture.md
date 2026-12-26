@@ -1,8 +1,8 @@
 # 当前大脑架构
 
-本轮验证：编译与全部 **334 项模拟测试通过**；动作/查询及阶段 JSON Schema、提示词审阅包已重新导出。未进行真实模型或服务器复测。
+**2026-11-07 sim-v2-11：** V2 新增靠近、限时跟随、按库存验收拾取三个有界技能；修复已复现的 1.21.1 配方包类型编号。359 项自动测试通过，并完成独立测试账号的基础实机回归；完整 LLM 游戏任务仍未验收。接口、日志和边界见 [伙伴技能与实机记录](companion-skills.md)。
 
-更新：2026-11-05，sim-v2-9。V2 使用一个决策模型，取消理解、主控、执行、独立验收之间的模型交接。世界查询和动作结果直接回到同一个决策循环。
+更新：2026-11-07，sim-v2-11。V2 使用一个决策模型，取消理解、主控、执行、独立验收之间的模型交接。世界查询和动作结果直接回到同一个决策循环。
 
 ```mermaid
 flowchart TD
@@ -18,13 +18,15 @@ flowchart TD
   Q --> X
   B -->|propose：1–4个动作| V[程序参数、引用、前置条件校验]
   B -->|plan：可选有界重复阶段| P[阶段解释器]
+  B -->|skill：有界技能| K[技能参数、能力与预算校验]
+  K --> S
   P --> V
   V --> S[TaskScheduler]
   L --> S
   S --> A[ActionController → 唯一 ActionExecutor]
   A --> W[MinecraftActions → Mineflayer → 服务器]
   W --> X
-  B -->|finish| F[程序核对要求覆盖、证据引用及待对账状态]
+  B -->|finish| F[程序核对要求覆盖、证据引用、待对账状态及目标 checks]
   F -->|全部满足| D[保存完成状态并反馈玩家]
   F -->|未满足| X
   D --> U
@@ -56,6 +58,7 @@ flowchart TD
 | tool-contracts.ts | 查询输入含义与输出路径，作为模型接口契约随提示词审阅 |
 | observation.ts / targets.ts | 当前世界观察和统一短期引用，不负责选任务或自动重试 |
 | agent-context.ts / agent-store.ts | 有限工作上下文、完整持久事件和按需证据读取 |
+| companion-skills.ts / skill-runtime.ts | 三个有界伙伴技能，限定操作和数量；真实库存/距离反馈 |
 | stage-plan.ts | 可选有界阶段图、参数绑定、循环和中断；失败返回决策循环 |
 | agent-preflight.ts / operation-gateway.ts | 参数、有效引用、版本能力与执行前提等程序校验 |
 | scheduler.ts / controller.ts / executor.ts | 排队、取消、原生动作互斥和唯一写入控制权 |

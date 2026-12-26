@@ -1,4 +1,4 @@
-import { DEFAULT_SKILLS } from './builtin-skills.js';
+import { createCompanionSkills } from './companion-skills.js';
 import type { SkillRegistry } from './skill-runtime.js';
 import type {
   ControllerPort,
@@ -45,7 +45,7 @@ export class TaskScheduler {
   constructor(
     private readonly controller: ControllerPort,
     private readonly ledger: TaskLedger = new MemoryTaskLedger(),
-    private readonly skills: SkillRegistry = DEFAULT_SKILLS,
+    private readonly skills: SkillRegistry = createCompanionSkills(),
   ) {
     for (const record of this.ledger.load()) {
       this.records.set(record.task.id, record);
@@ -335,7 +335,7 @@ export class TaskScheduler {
       status,
       partialEffects: [],
       error: { code, message },
-      leaseState: 'free',
+      leaseState: this.controller.busy ? 'held' : 'free',
     };
   }
 
@@ -385,6 +385,10 @@ export class TaskScheduler {
       if (step.timeoutMs !== undefined
         && (!Number.isInteger(step.timeoutMs) || step.timeoutMs < 1 || step.timeoutMs > 300_000)) {
         throw new Error(`INVALID_STEP_TIMEOUT: ${step.id}`);
+      }
+      if (step.operationPolicy && (!step.skill || !Array.isArray(step.operationPolicy.allowed)
+        || !Number.isInteger(step.operationPolicy.maxActions) || step.operationPolicy.maxActions < 1 || step.operationPolicy.maxActions > 64)) {
+        throw new Error(`INVALID_OPERATION_POLICY: ${step.id}`);
       }
       if (step.retry) {
         if (!Number.isInteger(step.retry.maxAttempts) || step.retry.maxAttempts < 1) {

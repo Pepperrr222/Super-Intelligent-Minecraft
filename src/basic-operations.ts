@@ -9,9 +9,11 @@ export function operationCatalog(version?: string, capabilities?: readonly strin
     const capability = type.startsWith('container_') ? 'container' : type.startsWith('furnace_') ? 'furnace'
       : type.startsWith('brewing_') ? 'brewing' : type.startsWith('trade') ? 'trade'
       : type === 'unequip' ? 'equip' : ['look_at', 'look_at_entity'].includes(type) ? 'look'
+      : type === 'engage_entity' ? 'attack_once'
       : type === 'move_ticks' ? 'move' : type === 'follow' ? 'navigate'
       : type.startsWith('wait') ? 'wait' : type === 'craft_output' ? 'craft' : type;
-    const reason = !['1.21.1', '1.21.6'].includes(version ?? '') ? '网关尚未适配此版本'
+    const reason = !version ? '尚未获取到有效游戏观测（机器人未就绪或连接中断）'
+      : !['1.21.1', '1.21.6'].includes(version) ? '网关尚未适配此版本'
       : type.startsWith('brewing_') && version !== '1.21.6' ? '酿造槽位仅适配 1.21.6'
       : type === 'dismount' && version === '1.21.6' ? '新输入包分支的下乘语义未验证'
       : capabilities && !capabilities.includes(capability) ? `缺少能力: ${capability}` : undefined;

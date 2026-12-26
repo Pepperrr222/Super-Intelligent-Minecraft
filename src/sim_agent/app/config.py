@@ -1,4 +1,4 @@
-"""Strict-ish loading of the configuration contract in docs/PROTOCOL.md.
+"""Strict-ish loading of the configuration contract in docs/archive/python/PROTOCOL.md.
 
 Secret *paths* only: this module never reads the model key file.  The key is
 read lazily and only by :mod:`sim_agent.planning.model`.

@@ -3,8 +3,24 @@ import assert from 'node:assert/strict';
 import { AgentBrain, brainPromptManifest } from '../src/agent-brain.js';
 import { AgentLoop } from '../src/agent-loop.js';
 import { CompanionRuntime } from '../src/runtime.js';
+import { agentDecisionSchema, criteriaSchema } from '../src/agent-contract.js';
 import type { LlmRequest } from '../src/llm.js';
 import { fixture } from './fixtures.js';
+
+test('goal decision criteria must carry checks or an explicit unverifiable marker', () => {
+  const base = { kind: 'goal', mode: 'new', objective: '砍树并捡起来', assumptions: [] };
+  const bare = agentDecisionSchema.safeParse({ ...base,
+    criteria: [{ id: 'pickup', text: '把砍下的云杉原木捡起来' }] });
+  assert.equal(bare.success, false);
+  assert.ok(JSON.stringify(bare.error.issues).includes('unverifiable'));
+  const declared = agentDecisionSchema.safeParse({ ...base,
+    criteria: [{ id: 'pickup', text: '把砍下的云杉原木捡起来', unverifiable: true }] });
+  assert.equal(declared.success, true);
+  const checked = agentDecisionSchema.safeParse({ ...base,
+    criteria: [{ id: 'pickup', text: '捡起云杉原木', checks: [{ kind: 'collected_at_least', item: 'spruce_log', count: 1 }] }] });
+  assert.equal(checked.success, true);
+  assert.equal(criteriaSchema.safeParse([{ id: 'pickup', text: '把砍下的云杉原木捡起来' }]).success, true);
+});
 
 test('brain rejects unreviewed or obsolete prompts before calling its client', async () => {
   let calls = 0;
@@ -22,13 +38,13 @@ test('review manifest contains exactly the system messages sent for every brain 
   const brain = new AgentBrain({ requirePromptApproval: true, approvedPromptHash: manifest.hash,
     director: { complete: async request => { seen.push(request); return '{}'; } } });
   for (const prompt of manifest.prompts) {
-    const response = await brain.infer(prompt.role, { message: { text: '你好' } }, new AbortController().signal);
+    const response = await brain.infer(prompt.role, { trigger: prompt.trigger, message: { text: '你好' } }, new AbortController().signal);
     assert.equal(seen.at(-1)!.system, prompt.system);
     assert.equal(seen.at(-1)!.maxTokens, prompt.maxTokens);
     assert.equal(response.result.ok, false);
   }
-  assert.equal(seen.length, 1); // Invalid output is returned to the budgeted orchestrator, never retried here.
-  assert.deepEqual(manifest.prompts.map(p => p.role), ['decision']);
+  assert.equal(seen.length, 2); // Invalid output is returned to the budgeted orchestrator, never retried here.
+  assert.deepEqual(manifest.prompts.map(p => p.trigger), ['goal_step', 'player_message']);
 });
 
 test('brain reports schema errors and accepts a corrected decision with original context intact', async () => {
@@ -73,7 +89,6 @@ test('default runtime sends every ordinary input to the reasoning brain, never t
   const calls: string[] = [];
   const runtime = new CompanionRuntime(bot, { owners: ['alice'],
     agent: { approvedPromptHash: brainPromptManifest().hash },
-    brain: { fastLlm: { complete: async () => { assert.fail('fast classifier must not run'); } } },
     llm: { complete: async request => {
       const role = request.system.split('\n')[0]; calls.push(role);
       const text = JSON.parse(request.user).message?.text;
@@ -102,7 +117,7 @@ test('unreviewed runtime keeps local stop and pause available and sends no model
   const stop = runtime.scheduler.stop.bind(runtime.scheduler);
   runtime.scheduler.stop = reason => { stops++; return stop(reason); };
   try {
-    for (const [id, text] of ['砍树', '暂停', '停止'].entries()) {
+    for (const [id, text] of ['砍树', '!暂停', '!停止'].entries()) {
       await runtime.interaction.handle({ id: String(id), text, player: 'alice', receivedAt: Date.now() });
     }
     assert.equal(calls, 0); assert.equal(stops, 2);
@@ -110,19 +125,18 @@ test('unreviewed runtime keeps local stop and pause available and sends no model
   } finally { runtime.stop(); }
 });
 
-test('default runtime advances an ordinary task through scheduler and evidence-based completion', async () => {
+test('default runtime executes a task but free-text-only completion awaits verification', async () => {
   const { bot, actions } = fixture('1.21.1'); actions.dispose(); bot.whisper = () => {};
   let proposed = false;
   const calls: string[] = [];
   const runtime = new CompanionRuntime(bot, { owners: ['alice'],
     agent: { approvedPromptHash: brainPromptManifest().hash },
-    brain: { fastLlm: { complete: async () => { assert.fail('executor must default to the reasoning model'); } } },
     llm: { complete: async request => {
       const role = request.system.split('\n')[0].split('=')[1]; calls.push(role);
       const payload = JSON.parse(request.user);
       assert.equal(role, 'decision');
       if (payload.trigger === 'player_message') return JSON.stringify({ kind: 'goal', mode: 'new', objective: '等待片刻',
-        criteria: [{ id: 'waited', text: '完成一次等待' }], assumptions: [] });
+        criteria: [{ id: 'waited', text: '完成一次等待', unverifiable: true }], assumptions: [] });
       if (!proposed) {
         proposed = true;
         return JSON.stringify({ kind: 'propose', purpose: '等待片刻', operations: [{ type: 'wait', durationMs: 1 }] });
@@ -135,7 +149,7 @@ test('default runtime advances an ordinary task through scheduler and evidence-b
     assert.ok(runtime.interaction instanceof AgentLoop);
     await runtime.interaction.handle({ id: 'run', text: '等待片刻', player: 'alice', receivedAt: Date.now() });
     await runtime.interaction.whenIdle();
-    assert.equal(runtime.interaction.snapshot.goal?.status, 'completed');
+    assert.equal(runtime.interaction.snapshot.goal?.status, 'waiting_player');
     assert.deepEqual(calls, ['decision', 'decision', 'decision']);
     assert.equal(runtime.scheduler.list().length, 1);
     assert.equal(runtime.scheduler.list()[0].state, 'completed');

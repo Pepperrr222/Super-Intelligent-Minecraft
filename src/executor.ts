@@ -5,8 +5,14 @@ import { RecipeKnowledgeError } from './recipes.js';
 export class ActionError extends Error {
   constructor(public code: string, message: string, public data?: unknown) { super(message); }
 }
+/** Preserve program abort reasons; ordinary AbortController.abort() remains user cancellation. */
+export function abortReason(signal: AbortSignal, fallback = '调用方取消'): ActionError {
+  return signal.reason instanceof ActionError ? signal.reason : new ActionError('CANCELLED', fallback);
+}
 export interface Context {
   signal: AbortSignal;
+  /** Wall-clock deadline (epoch ms) of this action's timeout; lets long-running primitives budget recovery work. */
+  deadlineAt?: number;
   check(): void;
   cleanup(fn: () => void): void;
   sleep(ms: number): Promise<void>;
@@ -39,7 +45,10 @@ export class ActionExecutor {
     const timeout = options.timeoutMs ?? ('durationMs' in timed ? timed.durationMs + 5000 : 30_000);
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 300_000)
       return result('invalid', undefined, { code: 'INVALID_TIMEOUT', message: 'timeoutMs 必须在 1–300000 范围内' });
-    if (options.signal?.aborted) return result('cancelled', undefined, { code: 'CANCELLED', message: '请求已经取消' });
+    if (options.signal?.aborted) {
+      const reason = abortReason(options.signal, '请求已经取消');
+      return result(reason.code === 'TIMEOUT' ? 'timed_out' : 'cancelled', reason.data, { code: reason.code, message: reason.message });
+    }
     if (!this.ready()) return result('not_ready', undefined, { code: 'NOT_READY', message: '机器人未出生、已死亡或已断开连接' });
     if (this.lease) return result('busy', undefined, { code: 'BUSY', message: '前一个动作仍占用控制权；请等待其底层操作结束' });
     const lease = { id, abort: new AbortController(), action };
@@ -49,7 +58,7 @@ export class ActionExecutor {
     const clean = () => { while (cleanups.length) { try { cleanups.pop()!(); } catch { /* continue releasing other controls */ } } };
     const check = () => { if (signal.aborted) throw signal.reason; };
     const context: Context = {
-      signal, check,
+      signal, check, deadlineAt: startedAt + timeout,
       cleanup(fn) { if (signal.aborted) fn(); else cleanups.push(fn); },
       sleep(ms) {
         check();
@@ -61,7 +70,7 @@ export class ActionExecutor {
         });
       }
     };
-    const externalCancel = () => lease.abort.abort(new ActionError('CANCELLED', '调用方取消'));
+    const externalCancel = () => lease.abort.abort(abortReason(options.signal!));
     options.signal?.addEventListener('abort', externalCancel, { once: true });
     const timer = setTimeout(() => lease.abort.abort(new ActionError('TIMEOUT', '动作执行超时')), timeout);
     let onAbort!: () => void;

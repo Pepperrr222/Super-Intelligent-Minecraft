@@ -376,6 +376,32 @@
       "properties": {
         "type": {
           "type": "string",
+          "const": "close_window"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "clear_cursor"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
           "const": "look_at"
         },
         "targetRef": {
@@ -512,6 +538,26 @@
             "west"
           ]
         },
+        "half": {
+          "type": "string",
+          "enum": [
+            "top",
+            "bottom"
+          ]
+        },
+        "sneak": {
+          "type": "boolean"
+        },
+        "lookYaw": {
+          "type": "number",
+          "minimum": -6.283185307179586,
+          "maximum": 6.283185307179586
+        },
+        "lookPitch": {
+          "type": "number",
+          "minimum": -1.5707963267948966,
+          "maximum": 1.5707963267948966
+        },
         "targetRef": {
           "type": "string",
           "format": "uuid",
@@ -575,6 +621,55 @@
         "type": {
           "type": "string",
           "const": "attack_once"
+        },
+        "targetRef": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        }
+      },
+      "required": [
+        "type",
+        "targetRef"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "engage_entity"
+        },
+        "durationMs": {
+          "default": 12000,
+          "type": "integer",
+          "minimum": 500,
+          "maximum": 30000
+        },
+        "retreatHealth": {
+          "default": 6,
+          "type": "number",
+          "minimum": 0,
+          "maximum": 19
+        },
+        "allowShield": {
+          "default": true,
+          "type": "boolean"
+        },
+        "allowEat": {
+          "default": true,
+          "type": "boolean"
+        },
+        "allowPlayerTarget": {
+          "default": false,
+          "type": "boolean"
+        },
+        "playerSweepGuardDistance": {
+          "default": 2,
+          "type": "number",
+          "minimum": 0,
+          "maximum": 6
         },
         "targetRef": {
           "type": "string",

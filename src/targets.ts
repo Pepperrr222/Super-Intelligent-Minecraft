@@ -22,7 +22,18 @@ export type ObservedTarget = {
 type Entry = ObservedTarget & { dimension: string; version: string; stateId?: number;
   entityId?: number; uuid?: string; entityIdentity?: Bot['entity']; support?: Point; supportState?: number };
 const point = (p: Point): Point => ({ x: p.x, y: p.y, z: p.z });
-const empty = (name: string) => ['air', 'cave_air', 'void_air'].includes(name);
+const REPLACEABLE_NAMES = new Set([
+  'air', 'cave_air', 'void_air',
+  'short_grass', 'tall_grass', 'grass', 'fern', 'dead_bush', 'glow_lichen', 'vine',
+]);
+const replaceable = (block: NonNullable<ReturnType<Bot['blockAt']>>): boolean => {
+  if (REPLACEABLE_NAMES.has(block.name)) return true;
+  if (block.name === 'snow') {
+    const layers = Number((block as { getProperties?: () => Record<string, unknown> }).getProperties?.()?.layers ?? 1);
+    return Number.isFinite(layers) && layers <= 1;
+  }
+  return false;
+};
 const solidSupport = (block: NonNullable<ReturnType<Bot['blockAt']>>) => block.boundingBox === 'block'
   && block.shapes?.some(shape => shape.length === 6 && shape.every((value, index) => value === (index < 3 ? 0 : 1)));
 
@@ -31,8 +42,10 @@ export class TargetRegistry {
   private readonly entries = new Map<string, Entry>();
   constructor(private readonly bot: Bot, private readonly now = Date.now, private readonly ttlMs = 30_000) {}
   clear() { this.entries.clear(); }
-  private inRange(position: Point, radius: number) {
-    return this.bot.entity.position.distanceTo(new Vec3(position.x, position.y, position.z)) <= radius;
+  private inRange(position: Point | null | undefined, radius: number) {
+    if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y) || !Number.isFinite(position.z)) return false;
+    const origin = this.bot.entity?.position;
+    return !!origin && origin.distanceTo(new Vec3(position.x, position.y, position.z)) <= radius;
   }
   private add(value: Omit<Entry, 'ref' | 'observedAt' | 'expiresAt' | 'dimension' | 'version'>): ObservedTarget {
     const now = this.now();
@@ -71,8 +84,10 @@ export class TargetRegistry {
     return this.add({kind:'block',name:block.name,position:point(block.position),stateId:block.stateId});
   }
   registerPosition(position: Point) {
-    if (!this.inRange(position, 32) || !this.bot.blockAt(new Vec3(position.x, position.y, position.z))) {
-      throw new ActionError('POSITION_NOT_OBSERVED', '位置必须在32格内已加载区域；可分段探索，不证明位置可达');
+    // A coordinate is usable when its client chunk is loaded, even beyond the
+    // 32-block entity/block observation radius. Reachability remains unknown.
+    if (!this.bot.blockAt(new Vec3(position.x, position.y, position.z))) {
+      throw new ActionError('POSITION_NOT_OBSERVED', '坐标所在区块尚未加载；先探索或等待加载，不证明位置可达');
     }
     return { target: this.add({ kind: 'position', name: 'local_position', position: point(position) }),
       scope: 'loaded_client_chunks', reachable: 'unknown' };
@@ -92,14 +107,16 @@ export class TargetRegistry {
     }
     if (query.placements) {
       const origin = b.entity.position.floored();
-      // Enumerate local supported air cells. Selection belongs to the model.
-      for (let x = -2; x <= 2 && targets.length < query.limit; x++) for (let z = -2; z <= 2 && targets.length < query.limit; z++) {
-        const destination = origin.offset(x, 0, z), support = destination.offset(0, -1, 0);
-        if (!this.inRange(destination, query.radius) || this.occupied(destination)) continue;
-        const above = b.blockAt(destination), below = b.blockAt(support);
-        if (!above || !empty(above.name) || !below || !solidSupport(below)) continue;
-        targets.push(this.add({ kind: 'placement', name: 'supported_air', position: point(destination),
-          stateId: above.stateId, support: point(support), supportState: below.stateId }));
+      // Enumerate local supported air/replaceable cells (prefer level ground, then 1-block ledges).
+      for (const dy of [0, -1, 1]) {
+        for (let x = -2; x <= 2 && targets.length < query.limit; x++) for (let z = -2; z <= 2 && targets.length < query.limit; z++) {
+          const destination = origin.offset(x, dy, z), support = destination.offset(0, -1, 0);
+          if (!this.inRange(destination, query.radius) || this.occupied(destination)) continue;
+          const above = b.blockAt(destination), below = b.blockAt(support);
+          if (!above || !replaceable(above) || !below || !solidSupport(below)) continue;
+          targets.push(this.add({ kind: 'placement', name: 'supported_air', position: point(destination),
+            stateId: above.stateId, support: point(support), supportState: below.stateId }));
+        }
       }
     }
     if (query.entities || query.entityNames.length || query.itemNames.length || query.entityKinds.length) for (const entity of Object.values(b.entities).filter(entity => entity !== b.entity
@@ -116,14 +133,32 @@ export class TargetRegistry {
   }
   private occupied(position: Point) {
     return [this.bot.entity, ...Object.values(this.bot.entities)].some(entity => entity.isValid !== false
+      && entity.name !== 'item'
+      && entity.name !== 'experience_orb'
       && Math.abs(entity.position.x - position.x - 0.5) < 0.8
       && Math.abs(entity.position.z - position.z - 0.5) < 0.8
       && entity.position.y < position.y + 1 && entity.position.y + (entity.height ?? 2) > position.y);
   }
+  private occupiedBySelf(position: Point) {
+    const entity = this.bot.entity;
+    return entity.isValid !== false
+      && Math.abs(entity.position.x - position.x - 0.5) < 0.8
+      && Math.abs(entity.position.z - position.z - 0.5) < 0.8
+      && entity.position.y < position.y + 1 && entity.position.y + (entity.height ?? 2) > position.y;
+  }
   validatePlacement(position: Point) {
     const block = this.bot.blockAt(new Vec3(position.x, position.y, position.z));
-    if (!this.inRange(position, 32) || !block || !empty(block.name) || this.occupied(position)) {
-      throw new ActionError('PLACEMENT_CHANGED', '放置目的地未加载或已被方块/实体占用');
+    if (!this.inRange(position, 32) || !block) {
+      throw new ActionError('PLACEMENT_CHANGED', `放置目的地 (${position.x},${position.y},${position.z}) 未加载或超出范围`);
+    }
+    if (!replaceable(block)) {
+      throw new ActionError('PLACEMENT_CHANGED', `放置目的地 (${position.x},${position.y},${position.z}) 已有方块 ${block.name}，请勿重复放置或换支撑面`);
+    }
+    if (this.occupiedBySelf(position)) {
+      throw new ActionError('PLACEMENT_CHANGED', `放置目的地 (${position.x},${position.y},${position.z}) 被 Bot 自己占用，请先走开 2 格（如 moveTo 到 z+2 且 range:0）后再放`);
+    }
+    if (this.occupied(position)) {
+      throw new ActionError('PLACEMENT_CHANGED', `放置目的地 (${position.x},${position.y},${position.z}) 已被其他实体占用`);
     }
   }
   resolve(ref: string, kinds: Entry['kind'][]): Entry {
@@ -134,22 +169,25 @@ export class TargetRegistry {
       throw new ActionError('STALE_TARGET_REF', '目标维度或版本已改变，请重新观察');
     }
     if (!kinds.includes(entry.kind)) throw new ActionError('TARGET_KIND_MISMATCH', '目标引用种类不适用于此操作');
-    const position = entry.kind === 'entity' ? this.bot.entities[entry.entityId!]?.position : entry.position;
-    if (!position || !this.inRange(position, 32)) throw new ActionError('TARGET_NOT_OBSERVED', '目标不在当前观测范围');
     if (entry.kind === 'entity') {
       const entity = this.bot.entities[entry.entityId!];
-      if (!entity || entity.isValid === false || entity !== entry.entityIdentity || entity.uuid !== entry.uuid) throw new ActionError('STALE_TARGET_REF', '目标实体已改变');
-      return { ...entry, position: point(position) };
+      if (!entity || entity.isValid === false || !entity.position || entity !== entry.entityIdentity || entity.uuid !== entry.uuid) {
+        throw new ActionError('STALE_TARGET_REF', '目标实体已改变或已离开');
+      }
+      if (!this.inRange(entity.position, 32)) throw new ActionError('TARGET_NOT_OBSERVED', '目标不在当前观测范围');
+      return { ...entry, position: point(entity.position) };
     }
+    const { position } = entry;
     if (entry.kind === 'position') {
       if (!this.bot.blockAt(new Vec3(position.x, position.y, position.z))) throw new ActionError('TARGET_NOT_OBSERVED', '探索位置已卸载');
       return entry;
     }
+    if (!this.inRange(position, 32)) throw new ActionError('TARGET_NOT_OBSERVED', '目标不在当前观测范围');
     const block = this.bot.blockAt(new Vec3(entry.position.x, entry.position.y, entry.position.z));
     if (!block || block.stateId !== entry.stateId) throw new ActionError('STALE_TARGET_REF', '目标方块已变化或卸载');
     if (entry.kind === 'placement') {
       const support = this.bot.blockAt(new Vec3(entry.support!.x, entry.support!.y, entry.support!.z));
-      if (!empty(block.name) || !support || support.stateId !== entry.supportState || !solidSupport(support)
+      if (!replaceable(block) || !support || support.stateId !== entry.supportState || !solidSupport(support)
         || this.occupied(entry.position)) throw new ActionError('PLACEMENT_CHANGED', '放置位置已被占用或支撑发生变化');
     }
     return entry;

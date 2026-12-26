@@ -59,15 +59,35 @@ export const nativeActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('navigate'), position: blockPosition, range: number.min(0).max(16).default(1) }).strict(),
   z.object({ type: z.literal('follow'), entityId: number.int().nonnegative(), distance: number.min(1).max(16).default(2), durationMs: duration }).strict(),
   z.object({ type: z.literal('dig'), position: blockPosition }).strict(),
-  z.object({ type: z.literal('place'), reference: blockPosition, face: z.enum(['up', 'down', 'north', 'south', 'east', 'west']) }).strict(),
+  z.object({
+    type: z.literal('place'),
+    reference: blockPosition,
+    face: z.enum(['up', 'down', 'north', 'south', 'east', 'west']),
+    half: z.enum(['top', 'bottom']).optional(),
+    sneak: z.boolean().optional(),
+    lookYaw: number.min(-Math.PI * 2).max(Math.PI * 2).optional(),
+    lookPitch: number.min(-Math.PI / 2).max(Math.PI / 2).optional(),
+  }).strict(),
   z.object({ type: z.literal('equip'), item, destination: destination.default('hand') }).strict(),
   z.object({ type: z.literal('unequip'), destination }).strict(),
   z.object({ type: z.literal('select_slot'), slot: number.int().min(0).max(8) }).strict(),
   z.object({ type: z.literal('use_item'), durationMs: duration, offHand: z.boolean().default(false) }).strict(),
   z.object({ type: z.literal('consume') }).strict(),
   z.object({ type: z.literal('activate_block'), position: blockPosition }).strict(),
+  z.object({ type: z.literal('close_window') }).strict(),
+  z.object({ type: z.literal('clear_cursor') }).strict(),
   z.object({ type: z.literal('activate_entity'), entityId: number.int().nonnegative() }).strict(),
   z.object({ type: z.literal('attack_once'), entityId: number.int().nonnegative() }).strict(),
+  z.object({
+    type: z.literal('engage_entity'),
+    entityId: number.int().nonnegative(),
+    durationMs: number.int().min(500).max(30_000).default(12_000),
+    retreatHealth: number.min(0).max(19).default(6),
+    allowShield: z.boolean().default(true),
+    allowEat: z.boolean().default(true),
+    allowPlayerTarget: z.boolean().default(false),
+    playerSweepGuardDistance: number.min(0).max(6).default(2),
+  }).strict(),
   z.object({ type: z.literal('craft'), item, repetitions: number.int().min(1).max(64), table: blockPosition.optional(), recipeRef: recipeRefSchema.optional() }).strict(),
   z.object({ type: z.literal('toss'), item, count }).strict(),
   z.object({ type: z.literal('container_transfer'), position: blockPosition, direction: z.enum(['deposit', 'withdraw']), item, count }).strict(),
@@ -107,7 +127,7 @@ export const modelConditionSchema = z.discriminatedUnion('kind', [
 export const basicOperationSchema = z.discriminatedUnion('type', [
   native('move'), native('look'), native('equip').extend({ destination }), native('unequip'), native('select_slot'), native('use_item').extend({ offHand: z.boolean() }), native('consume'),
   native('toss'), native('wait'), native('wait_ticks'), native('move_ticks'), native('use_item_ticks').extend({ offHand: z.boolean() }), native('fish_once'),
-  native('vehicle_control'), native('dismount'), native('say'),
+  native('vehicle_control'), native('dismount'), native('say'), native('close_window'), native('clear_cursor'),
   native('look_at').omit({ position: true }).extend({ targetRef }),
   native('look_at_entity').omit({ entityId: true }).extend({ targetRef, part: z.enum(['head', 'body', 'legs', 'feet']) }),
   native('navigate').omit({ position: true }).extend({ targetRef, range: number.min(0).max(16) }),
@@ -117,6 +137,7 @@ export const basicOperationSchema = z.discriminatedUnion('type', [
   native('activate_block').omit({ position: true }).extend({ targetRef }),
   native('activate_entity').omit({ entityId: true }).extend({ targetRef }),
   native('attack_once').omit({ entityId: true }).extend({ targetRef }),
+  native('engage_entity').omit({ entityId: true }).extend({ targetRef }),
   z.object({ type: z.literal('craft'), item, count: count.optional(), repetitions: native('craft').shape.repetitions.optional(), recipeRef: recipeSelectionSchema, tableRef: targetRef.optional() })
     .strict().refine(value => (value.count !== undefined) !== (value.repetitions !== undefined), '指定 count 或 repetitions 中的一项'),
   native('container_transfer').omit({ position: true }).extend({ targetRef }),
@@ -154,14 +175,30 @@ export function inputJsonSchema(schema: z.ZodType): z.core.JSONSchema.BaseSchema
 export const basicOperationJsonSchema = inputJsonSchema(basicOperationSchema);
 export const inventoryReferencesQuerySchema = z.object({ type: z.literal('observe_inventory'), offset: number.int().min(0).max(36).default(0), limit: number.int().min(1).max(16).default(8) }).strict();
 export const operationSchemaQuerySchema = z.object({ type: z.literal('operation_schema'), types: z.array(z.string().min(1).max(64)).min(1).max(4) }).strict();
-export const modelQuerySchema = z.discriminatedUnion('type', [...knowledgeQuerySchema.options, targetQuerySchema, inventoryReferencesQuerySchema, operationSchemaQuerySchema]);
+export const surroundingsQuerySchema = z.object({
+  type: z.literal('scan_surroundings'),
+  radius: number.int().min(4).max(32).default(16),
+  verticalDown: number.int().min(1).max(16).default(5),
+  verticalUp: number.int().min(2).max(24).default(12),
+  maxStructures: number.int().min(1).max(12).default(6),
+  focus: z.enum(['all', 'structures', 'terrain']).default('all'),
+}).strict();
+export const localGridQuerySchema = z.object({
+  type: z.literal('inspect_local_grid'),
+  center: blockPosition.optional(),
+  radius: number.int().min(1).max(6).default(3),
+  yDown: number.int().min(1).max(4).default(2),
+  yUp: number.int().min(1).max(4).default(2),
+  focusPoint: blockPosition.optional(),
+}).strict();
+export const modelQuerySchema = z.discriminatedUnion('type', [...knowledgeQuerySchema.options, targetQuerySchema, inventoryReferencesQuerySchema, operationSchemaQuerySchema, surroundingsQuerySchema, localGridQuerySchema]);
 export type ModelQuery = z.infer<typeof modelQuerySchema>;
 export const querySchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('register_position'), position: blockPosition }).strict(),
-  targetQuerySchema, inventoryReferencesQuerySchema, operationSchemaQuerySchema,
+  targetQuerySchema, inventoryReferencesQuerySchema, operationSchemaQuerySchema, surroundingsQuerySchema, localGridQuerySchema,
   z.object({ type: z.literal('snapshot'), radius: number.min(1).max(32).default(16) }).strict(),
   z.object({ type: z.literal('inspect_block'), position: blockPosition }).strict(),
-  z.object({ type: z.literal('find_blocks'), names: z.array(item).min(1).max(32), radius: number.int().min(1).max(32).default(16), limit: number.int().min(1).max(128).default(32) }).strict(),
+  z.object({ type: z.literal('find_blocks'), names: z.array(item).min(1).max(32), radius: number.int().min(1).max(32).default(16), limit: number.int().min(1).max(128).default(32), exposedOnly: z.boolean().default(false) }).strict(),
   z.object({ type: z.literal('recipes'), item, table: blockPosition.optional() }).strict(),
   z.object({ type: z.literal('verify'), condition: conditionSchema }).strict(), ...knowledgeQuerySchema.options,
 ]);

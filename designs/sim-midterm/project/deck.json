@@ -1,0 +1,37 @@
+{
+  "v": 4,
+  "createdOnFiles": { "v": 1, "at": "2026-11-13T08:50:00Z" },
+  "lists": "css",
+  "title": "SIM · Minecraft 智能伙伴 · 中期展示",
+  "cover": "cover",
+  "order": [
+    "cover",
+    "problem",
+    "principles",
+    "layers",
+    "sequence",
+    "protocol",
+    "evidence",
+    "bench",
+    "progress",
+    "learning",
+    "close"
+  ],
+  "sections": {
+    "s1": { "description": "从现有 LLM 智能体的五个问题走到三条设计原则与项目定位", "start": "cover" },
+    "s2": { "description": "四层架构、一次任务的时序与受约束的决策协议", "start": "layers" },
+    "s3": { "description": "模型与程序的接口约定、真实服务器上的关键证据，以及自建的评测基准 CoCraftBench", "start": "protocol" },
+    "s4": { "description": "进度对照、两个想做的方向与下一阶段的实机验收计划", "start": "progress" }
+  },
+  "faces": {
+    "noto-serif-sc": {
+      "family": "Noto Serif SC",
+      "href": "https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;600;700&display=swap"
+    },
+    "noto-sans-sc": {
+      "family": "Noto Sans SC",
+      "href": "https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap"
+    }
+  },
+  "designSystems": []
+}

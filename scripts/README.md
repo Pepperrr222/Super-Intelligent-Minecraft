@@ -13,9 +13,9 @@
 | dashboard.py | 查看本地任务和模型输出记录 | 否 |
 | probe_model.py | 验证模型接口连接 | 会调用，可能计费 |
 
-新版业务协议离线演示入口为 Python 模块 sim_agent.app.hierarchical_demo，需 PYTHONPATH=src。命令见 [架构修订](../docs/implementation/COORDINATOR_AUTONOMY.md)。
+新版业务协议离线演示入口为 Python 模块 sim_agent.app.hierarchical_demo，需 PYTHONPATH=src。命令见 [架构修订](../docs/archive/python/implementation/COORDINATOR_AUTONOMY.md)。
 
-显式 dev.py run --action-debug 是例外：不创建模型客户端，直接调试原木采集、坐标移动、停止。详见 [零模型动作调试](../docs/ACTION_DEBUG.md)。
+显式 dev.py run --action-debug 是例外：不创建模型客户端，直接调试原木采集、坐标移动、停止。详见 [零模型动作调试](../docs/archive/python/ACTION_DEBUG.md)。
 
 ## 游戏测试服与验收
 
@@ -30,6 +30,6 @@
 | export_acceptance.py / export_cloud_acceptance.py | 从既有记录导出摘要 |
 | fixture_commands.txt | 手动布置测试场景的指令参考 |
 
-脚本参数以其 --help 和 [开发说明](../docs/DEVELOPMENT.md) 为准。阅读导航不会启动测试；真实验收与日常无费用本地检查分开。
+脚本参数以其 --help 和 [开发说明](../docs/archive/python/DEVELOPMENT.md) 为准。阅读导航不会启动测试；真实验收与日常无费用本地检查分开。
 
 原始运行记录保留在配置的 runtime_dir 或 runtime/ 中，不随整理删除、不提交 Git。历史摘要在 benchmarks/results/，与当前架构的完整实机验收分开。

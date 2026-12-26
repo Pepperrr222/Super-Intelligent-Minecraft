@@ -1,13 +1,15 @@
 import { createHash } from 'node:crypto';
 import type { Bot } from 'mineflayer';
+import { extractItemEnchants } from './observation.js';
 
 export type NativeRecipe = ReturnType<Bot['recipesAll']>[number];
 export type RecipeIngredient = { item: string; count: number };
 /** Name-only recipe matching cannot safely choose among decorated/damaged variants. */
 export function specialMaterial(item:any):boolean {
   try {
-    return !!(item?.nbt || item?.customName || item?.enchants?.length || item?.durabilityUsed || item?.metadata
-      || (item?.components && Object.keys(item.components).length));
+    return !!(item?.nbt || item?.customName || extractItemEnchants(item).length > 0 || item?.durabilityUsed || item?.metadata
+      || (item?.components && Object.keys(item.components).length)
+      || (item?.componentMap instanceof Map && item.componentMap.size > 0));
   } catch { return true; }
 }
 export type RecipeRecord = {

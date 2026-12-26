@@ -1,24 +1,26 @@
 # LLM 基本操作与观测引用
 
+2026-11-25：当前工作区在 Minecraft 1.21.1 完成 **76/76 模型操作探针**，46 种操作 coverage 无缺失，证据见 `logs/all-live/2026-11-25T12-28-54-047Z/operate.{jsonl,csv}`。三种酿造操作只验证版本门拒绝；`vehicle_control` 只证明持续输入，不证明船实际位移；`dismount` 不证明安全落地。每次连接仍有两条非致命 `PartialReadError`。本轮未调用真实 LLM。
+
 2026-11-05：V2 使用单模型 decision，动作输出为 `kind:propose`；下文 `kind:operations` 属于 legacy。`snapshot.entities[].ref`、`find_blocks.blocks[].ref`、已加载范围内 `inspect_block.ref` 与 `observe_targets.targets[].ref` 使用同一个引用注册表。不要把数字实体 id/实体 uuid 用作 targetRef。引用默认 30 秒有效，重复观察不延长旧引用寿命，过期后重新观察获得新引用。
 
 掉落物按内容查询：`{"type":"observe_targets","itemNames":["spruce_log","iron_ingot"],"radius":16,"limit":16}`；所有掉落物含身份未知者使用 `entityKinds:["item"]`；玩家使用 `entityKinds:["player"]`，可结合 `entityNames`。实体过滤字段隐式开启实体观测，多项实体过滤取交集。`blockNames` 与旧 `names` 合并后只查询方块，和实体查询共享 limit；目标过多时分别查询。空结果只代表当前加载范围内未匹配。
 
 2026-11-02 更新：当前 45 动作、12 查询、275 项自动测试；模型关键意图参数改为显式必填，新增本地 position 引用、手持与掉落物身份观察，见 [V2 运行说明](agent-v2.md)。下文 251 项/11 查询为此前基线。
 
-状态：2026-11-01 扩展为全部 44 种原生动作的模型操作入口。251 项自动测试通过；尚无完整实机任务验收。当前为 45 种底层动作（含 operate 网关）和 11 种只读查询。1.21.1 可调用 41 种操作，三种酿造槽位接口仅适配 1.21.6；1.21.6 可调用 43 种，下乘因已知输入包限制禁用。默认项目目标仍为 1.21.1。
+状态：2026-11-25 当前为 **47 种底层动作（含 operate 网关）/46 种模型操作/14 种只读查询**；46 种模型操作已在 1.21.1 实机探针通过，三种酿造槽位仅适配 1.21.6，1.21.1 只验证版本门拒绝。默认项目目标仍为 1.21.1。
 
 ## 完整目录与可用性
 
-[44 种操作完整参数/版本目录](operation-catalog.md) 和 [机器可读 Schema](operations.schema.json) 均由 `pnpm schema` 生成。模型每轮收到 operationCatalog（全部动作、可用状态和不可用原因）与 availableOperations（当前允许名单），按需查询精确参数：
+[46 种操作完整参数/版本目录](operation-catalog.md) 和 [机器可读 Schema](operations.schema.json) 均由 `pnpm schema` 生成。模型每轮收到 operationCatalog（全部动作、可用状态和不可用原因）与 availableOperations（当前允许名单），按需查询精确参数：
 
 ```json
 {"kind":"query","query":{"type":"operation_schema","types":["move_ticks","look_at_entity"]}}
 ```
 
-types 每次 1–4 项；结果过大时每次只查一项。这样不用把 44 份完整 Schema 塞进每一轮上下文，也不把暂不可用动作隐藏。可用状态受版本和配置的 capabilities 限制，不表示材料、工具、设施、距离或其他前置条件满足，更不表示实机验收通过。
+types 每次 1–4 项；结果过大时每次只查一项。这样不用把 46 份完整 Schema 塞进每一轮上下文，也不把暂不可用动作隐藏。可用状态受版本和配置的 capabilities 限制，不表示材料、工具、设施、距离或其他前置条件满足，更不表示真实模型已会正确选择。
 
-操作定义复用原生 Action Schema 中的参数与枚举，针对坐标、实体、物品和报价转换成短期引用。回归检查 44 个原生动作和 44 个模型操作一一对应，新动作遗漏会触发检查失败。
+操作定义复用原生 Action Schema 中的参数与枚举，针对坐标、实体、物品和报价转换成短期引用。回归检查 46 个原生动作和 46 个模型操作一一对应，新动作遗漏会触发检查失败。
 
 所有参数 JSON Schema 采用输入模式：带默认值的字段可省略，craft 的 count/repetitions 互斥要求同时写入机器可读 Schema；按需查询和生成文件使用同一转换函数。
 
@@ -43,9 +45,10 @@ types 每次 1–4 项；结果过大时每次只查一项。这样不用把 44 
 | place | targetRef, item, face=up | 支持 placement 引用（上表面）或 block 支撑引用加任意六面；复查目的地占据及最终方块名 |
 | equip | item, destination=hand | API 结束后复查实际手持/装备槽 |
 | unequip | destination | API 结束后复查实际槽位为空 |
-| craft | item, count/repetitions, recipeRef, tableRef? | 新增产物数量和配方次数二选一；使用指定配方，沿用整批材料预检和对账 |
+| craft | item, count/repetitions, recipeRef, tableRef? | 新增产物数量和配方次数二选一；使用指定配方，沿用整批材料预检；逐批单 repetition 合成并在每批前停顿稳定服务器、每批后对账，光标占用或增量不足即诚实停止 |
+| clear_cursor | 无 | 光标持有物品时安全放回背包（空位或同名可合并堆叠），绝不丢弃；无空间报 INVENTORY_FULL；空光标幂等。合成失步遗留光标时的恢复入口 |
 | container_inspect | targetRef | 开窗读取并关闭，属于占租约的原生窗口操作 |
-| container_transfer | targetRef, direction, item, count | 一次存/取，结果仍以底层证据为准 |
+| container_transfer | targetRef, direction, item, count | 一次存/取；同时核对容器槽和玩家背包的精确增减，返回双侧变化回执，不能只凭背包变化宣称成功 |
 | furnace_inspect | targetRef | 查看熔炉当前槽位与进度 |
 | furnace_put | targetRef, slot, item, count | 装料或燃料，不代表熔炼完成 |
 | furnace_take | targetRef, slot, expectedItem, minCount=1 | 等到阈值后取整堆，遵守原有超时与取消 |
@@ -93,14 +96,10 @@ names 默认为空、最多 16 个方块名；radius 默认 8（1–16）、limi
 
 ## 验证与阶段边界
 
-新增模拟回归涵盖引用脱敏/过期/跨 Bot/目标变化、支撑与手持检查、实体身份复用、严格 schema、owner/版本/能力/占用/重复失败、取消时保留原生租约以及装备真实后置检查。
+当前验证：`pnpm build`、413 项自动测试与 `pnpm schema` 通过；46 种模型操作的 1.21.1 实机探针 76/76 通过。模拟回归覆盖引用脱敏/过期/跨 Bot/目标变化、支撑与手持检查、实体身份复用、严格 schema、owner/版本/能力/占用/重复失败、取消时保留原生租约以及装备真实后置检查。
 
-本轮追加 7 项回归：全 44 项目录与绑定覆盖、物品引用、报价脱敏及结构化反馈、移动清理/聊天过滤、跨维度等待和 Schema 查询接线。原有 244 项与新增 7 项共 251 项通过。这些检查不代表 44 种真实玩法已经逐项实测。
+完整切片测试经过真实 1.21.1 本地配方数据和模拟 Bot，依次完成“原木 → 木板 → 工作台 → 装备 → 放置 → 重新观察 → 木棍 → 木镐 → 装备”。实机探针另行验证全部模型操作，但测试驱动器显式提供参数和批次，未调用真实 LLM，不能证明模型会自行构造完整切片。
 
-完整切片测试经过真实 1.21.1 本地配方数据和模拟 Bot，依次完成“原木 → 木板 → 工作台 → 装备 → 放置 → 重新观察 → 木棍 → 木镐 → 装备”。模型、世界效果均为模拟；测试驱动器显式请求两个操作批次，不代表 P3 自动持续目标已实现。
-
-2026-11-01 只读实机探针使用已配置的本机离线测试服和独立测试用户名。普通执行环境首次连接 EACCES；放开环境限制后客户端出生，报告版本 1.21.1，但出现协议解码跳包告警，目标查询返回 0 个可复查候选。结果为未通过，不能宣称引用实机验收，更没有执行完整写任务；根因尚未定位。记录保存在忽略目录 `logs/basic-operations-probe.json`。
+2026-11-01 的只读实机探针曾出现协议解码跳包告警且无可复查候选，是历史失败记录；后续全量实机已能正常出生、查询和执行，但登录时的两条 `PartialReadError` 仍未修复。不能把后续成功写成协议告警不存在。
 
 复现只读探针：先 `pnpm build`，再 `node scripts/probe-basic-operations.mjs`。它读取本地连接配置或 MC_* 环境变量，仅支持 offline 测试服；不聊天、不发移动控制、不制作或改变方块。无需打印连接地址或账号资料。
-
-本阶段已交付网关与引用原型。后续先排查实机协议和观测问题，再按 [实机手册](live-test.md) 验证基本操作；P3 持续目标循环与 P4 持久化仍未实现。

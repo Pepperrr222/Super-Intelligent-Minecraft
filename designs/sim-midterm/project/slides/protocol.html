@@ -1,0 +1,33 @@
+<section id="protocol" style="display:flex; flex-direction:column; gap:24px; padding:128px 128px 160px; background:#ffffff">
+  <p style="font-family:'Noto Sans SC', sans-serif; font-size:26px; letter-spacing:4px; color:#2f6b52">02 · 接口两侧</p>
+  <h2 style="width:1560px; font-family:'Noto Serif SC', Georgia, serif; font-size:56px; font-weight:600; line-height:1.2; color:#14191c">程序化任务完成状态判定</h2>
+  <div style="display:flex; flex-direction:row; gap:36px">
+    <div style="display:flex; flex-direction:column; gap:12px; flex:1">
+      <p style="font-family:'Noto Sans SC', sans-serif; font-size:24px; font-weight:600; color:#2f6b52">模型能说的七种话</p>
+      <table style="width:800px; font-family:'Noto Sans SC', sans-serif; font-size:21px; color:#14191c">
+        <tr><td style="color:#2f6b52">goal</td><td>把一句话拆成带验收条件的目标</td></tr>
+        <tr><td style="color:#2f6b52">plan</td><td>选技能，或给出下一批动作</td></tr>
+        <tr><td style="color:#2f6b52">act</td><td>执行单个动作，先过前置检查</td></tr>
+        <tr><td style="color:#2f6b52">query</td><td>只读查询，补充观测</td></tr>
+        <tr><td style="color:#2f6b52">reconcile</td><td>中断后核对没做完的操作</td></tr>
+        <tr><td style="color:#2f6b52">finish</td><td>提议完成，附每条 criteria 的判断</td></tr>
+        <tr><td style="color:#2f6b52">control</td><td>暂停、继续、取消</td></tr>
+      </table>
+    </div>
+    <div style="display:flex; flex-direction:column; gap:12px; flex:1">
+      <p style="font-family:'Noto Sans SC', sans-serif; font-size:24px; font-weight:600; color:#2f6b52">程序怎么判定</p>
+      <table style="width:800px; font-family:'Noto Sans SC', sans-serif; font-size:21px; color:#14191c">
+        <tr><td style="color:#2f6b52">inventory_at_least</td><td>背包数量不少于给定值</td></tr>
+        <tr><td style="color:#2f6b52">collected_at_least</td><td>本轮新增达标，看差值</td></tr>
+        <tr><td style="color:#2f6b52">block_is / position_near</td><td>方块状态、所在位置符合预期</td></tr>
+        <tr><td style="color:#2f6b52">equipment_is / health_at_least</td><td>装备与生命值达标</td></tr>
+        <tr><td style="color:#2f6b52">dimension_is / player_near</td><td>维度与玩家距离符合预期</td></tr>
+      </table>
+      <p style="width:800px; font-family:'Noto Sans SC', sans-serif; font-size:21px; line-height:1.5; color:#55605f">判定 unknown 不算通过，也不许当成 true；缺可执行检查项的目标进人工核实队列。</p>
+    </div>
+  </div>
+  <p style="width:1640px; font-family:'Noto Sans SC', sans-serif; font-size:22px; line-height:1.5; color:#55605f">预算在目标创建时确定：总步数、墙钟时间、调用次数，单动作另有超时。证据分三级——程序确认、客户端观测、模型推测，汇报与验收只采信前两级。</p>
+  <p style="position:absolute; bottom:64px; left:128px; font-family:'Noto Sans SC', sans-serif; font-size:24px; color:#79837f">SIM · 项目展示</p>
+  <p style="position:absolute; right:128px; bottom:64px; font-family:'Noto Sans SC', sans-serif; font-size:24px; color:#79837f">06 / 11</p>
+  <aside>这一页是技术上的核心接口。左边是模型世界的边界，右边是游戏世界的边界，中间那层负责翻译和核对。collected_at_least 是后来补的：之前背包里原有的材料会被算进这一轮，看着像收集成功，其实一个没捡。</aside>
+</section>

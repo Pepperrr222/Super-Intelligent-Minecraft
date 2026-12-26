@@ -1,0 +1,30 @@
+<section id="problem" style="display:flex; flex-direction:column; gap:26px; padding:128px 128px 160px; background:#ffffff">
+  <p style="font-family:'Noto Sans SC', sans-serif; font-size:26px; letter-spacing:4px; color:#2f6b52">01 · 问题与定位</p>
+  <h2 style="width:1500px; font-family:'Noto Serif SC', Georgia, serif; font-size:56px; font-weight:600; line-height:1.2; color:#14191c">现有智能体的问题</h2>
+  <p style="width:1600px; font-family:'Noto Sans SC', sans-serif; font-size:25px; line-height:1.55; color:#3f4a4c">常见的开源智能体几乎都绕不开下面五种做法。它们的共同点是：模型既负责判断，又亲自驱动每一个动作；任何一步出错，都会传到整个任务。</p>
+  <table style="width:1664px; font-family:'Noto Sans SC', sans-serif; font-size:25px; color:#14191c">
+    <tr><th style="width:32%; color:#2f6b52">常见做法</th><th style="width:68%; color:#2f6b52">在实际任务里会出现什么问题</th></tr>
+    <tr><td>每个动作都调用一次模型</td><td>每次要 0.5～3 秒，动作连着做时等待不断累积</td></tr>
+    <tr><td>由模型自己宣布完成</td><td>请求发出去了，服务器可能没接受，任务却已被标成成功</td></tr>
+    <tr><td>失败之后直接重试</td><td>不判断原因，同样的问题重复几次，副作用也叠加几次</td></tr>
+    <tr><td>多个模块同时操作角色</td><td>互相抢占同一个客户端，状态前后不一致</td></tr>
+    <tr><td>一次把几十步全部想好</td><td>计划在第一步就过期，中途没有机会停下来重来</td></tr>
+  </table>
+  <div style="display:flex; flex-direction:row; gap:24px; padding:22px 0 0; border-top:2px solid #2f6b52">
+    <div style="display:flex; flex-direction:column; gap:6px; flex:1">
+      <p style="font-family:'Noto Sans SC', sans-serif; font-size:20px; letter-spacing:2px; color:#2f6b52">最低要求</p>
+      <p style="font-family:'Noto Sans SC', sans-serif; font-size:23px; line-height:1.5; color:#3f4a4c">一个能做长程任务的基础智能体：能暂停、能取消、能恢复。</p>
+    </div>
+    <div style="display:flex; flex-direction:column; gap:6px; flex:1">
+      <p style="font-family:'Noto Sans SC', sans-serif; font-size:20px; letter-spacing:2px; color:#2f6b52">目前已经做到</p>
+      <p style="font-family:'Noto Sans SC', sans-serif; font-size:23px; line-height:1.5; color:#3f4a4c">底层动作库、程序化验收等</p>
+    </div>
+    <div style="display:flex; flex-direction:column; gap:6px; flex:1">
+      <p style="font-family:'Noto Sans SC', sans-serif; font-size:20px; letter-spacing:2px; color:#2f6b52">想继续做的两件事</p>
+      <p style="font-family:'Noto Sans SC', sans-serif; font-size:23px; line-height:1.5; color:#3f4a4c">自我学习能力，以及换一个整合包也能工作的模组适配。</p>
+    </div>
+  </div>
+  <p style="position:absolute; bottom:64px; left:128px; font-family:'Noto Sans SC', sans-serif; font-size:24px; color:#79837f">SIM · 项目展示</p>
+  <p style="position:absolute; right:128px; bottom:64px; font-family:'Noto Sans SC', sans-serif; font-size:24px; color:#79837f">02 / 11</p>
+  <aside>这一页同时交代问题和定位。左边表格是靶子，下面三栏说明我们做到哪一步、还想做什么；后面所有内容都按这三栏展开。特别要提的是第二条——模型说“做完了”就结束，这是我们最想解决的那种假成功。</aside>
+</section>

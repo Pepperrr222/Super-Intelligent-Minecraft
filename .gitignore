@@ -33,4 +33,12 @@ logs/
 .pnpm-store/
 .reference/
 .companion.local.json
+.launcher.local.json
 .prompt-approval.local.json
+.agents-anywhere/
+.prompt-review/
+.qoder/
+*.lnk
+blueprints/*.litematic
+blueprints/*.schem
+blueprints/*.nbt

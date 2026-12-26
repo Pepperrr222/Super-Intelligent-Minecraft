@@ -92,7 +92,7 @@ brewing_inspect/put/take仅适配1.21.6已核对的窗口布局，检查窗口�
 
 move_ticks、use_item_ticks和wait_ticks在进程内部监听physicsTick，可取消并清理。模型只传一次目标与刻数。它们是弓、盾、移动技能的基础；瞄准预测、武器冷却、起盾/禁用和救援时序仍是控制器职责。
 
-普通船/竹筏支持mount关系等待和每刻水平输入。没有向外暴露“万能飞行”接口。已安装Mineflayer在newPlayerInputPacket分支的dismount发送jump:true，尚未验证为正确下乘；SIM对此分支返回UNSUPPORTED。这意味着1.21.6船任务也尚无完整上下船闭环。
+普通船/竹筏支持mount关系等待。乘坐期间 Mineflayer 停止玩家物理循环，`vehicle_control` 因此按 50ms 可取消轮询持续发送水平输入，仅证明输入持续时间，不证明路线位移。1.21.1 旧输入分支的下乘通过持续发送 `steer_vehicle.jump=0x02`（潜行位）并对账 `set_passengers` 完成；安全落地仍未验证。已安装 Mineflayer 在 newPlayerInputPacket 分支的一次性 dismount 语义尚未验证，SIM 对该分支返回 UNSUPPORTED。这意味着1.21.6船任务也尚无完整上下船闭环。
 
 ### 成功、取消与副作用
 

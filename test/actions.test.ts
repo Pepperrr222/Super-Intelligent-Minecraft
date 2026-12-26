@@ -12,7 +12,7 @@ const tick=()=>new Promise<void>(r=>setImmediate(r));
 function fixture() {
   const bot=Object.assign(new EventEmitter(), {
     registry,health:20,food:20,entity:{id:0,position:new Vec3(0,0,0),height:1.62},entities:{} as Record<number,unknown>,
-    inventory:{items:()=>[],slots:[]},game:{dimension:'overworld'},currentWindow:null,
+    inventory:{items:()=>[],slots:[] as Array<{name:string;count:number}>},game:{dimension:'overworld'},currentWindow:null,
     pathfinder:{setMovements:()=>{},setGoal:()=>{},goto:async()=>{}},
     clearControlStates:()=>{},setControlState:()=>{},lookAt:async()=>{},blockAt:(_p:Vec3):any=>null,
     canDigBlock:()=>true,stopDigging:()=>{},dig:async()=>{},attack:()=>{},openContainer:async(_block:unknown):Promise<any>=>null
@@ -33,6 +33,36 @@ test('cancel during turn never starts digging afterwards',async()=>{
   bot.lookAt=()=>new Promise<void>(r=>{release=r;});bot.dig=async()=>{dug=true;};
   const pending=actions.execute({type:'dig',position:{x:0,y:0,z:1}});await tick();actions.stop();
   assert.equal((await pending).status,'cancelled');release();await tick();assert.equal(dug,false);actions.dispose();
+});
+test('successful dig records delayed automatic pickup within the bounded observation window',async()=>{
+  const {bot,actions}=fixture();let broken=false;
+  bot.blockAt=()=>broken?{position:new Vec3(0,0,1),stateId:0,name:'air',diggable:true}
+    :{position:new Vec3(0,0,1),stateId:1,name:'stone',diggable:true};
+  bot.dig=async()=>{broken=true;setTimeout(()=>{bot.inventory.slots.push({name:'cobblestone',count:2});},700);};
+  const result=await actions.execute({type:'dig',position:{x:0,y:0,z:1}});
+  assert.equal(result.status,'succeeded');assert.equal((result.data as any).dropsCollected,false);
+  assert.deepEqual((result.data as any).collection,{source:'dig',items:{cobblestone:2}});
+  assert.ok((result.data as any).inventoryObservedAfterMs>=700);
+  assert.ok((result.data as any).inventoryObservedAfterMs<1200);actions.dispose();
+});
+test('dig without observed pickup stops at the observation limit and reports no collection gain',async()=>{
+  const {bot,actions}=fixture();let broken=false;
+  bot.blockAt=()=>broken?{position:new Vec3(0,0,1),stateId:0,name:'air',diggable:true}
+    :{position:new Vec3(0,0,1),stateId:1,name:'stone',diggable:true};
+  bot.dig=async()=>{broken=true;};
+  const result=await actions.execute({type:'dig',position:{x:0,y:0,z:1}});
+  assert.equal(result.status,'succeeded');
+  assert.deepEqual((result.data as any).collection,{source:'dig',items:{}});
+  assert.ok((result.data as any).inventoryObservedAfterMs>=1500);
+  assert.ok((result.data as any).inventoryObservedAfterMs<1900);actions.dispose();
+});
+test('cancel during post-dig observation does not report collection success',async()=>{
+  const {bot,actions}=fixture();let broken=false;
+  bot.blockAt=()=>broken?{position:new Vec3(0,0,1),stateId:0,name:'air',diggable:true}
+    :{position:new Vec3(0,0,1),stateId:1,name:'stone',diggable:true};
+  bot.dig=async()=>{broken=true;bot.inventory.slots.push({name:'cobblestone',count:1});};
+  const pending=actions.execute({type:'dig',position:{x:0,y:0,z:1}});await tick();actions.stop();
+  const result=await pending;assert.equal(result.status,'cancelled');assert.equal(result.data,undefined);actions.dispose();
 });
 test('unloaded blocks fail without digging',async()=>{
   const {bot,actions}=fixture();bot.dig=async()=>assert.fail('must not dig');
@@ -62,7 +92,8 @@ test('navigate accepts the same arrival nodes as the pathfinder',async()=>{
   bot.entity.position=new Vec3(0,63,2);
   const reached=await actions.execute({type:'navigate',position:{x:2,y:64,z:2},range:2});
   assert.equal(reached.status,'succeeded');
-  // Outside both nodes: this is a real failure, not a postcondition artefact.
+  // Outside both nodes after walking: this is a real miss, not a postcondition artefact.
+  bot.pathfinder.goto=async()=>{bot.entity.position=new Vec3(2,63,3);};
   const missed=await actions.execute({type:'navigate',position:{x:3,y:64,z:0},range:2});
   assert.equal(missed.status,'failed');
   assert.equal(missed.error?.code,'GOAL_NOT_REACHED');
@@ -74,4 +105,23 @@ test('follow stops when target disappears',async()=>{
   bot.pathfinder.setGoal=(goal?:unknown)=>{if(goal===null)stopped=true;};
   const p=actions.execute({type:'follow',entityId:5,durationMs:1000});await tick();delete bot.entities[5];
   assert.equal((await p).error?.code,'ENTITY_NOT_FOUND');assert.equal(stopped,true);actions.dispose();
+});
+test('actions constructed synchronously on spawn before update_health arrives stay ready while still clearing on death',async()=>{
+  const {bot,actions:initial}=fixture();
+  initial.dispose();
+  (bot as any).version='1.21.1';
+  delete (bot as any).health;
+  const actions=new MinecraftActions(bot as unknown as Bot);
+  try {
+    const snap=actions.query({type:'snapshot'});
+    assert.equal(snap.status,'succeeded');
+    assert.equal((snap.data as any).version,'1.21.1');
+    bot.emit('death');
+    assert.equal(actions.query({type:'snapshot'}).status,'not_ready');
+    bot.health=20;
+    bot.emit('spawn');
+    assert.equal(actions.query({type:'snapshot'}).status,'succeeded');
+  } finally {
+    actions.dispose();
+  }
 });

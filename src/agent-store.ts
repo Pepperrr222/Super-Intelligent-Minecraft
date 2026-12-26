@@ -11,6 +11,33 @@ export class MemoryAgentStore implements AgentStore {
   close() {}
 }
 const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+const TRANSIENT_FS_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
+function sleepSync(ms: number) {
+  if (ms <= 0) return;
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {}
+  }
+}
+function retryTransientFs<T>(fn: () => T): T {
+  const waits = [15, 30, 60];
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= waits.length; attempt++) {
+    try {
+      return fn();
+    } catch (error) {
+      lastError = error;
+      const code = (error as { code?: unknown })?.code;
+      if (attempt === waits.length || typeof code !== 'string' || !TRANSIENT_FS_CODES.has(code)) {
+        throw error;
+      }
+      sleepSync(waits[attempt]);
+    }
+  }
+  throw lastError;
+}
 
 /** Fsynced state journal with integrity chaining; one process owns a file. Never replays game writes. */
 export class FileAgentStore implements AgentStore {
@@ -74,6 +101,7 @@ export class FileAgentStore implements AgentStore {
   load() { return structuredClone(this.state); }
   save(state: AgentState) {
     if (this.fd === undefined || this.poisoned) throw new Error('AGENT_STORE_CLOSED_OR_FAILED');
+    const activeFd = this.fd;
     const checked = agentStateSchema.parse(state);
     if (checked.sequence !== this.state.sequence + 1) throw new Error('AGENT_STORE_SEQUENCE');
     const payload = JSON.stringify(checked), hash = digest(this.hash + payload);
@@ -81,11 +109,11 @@ export class FileAgentStore implements AgentStore {
     try {
       let written = 0;
       while (written < bytes.length) {
-        const count = writeSync(this.fd, bytes, written, bytes.length - written);
+        const count = writeSync(activeFd, bytes, written, bytes.length - written);
         if (count <= 0) throw new Error('AGENT_STORE_SHORT_WRITE');
         written += count;
       }
-      fsyncSync(this.fd);
+      retryTransientFs(() => fsyncSync(activeFd));
     } catch (error) { this.poisoned = true; throw error; }
     this.state = structuredClone(checked); this.hash = hash;
     if (checked.sequence % 64 === 0) {
@@ -93,18 +121,19 @@ export class FileAgentStore implements AgentStore {
       const temporary = `${this.file}.snapshot.tmp`;
       let fd: number | undefined;
       try {
-        fd = openSync(temporary, 'w');
+        const tmpFd = openSync(temporary, 'w');
+        fd = tmpFd;
         const body = Buffer.from(JSON.stringify({ payload, checksum: digest(payload), chainHash: hash }));
         let offset = 0;
         while (offset < body.length) {
-          const count = writeSync(fd, body, offset, body.length - offset);
+          const count = writeSync(tmpFd, body, offset, body.length - offset);
           if (count <= 0) throw new Error('AGENT_STORE_SHORT_WRITE');
           offset += count;
         }
-        fsyncSync(fd); closeSync(fd); fd = undefined;
-        renameSync(temporary, `${this.file}.snapshot`);
+        retryTransientFs(() => fsyncSync(tmpFd)); closeSync(tmpFd); fd = undefined;
+        retryTransientFs(() => renameSync(temporary, `${this.file}.snapshot`));
         closeSync(this.fd); this.fd = undefined;
-        renameSync(this.file, `${this.file}.${checked.sequence}.archive`);
+        retryTransientFs(() => renameSync(this.file, `${this.file}.${checked.sequence}.archive`));
         this.fd = openSync(this.file, 'a');
       } catch (error) { this.poisoned = true; throw error; }
       finally { if (fd !== undefined) closeSync(fd); }

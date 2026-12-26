@@ -1,6 +1,19 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, openSync, readSync, closeSync } from 'node:fs';
+import {
+  appendFileSync,
+  closeSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  statSync,
+  truncateSync,
+  unlinkSync,
+} from 'node:fs';
 import { dirname } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
@@ -8,7 +21,7 @@ export type DiagnosticStage = 'input' | 'model' | 'validation' | 'dispatch' | 's
 export type DiagnosticState = 'start' | 'ok' | 'error' | 'blocked' | 'cancelled' | 'info';
 export type DiagnosticEvent = { seq: number; sessionId: string; traceId: string; at: number; stage: DiagnosticStage;
   state: DiagnosticState; label: string; data?: unknown; taskId?: string; durationMs?: number };
-type Scope = { traceId: string; taskId?: string };
+type Scope = { traceId: string; taskId?: string; silentObservation?: boolean };
 
 /** Redaction occurs before memory, disk and HTTP, including arbitrary model text. */
 export function diagnosticData(value: unknown, depth = 0): unknown {
@@ -34,12 +47,22 @@ export class DiagnosticBus {
   private offset = 0;
   private pendingLine = '';
   private decoder = new StringDecoder('utf8');
+  private readonly maxFileBytes: number;
+  private readonly maxRotatedFiles: number;
   readonly sessionId = randomUUID();
   storageNote: string | null = null;
-  constructor(readonly options: { file?: string; maxEvents?: number; readOnly?: boolean } = {}) {
+  constructor(readonly options: {
+    file?: string;
+    maxEvents?: number;
+    readOnly?: boolean;
+    maxFileBytes?: number;
+    maxRotatedFiles?: number;
+  } = {}) {
+    this.maxFileBytes = options.maxFileBytes ?? 20 * 1024 * 1024;
+    this.maxRotatedFiles = Math.max(0, options.maxRotatedFiles ?? 2);
     if (options.file) try {
       mkdirSync(dirname(options.file), { recursive: true });
-      if (existsSync(options.file) && statSync(options.file).size < 21 * 1024 * 1024) {
+      if (existsSync(options.file) && statSync(options.file).size < this.maxFileBytes + 1024 * 1024) {
         const lines = readFileSync(options.file, 'utf8').split('\n');
         this.offset = statSync(options.file).size;
         this.pendingLine = lines.at(-1) ?? '';
@@ -59,7 +82,6 @@ export class DiagnosticBus {
     try {
       const size = statSync(this.options.file).size;
       if (size < this.offset) { this.offset = 0; this.pendingLine = ''; this.decoder = new StringDecoder('utf8'); }
-      if (size >= 20 * 1024 * 1024) this.storageNote = '日志文件达到20MB上限，归档文件并重启伙伴后继续写入';
       if (size === this.offset) return;
       fd = openSync(this.options.file, 'r');
       const buffer = Buffer.alloc(Math.min(size - this.offset, 2 * 1024 * 1024));
@@ -89,18 +111,57 @@ export class DiagnosticBus {
   task<T>(taskId: string, work: () => T): T {
     return this.run({ ...(this.tasks.get(taskId) ?? this.scope.getStore() ?? { traceId: randomUUID() }), taskId }, work);
   }
+  private appendLine(line: string) {
+    const file = this.options.file;
+    if (!file || this.options.readOnly) return;
+    try {
+      const lineBytes = Buffer.byteLength(line, 'utf8');
+      if (existsSync(file) && statSync(file).size + lineBytes > this.maxFileBytes) {
+        if (this.maxRotatedFiles > 0) {
+          for (let i = this.maxRotatedFiles; i >= 1; i--) {
+            const src = i === 1 ? file : `${file}.${i - 1}`;
+            const dst = `${file}.${i}`;
+            if (!existsSync(src)) continue;
+            try {
+              if (existsSync(dst)) unlinkSync(dst);
+              renameSync(src, dst);
+            } catch {
+              if (i === 1) {
+                copyFileSync(src, dst);
+                truncateSync(src, 0);
+              }
+            }
+          }
+        } else {
+          truncateSync(file, 0);
+        }
+      }
+      appendFileSync(file, line);
+      if (this.storageNote?.startsWith('日志')) this.storageNote = null;
+    } catch {
+      this.storageNote = '日志写入失败，仍保留内存记录';
+    }
+  }
   emit(stage: DiagnosticStage, state: DiagnosticState, label: string, data?: unknown, durationMs?: number) {
     try {
       const scope = this.scope.getStore() ?? { traceId: 'runtime' };
-      const event: DiagnosticEvent = { seq: ++this.sequence, sessionId: this.sessionId, ...scope, at: Date.now(), stage, state,
-        label, ...(data !== undefined ? { data: diagnosticData(data) } : {}), ...(durationMs !== undefined ? { durationMs } : {}) };
+      if (scope.silentObservation && stage === 'observation' && state === 'ok') return;
+      const event: DiagnosticEvent = {
+        seq: ++this.sequence,
+        sessionId: this.sessionId,
+        traceId: scope.traceId,
+        ...(scope.taskId ? { taskId: scope.taskId } : {}),
+        at: Date.now(),
+        stage,
+        state,
+        label,
+        ...(data !== undefined ? { data: diagnosticData(data) } : {}),
+        ...(durationMs !== undefined ? { durationMs } : {}),
+      };
       // Bound each record without cutting a JSON object in the middle.
       if (JSON.stringify(event).length > 24000) event.data = { truncated: true, note: '记录超过24KB，请按更小批次复现' };
       this.events.push(event); this.events = this.events.slice(-(this.options.maxEvents ?? 2000));
-      if (this.options.file && !this.options.readOnly) try {
-        if (!existsSync(this.options.file) || statSync(this.options.file).size < 20 * 1024 * 1024) appendFileSync(this.options.file, JSON.stringify(event) + '\n');
-        else this.storageNote = '日志已达20MB上限，仅继续保留内存记录；可导出后归档文件';
-      } catch { this.storageNote = '日志写入失败，仍保留内存记录'; }
+      if (this.options.file && !this.options.readOnly) this.appendLine(JSON.stringify(event) + '\n');
     } catch { /* Diagnostics must never alter actuator outcomes. */ }
   }
   async span<T>(stage: DiagnosticStage, label: string, data: unknown, work: () => Promise<T>): Promise<T> {

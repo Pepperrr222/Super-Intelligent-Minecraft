@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Bot } from 'mineflayer';
 import { ActionError } from './executor.js';
+import { extractItemEnchants } from './observation.js';
 
 type Item = NonNullable<Bot['heldItem']>;
 type Entry = { kind: 'item' | 'empty' | 'offer' | 'brewing'; dimension: string; version: string; expiresAt: number;
@@ -36,7 +37,7 @@ export class OperationReferences {
       const item = this.itemAt(slot);
       if (item) items.push({ itemRef: this.issue({ kind: 'item', slot, fingerprint: this.fingerprint(item) }),
         name: item.name, count: item.count, durabilityUsed: item.durabilityUsed ?? null,
-        enchants: item.enchants?.map(enchant => ({ name: enchant.name, lvl: enchant.lvl })) ?? [] });
+        enchants: extractItemEnchants(item, this.bot.registry) });
       else emptySlots.push({ destinationRef: this.issue({ kind: 'empty', slot }) });
     }
     return { items, emptySlots, nextOffset: offset + limit < 36 ? offset + limit : null, ttlMs: 30_000 };

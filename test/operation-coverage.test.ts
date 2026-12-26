@@ -6,10 +6,9 @@ import { fixture, makeItem, tick } from './fixtures.js';
 import { basicOperationSchema, basicOperationJsonSchema, nativeActionSchema, targetQuerySchema } from '../src/schema.js';
 import { operationCatalog, availableOperations } from '../src/basic-operations.js';
 import { bindOperation, operationResult } from '../src/operation-gateway.js';
-import { buildBrainContext, contextBytes, truncateRunFeedback } from '../src/brain-context.js';
+import { packAgentContext } from '../src/agent-context.js';
 import { OperationReferences } from '../src/operation-references.js';
 import { itemFingerprint } from '../src/observation.js';
-import { CompanionBrain } from '../src/brain.js';
 
 function setup(version = '1.21.1') {
   const value = fixture(version);
@@ -25,14 +24,14 @@ function setup(version = '1.21.1') {
   return { ...value, blockRef, entityRef, itemRef: inventory.items[0]!.itemRef, destinationRef: inventory.emptySlots[0]!.destinationRef };
 }
 
-test('all 44 native actions have exactly one model operation and versioned catalog entry', () => {
+test('all 47 native actions have exactly one model operation and versioned catalog entry', () => {
   const names = nativeActionSchema.options.map(schema => schema.shape.type.value).sort();
-  assert.equal(names.length, 44);
+  assert.equal(names.length, 47);
   assert.deepEqual(basicOperationSchema.options.map(schema => schema.shape.type.value).sort(), names);
   assert.deepEqual(operationCatalog('1.21.1').map(entry => entry.type).sort(), names);
-  assert.equal(availableOperations('1.21.1').length, 41);
+  assert.equal(availableOperations('1.21.1').length, 44);
   assert.deepEqual(operationCatalog('1.21.1').filter(entry => !entry.available).map(entry => entry.type).sort(), ['brewing_inspect', 'brewing_put', 'brewing_take']);
-  assert.equal(availableOperations('1.21.6').length, 43);
+  assert.equal(availableOperations('1.21.6').length, 46);
   assert.equal(operationCatalog('1.21.6').find(entry => entry.type === 'dismount')?.available, false);
   assert.equal(availableOperations('1.21.1', ['move', 'look']).includes('move_ticks'), true);
   assert.equal(availableOperations('1.21.1', ['move', 'look']).includes('anvil'), false);
@@ -54,20 +53,20 @@ test('every operation binds to a valid existing native action without raw model 
     furnace_put: { slot: 'fuel', item: 'stone', count: 1 }, furnace_take: { slot: 'output', expectedItem: 'stone', minCount: 1 },
     brewing_inspect: {}, brewing_put: { sourceRef: itemRef, destinationSlot: 3 }, brewing_take: { itemRef: brewingRef },
     trade_inspect: {}, trade: { offerRef, repetitions: 1 }, enchant: { itemRef, choice: 0, maxLevelCost: 1 },
-    anvil: { itemRef, rename: 'name', maxLevelCost: 1 }, mount: {} };
-  const entityTypes = new Set(['look_at_entity', 'follow', 'activate_entity', 'attack_once', 'activate_entity_at', 'trade_inspect', 'trade', 'mount']);
+    anvil: { itemRef, rename: 'name', maxLevelCost: 1 }, mount: {}, engage_entity: {} };
+  const entityTypes = new Set(['look_at_entity', 'follow', 'activate_entity', 'attack_once', 'engage_entity', 'activate_entity_at', 'trade_inspect', 'trade', 'mount']);
   const samples: unknown[] = Object.entries(targeted).map(([type, params]) => ({ type, targetRef: entityTypes.has(type) ? entityRef : blockRef, ...params }));
   samples.push({ type: 'move', controls: ['forward'], durationMs: 1 }, { type: 'look', yaw: 0, pitch: 0 },
     { type: 'equip', item: 'stone', destination: 'hand' }, { type: 'unequip', destination: 'hand' }, { type: 'select_slot', slot: 0 },
     { type: 'use_item', durationMs: 1, offHand: false }, { type: 'consume' }, { type: 'toss', item: 'stone', count: 1 },
     { type: 'wait', durationMs: 1 }, { type: 'wait_ticks', ticks: 1 }, { type: 'move_ticks', controls: ['forward'], ticks: 1 },
     { type: 'use_item_ticks', ticks: 1, offHand: false }, { type: 'fish_once' }, { type: 'vehicle_control', left: 0, forward: 1, ticks: 1 },
-    { type: 'dismount' }, { type: 'say', message: 'hello' },
+    { type: 'dismount' }, { type: 'say', message: 'hello' }, { type: 'close_window' }, { type: 'clear_cursor' },
     { type: 'craft', item: 'stone', count: 1, recipeRef: 'a'.repeat(64), tableRef: blockRef },
     { type: 'craft_output', item: 'stone', outputCount: 1, recipeRef: 'a'.repeat(64) },
     { type: 'inventory_move', sourceRef: itemRef, destinationRef },
     { type: 'wait_until', condition: { kind: 'block_is', targetRef: blockRef, name: 'stone' } });
-  assert.equal(samples.length, 44);
+  assert.equal(samples.length, 47);
   for (const sample of samples) {
     const operation = basicOperationSchema.parse(sample);
     const action = bindOperation(operation, actions.observations, bot);
@@ -107,7 +106,39 @@ test('inventory references detect changes and bind real inventory moves without 
   move.actions.dispose();
 });
 
-test('quote results preserve usable opaque references through feedback truncation and enforce target scope', () => {
+test('inventory observation normalizes modern enchantment component objects', () => {
+  const { actions, slots, bot } = setup();
+  Object.defineProperty(slots[9], 'enchants', {
+    value: { enchantments: [{ name: 'efficiency', lvl: 3 }] }, configurable: true,
+  });
+  const data = actions.query({ type: 'observe_inventory', offset: 0, limit: 1 }) as any;
+  assert.equal(data.status, 'succeeded');
+  assert.deepEqual(data.data.items[0].enchants, [{ name: 'efficiency', lvl: 3 }]);
+
+  (bot.registry as any).enchantments = { ...(bot.registry as any).enchantments, 16: { name: 'sharpness' } };
+  Object.defineProperty(slots[9], 'enchants', {
+    value: { enchantments: [{ id: 16, level: 4 }] }, configurable: true,
+  });
+  const modern = actions.query({ type: 'observe_inventory', offset: 0, limit: 1 }) as any;
+  assert.equal(modern.status, 'succeeded');
+  assert.deepEqual(modern.data.items[0].enchants, [{ name: 'sharpness', lvl: 4 }]);
+
+  const book = makeItem('enchanted_book', 1, 10);
+  (book as any).componentMap.set('stored_enchantments', {
+    type: 'stored_enchantments',
+    data: { enchantments: [{ id: 16, level: 5 }], showTooltip: true },
+  });
+  slots[10] = book;
+  const bookInv = actions.query({ type: 'observe_inventory', offset: 1, limit: 1 }) as any;
+  assert.equal(bookInv.status, 'succeeded');
+  assert.deepEqual(bookInv.data.items[0].enchants, [{ name: 'sharpness', lvl: 5 }]);
+  const snap = actions.query({ type: 'snapshot', radius: 4 }) as any;
+  const snapBook = snap.data.inventory.find((i: any) => i.name === 'enchanted_book');
+  assert.deepEqual(snapBook.enchants, [{ name: 'sharpness', lvl: 5 }]);
+  actions.dispose();
+});
+
+test('quote results preserve usable opaque references and enforce target scope', () => {
   const { actions, entityRef } = setup();
   const raw = { evidence: 'client_trade_offers', offers: Array.from({ length: 20 }, () => ({
     fingerprint: 'b'.repeat(64), input: { name: 'emerald', count: 1, nbt: { secret: true } }, output: { name: 'bread', count: 2 }, price: 1,
@@ -117,9 +148,7 @@ test('quote results preserve usable opaque references through feedback truncatio
   const offer = (output.offers as any[])[0];
   assert.equal(actions.observations.operationReferences.resolveQuote('offer', entityRef, offer.offerRef).fingerprint, 'b'.repeat(64));
   assert.throws(() => actions.observations.operationReferences.resolveQuote('offer', randomUUID(), offer.offerRef), /此目标/);
-  const feedback = truncateRunFeedback({ goal: 'trade', steps: [{ output }], verifiedChanges: { inventory: [], containers: [], position: null }, sideEffects: [] } as any);
-  assert.equal(feedback.steps[0]?.output?.targetRef, entityRef);
-  assert.equal((feedback.steps[0]?.output?.offers as any[])[0].offerRef, offer.offerRef);
+  assert.equal(output.targetRef, entityRef);
   actions.dispose();
 });
 
@@ -143,18 +172,14 @@ test('dimension wait through the gateway survives the expected dimension change'
   assert.equal((await pending).status, 'succeeded'); actions.dispose();
 });
 
-test('full catalog fits the existing context budget and schemas can be queried without a write task', async () => {
+test('full catalog fits the V2 context budget and schemas can be queried without a write task', () => {
   const { actions } = setup();
-  const context = buildBrainContext({ trigger: 'player_message', player: { name: 'alice', isOwner: true }, session: { player: 'alice', recent: [] }, snapshot: actions.observe() });
-  assert.equal(context.operationCatalog?.length, 44);
-  assert.ok(contextBytes(context) <= 12 * 1024);
-  let turn = 0;
-  const brain = new CompanionBrain(actions, { llm: { async complete(request) {
-    if (++turn === 1) return JSON.stringify({ kind: 'query', query: { type: 'operation_schema', types: ['move_ticks'] } });
-    const parsed = JSON.parse(request.user);
-    assert.equal(parsed.knowledge[0].result.data.schemas[0].params.properties.ticks.maximum, 2400);
-    return JSON.stringify({ kind: 'operations', goal: 'move', operations: [{ type: 'move_ticks', controls: ['forward'], ticks: 2 }] });
-  } } });
-  assert.equal((await brain.decide({ trigger: 'player_message', player: { name: 'alice', isOwner: true }, session: { player: 'alice', recent: [] } })).kind, 'task');
+  const catalog = operationCatalog('1.21.1');
+  assert.equal(catalog.length, 47);
+  const packed = packAgentContext({ catalog, evidence: [{ id: 'obs-1', kind: 'observation', data: actions.observe() }] }, 24 * 1024);
+  assert.equal(packed.catalog.length, 47);
+  const schemaQuery = actions.query({ type: 'operation_schema', types: ['move_ticks'] }) as any;
+  assert.equal(schemaQuery.status, 'succeeded');
+  assert.equal(schemaQuery.data.schemas[0].params.properties.ticks.maximum, 2400);
   assert.equal(actions.busy, false); actions.dispose();
 });

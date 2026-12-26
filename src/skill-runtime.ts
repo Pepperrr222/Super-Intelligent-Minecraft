@@ -1,4 +1,5 @@
 import type { Action, ActionResult } from './schema.js';
+import { abortReason } from './executor.js';
 import type { ActionPort, ControllerProgress, ControllerStatus } from './task.js';
 
 export type SkillStatus = 'succeeded' | 'failed' | 'blocked' | 'cancelled' | 'partial';
@@ -114,7 +115,8 @@ export function skillStatusToController(result: SkillResult): ControllerStatus {
     case 'partial':
       return 'partial';
     case 'failed':
-      if (result.error?.code === 'DEADLINE_EXCEEDED') return 'timeout';
+      if (result.error?.code === 'DEADLINE_EXCEEDED' || result.error?.code === 'TIMEOUT'
+        || result.error?.actionStatus === 'timed_out') return 'timeout';
       if (result.error?.actionStatus === 'busy') return 'busy';
       return 'error';
   }
@@ -154,9 +156,7 @@ export class SkillRunner {
       };
     }
 
-    try {
-      context.check();
-      const outcome = await definition.run(parsed.data, context);
+    const normalise = (outcome: SkillRunResult<O>): SkillResult<O> => {
       const actions = context.evidence.filter(
         (item): item is Extract<SkillEvidence, { kind: 'action' }> => item.kind === 'action',
       );
@@ -171,10 +171,30 @@ export class SkillRunner {
             .map(item => `已完成动作: ${item.action.type}`),
         ],
       };
+    };
+
+    try {
+      context.check();
+      const outcome = await definition.run(parsed.data, context);
+      // A skill may deliberately catch cancellation and return an unverified
+      // receipt. Preserve that output, but never accept a late success/partial.
+      if (outcome.status === 'cancelled') {
+        const deadlineExceeded = context.deadline !== undefined && Date.now() >= context.deadline;
+        return normalise(deadlineExceeded
+          ? {
+              ...outcome,
+              status: 'failed',
+              error: { code: 'DEADLINE_EXCEEDED', message: '技能已达到截止时间' },
+            }
+          : outcome);
+      }
+      context.check();
+      return normalise(outcome);
     } catch (error) {
       const failure = asFailure(error);
+      const timedOut = failure.code === 'TIMEOUT' || failure.code === 'DEADLINE_EXCEEDED';
       const status: SkillStatus =
-        context.signal.aborted || failure.code === 'CANCELLED' ? 'cancelled' : 'failed';
+        !timedOut && (context.signal.aborted || failure.code === 'CANCELLED') ? 'cancelled' : 'failed';
       const actions = context.evidence.filter(
         (item): item is Extract<SkillEvidence, { kind: 'action' }> => item.kind === 'action',
       );
@@ -199,15 +219,16 @@ export class SkillRunner {
 
 export function createSkillContext(
   port: ActionPort,
-  options: { signal: AbortSignal; deadline?: number; player?: string },
+  options: { signal: AbortSignal; deadline?: number; player?: string; operationPolicy?: { allowed: string[]; maxActions: number } },
 ): SkillContext {
   const evidence: SkillEvidence[] = [];
   const progress: ControllerProgress[] = [];
+  let actionsUsed = 0;
   const check = () => {
     if (options.signal.aborted) {
+      const reason = abortReason(options.signal, '技能已取消');
       throw new SkillRunError(
-        'CANCELLED',
-        options.signal.reason instanceof Error ? options.signal.reason.message : '技能已取消',
+        reason.code, reason.message,
       );
     }
     if (options.deadline !== undefined && Date.now() >= options.deadline) {
@@ -236,9 +257,16 @@ export function createSkillContext(
     },
     async execute(action: Action, executeOptions?: { timeoutMs?: number }): Promise<ActionResult> {
       check();
+      const policy = options.operationPolicy;
+      if (policy) {
+        if (action.type !== 'operate' || !policy.allowed.includes(action.operation.type))
+          throw new SkillRunError('SKILL_OPERATION_FORBIDDEN', '技能试图执行未开放的操作');
+        if (actionsUsed >= policy.maxActions) throw new SkillRunError('SKILL_ACTION_BUDGET', '技能已用完本轮预留动作额度');
+        actionsUsed++;
+      }
       const remaining = options.deadline === undefined
-        ? 30_000
-        : Math.max(1, Math.min(30_000, options.deadline - Date.now()));
+        ? 300_000
+        : Math.max(1, Math.min(300_000, options.deadline - Date.now()));
       const timeoutMs = Math.max(1, Math.min(executeOptions?.timeoutMs ?? 30_000, remaining));
       const result = await port.execute(action, { signal: options.signal, timeoutMs });
       evidence.push({ kind: 'action', action: result });

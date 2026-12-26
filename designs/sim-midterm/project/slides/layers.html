@@ -1,0 +1,15 @@
+<section id="layers" style="display:flex; flex-direction:column; gap:28px; padding:128px 128px 160px; background:#ffffff">
+  <p style="font-family:'Noto Sans SC', sans-serif; font-size:26px; letter-spacing:4px; color:#2f6b52">02 · 架构</p>
+  <h2 style="font-family:'Noto Serif SC', Georgia, serif; font-size:56px; font-weight:600; line-height:1.2; color:#14191c">四层结构</h2>
+  <p style="width:1600px; font-family:'Noto Sans SC', sans-serif; font-size:25px; line-height:1.55; color:#3f4a4c">系统按响应速度分成四层。越往下越快，越往上越慢。模型不参与底层控制，而代码也不参与复杂判断或语义理解。</p>
+  <table style="width:1664px; font-family:'Noto Sans SC', sans-serif; font-size:25px; color:#14191c">
+    <tr><th style="width:13%; color:#2f6b52">层</th><th style="width:12%; color:#2f6b52">时间尺度</th><th style="width:57%; color:#2f6b52">职责</th><th style="width:18%; color:#2f6b52">模型调用</th></tr>
+    <tr><td style="color:#2f6b52">L0 身体</td><td>毫秒级</td><td>移动、挖掘、放置、合成、进食、逃命。直接操作客户端。</td><td>0 次</td></tr>
+    <tr><td style="color:#2f6b52">L1 技能</td><td>秒级</td><td>把一个技能拆成有顺序的阶段，例如走到位置、挖方块、回到原点，逐阶段解释执行。</td><td>0 次</td></tr>
+    <tr><td style="color:#2f6b52">L2 编排</td><td>秒级</td><td>汇总观测、选择下一步、跑验收检查、决定继续纠错还是结束。</td><td>每个决策点 1 次</td></tr>
+    <tr><td style="color:#2f6b52">L3 决策</td><td>单次</td><td>只读经过压缩的状态摘要，产出结构化的决定，不直接触碰游戏。</td><td>每次 1 次</td></tr>
+  </table>
+  <p style="position:absolute; bottom:64px; left:128px; font-family:'Noto Sans SC', sans-serif; font-size:24px; color:#79837f">SIM · 项目展示</p>
+  <p style="position:absolute; right:128px; bottom:64px; font-family:'Noto Sans SC', sans-serif; font-size:24px; color:#79837f">04 / 11</p>
+  <aside>这四层里最重要的是 L1 和 L2 的分工：技能内部完全不问模型，编排层每个决策点只问一次。L0 更极端，它由反射直接驱动，连编排都不经过——下一页会看到这个数字为什么重要。</aside>
+</section>

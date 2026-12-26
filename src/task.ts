@@ -40,6 +40,8 @@ export type TaskStep = {
   /** One step is one skill/action sequence. The controller runs these in order. */
   actions: Action[];
   skill?: SkillInvocation;
+  /** V2 skills cannot bypass the model's operation allowlist or reserved write budget. */
+  operationPolicy?: { allowed: string[]; maxActions: number };
   preconditions?: Condition[];
   postconditions?: Condition[];
   /** Applied to each underlying action. */
@@ -147,4 +149,16 @@ export interface TaskLedger {
   load(): TaskRecord[];
   save(record: TaskRecord): void;
   remove(id: string): void;
+}
+
+/** Structural subset of TaskScheduler used by the agent orchestration loop. */
+export interface SchedulerPort {
+  submit(task: Task): TaskSnapshot;
+  get(id: string): TaskSnapshot | undefined;
+  list(): TaskSnapshot[];
+  pause(id?: string): number;
+  resume(id?: string): number;
+  cancel(id: string, reason?: string): boolean;
+  stop(reason?: string): void;
+  runUntilIdle?(maxSteps?: number): Promise<TaskSnapshot[]>;
 }

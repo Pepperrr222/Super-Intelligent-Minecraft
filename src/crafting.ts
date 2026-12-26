@@ -5,7 +5,76 @@ import { BotRecipeProvider, evaluateRecipe, planningInventory, specialMaterial }
 type CraftRequest = { item: string; recipeRef?: string; repetitions?: number; outputCount?: number };
 type CraftingBot = Bot & { _syncWindow?: (window: Bot['inventory']) => Promise<void> };
 
-/** One native craft call, one reconciliation, no automatic retry or recipe substitution. */
+/**
+ * Gap between single-repetition batches. mineflayer 4.39.0 sends inventory
+ * clicks fire-and-forget (no server ack for slots outside the crafting grid),
+ * so back-to-back crafts race the 1.21.1 server's stateId: the server rejects
+ * the stale clicks, the client model drifts, and a shaped recipe lands as the
+ * wrong output (e.g. a button) with the cursor left occupied. Verified live on
+ * 1.21.1: a 0ms gap desyncs shaped sticks on batch 2 (gained 4/12); a 400ms gap
+ * is stable (gained 12/12, cursor clean). The gap lets the server settle its
+ * grid and stateId before the next batch's clicks.
+ */
+const CRAFT_SETTLE_MS = 400;
+
+/**
+ * Craft the requested batch as a loop of single-repetition native crafts.
+ * mineflayer's multi-repetition craft desyncs its client-side slot prediction
+ * from the 1.21.1 server, so we issue one repetition per native call, reconcile
+ * the inventory after each batch, and pause CRAFT_SETTLE_MS before each batch so
+ * the server settles before new clicks. We stop honestly at the first shortfall
+ * or occupied cursor — no automatic retry and no recipe substitution.
+ * Cancellation is checked before every batch's side effects. `completed`
+ * reports how many batches actually ran.
+ */
+/**
+ * Safely deposit an already-crafted output left on the mouse cursor by mineflayer's
+ * fire-and-forget putAway(0) click racing 1.21.1's stateId. Never drops to world
+ * (-999), never retries bot.craft(), and only touches the cursor when it holds
+ * the exact requested output item.
+ */
+async function depositCraftedCursor(
+  bot: Bot,
+  c: Context,
+  expectedItem: string,
+  sync?: (window: Bot['inventory']) => Promise<void>,
+): Promise<boolean> {
+  const window = bot.inventory;
+  if (bot.currentWindow || !window.selectedItem || window.selectedItem.name !== expectedItem) return false;
+  if (typeof bot.clickWindow !== 'function' || typeof window.firstEmptySlotRange !== 'function') return false;
+  const start = window.inventoryStart;
+  const end = window.inventoryEnd;
+  let deposited = false;
+  let guard = 0;
+  while (window.selectedItem && window.selectedItem.name === expectedItem) {
+    c.check();
+    if (guard++ >= 16) break;
+    const empty = window.firstEmptySlotRange(start, end);
+    if (empty !== null) {
+      await bot.clickWindow(empty, 0, 0);
+      c.check();
+      deposited = true;
+      continue;
+    }
+    const join = typeof window.findItemRange === 'function'
+      ? window.findItemRange(start, end, window.selectedItem.type, window.selectedItem.metadata, true, window.selectedItem.nbt)
+      : null;
+    if (join && join.count < join.stackSize) {
+      await bot.clickWindow(join.slot, 0, 0);
+      c.check();
+      deposited = true;
+      continue;
+    }
+    break;
+  }
+  if (deposited && sync) {
+    c.check();
+    await sync.call(bot, window);
+    c.check();
+  }
+  return deposited && !window.selectedItem;
+}
+
 export async function craftWithEvidence(bot: Bot, c: Context, request: CraftRequest, table?: NonNullable<ReturnType<Bot['blockAt']>>) {
   c.check();
   if (bot.currentWindow) throw new ActionError('WINDOW_BUSY', '合成前必须关闭已有窗口');
@@ -33,23 +102,57 @@ export async function craftWithEvidence(bot: Bot, c: Context, request: CraftRequ
   }
   const amount = (items: ReturnType<typeof planningInventory>) => items.filter(item => item.item === request.item)
     .reduce((sum, item) => sum + item.count, 0);
+  const beforeAmount = amount(before);
+  const sync = (bot as CraftingBot)._syncWindow;
   let apiComplete = false;
   let reconciled = false;
+  let completed = 0;
   const receipt = () => {
     const after = planningInventory(bot);
     return { evidence: 'client_inventory', requestSent: true, apiComplete, reconciled,
-      item: request.item, repetitions, expected, gained: amount(after) - amount(before),
+      item: request.item, repetitions, completed, expected, gained: amount(after) - beforeAmount,
       inventoryBefore: before, inventoryAfter: after,
       ...(request.recipeRef ? { recipeRef: request.recipeRef } : {}) };
   };
   c.check();
   try {
-    await bot.craft(recipe, repetitions, table); c.check();
-    apiComplete = true;
-    // 4.39.0 already synchronizes table crafting. Also reconcile the player
-    // inventory after hand crafting, where the last click may only be predicted.
-    const sync = (bot as CraftingBot)._syncWindow;
-    if (sync) { c.check(); await sync.call(bot, bot.inventory); c.check(); reconciled = true; }
+    for (let i = 0; i < repetitions; i++) {
+      c.check();
+      // Let the server settle before each batch's clicks — including the first,
+      // which may follow a previous craft action whose grid/stateId is still
+      // settling. mineflayer's inventory clicks are fire-and-forget; without
+      // this gap shaped recipes race the stateId and desync.
+      await c.sleep(CRAFT_SETTLE_MS); c.check();
+      apiComplete = false;
+      await bot.craft(recipe, 1, table); c.check();
+      apiComplete = true;
+      completed = i + 1;
+      // Reconcile the player inventory after every single batch. Hand craft's
+      // last click may only be predicted; table craft already syncs its window.
+      if (sync) { c.check(); await sync.call(bot, bot.inventory); c.check(); reconciled = true; }
+      // On 1.21.1, putAway(0) occasionally leaves the already-crafted output on
+      // the mouse cursor when its put-away click races stateId. Deposit only the
+      // exact expected output into an empty/mergeable slot (never drop, never recraft).
+      const cursor = bot.inventory.selectedItem as { name?: string } | null;
+      if (cursor?.name === request.item) {
+        await depositCraftedCursor(bot, c, request.item, sync);
+      }
+      // An occupied cursor after reconciliation means the batch desynced; stop
+      // honestly rather than compounding it into the next batch.
+      if (bot.inventory.selectedItem) break;
+      // On 1.21.1, the server's set_slot echo for the deposited slot can arrive
+      // 1-2 game ticks (~50-100ms) after _syncWindow resolves. Wait briefly
+      // (bounded, cancel-checked) before declaring a shortfall.
+      const expectedSoFar = completed * recipe.result.count;
+      if (amount(planningInventory(bot)) - beforeAmount < expectedSoFar) {
+        const settleDeadline = Date.now() + 250;
+        while (Date.now() < settleDeadline && amount(planningInventory(bot)) - beforeAmount < expectedSoFar) {
+          await c.sleep(25); c.check();
+        }
+      }
+      // Stop at the first shortfall rather than compounding a desync.
+      if (amount(planningInventory(bot)) - beforeAmount < expectedSoFar) break;
+    }
   } catch (error) {
     c.check();
     throw new ActionError(apiComplete ? 'CRAFT_RECONCILIATION_FAILED' : 'CRAFT_API_FAILED',

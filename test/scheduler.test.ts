@@ -199,8 +199,12 @@ test('cancels a running task and stops the controller', async () => {
   const pending = scheduler.runNext();
   await tick();
   assert.equal(scheduler.get('running')?.state, 'running');
+  controller.busy = true;
   assert.equal(scheduler.cancel('running', 'test stop'), true);
   assert.deepEqual(controller.stops, ['test stop']);
+  assert.equal(scheduler.get('running')?.state, 'cancelling');
+  assert.equal(scheduler.get('running')?.lastResult?.leaseState, 'held');
+  controller.busy = false;
 
   controller.resolveNext(result(
     { taskId: 'running', planRevision: 1, step: { id: 'running-1', actions: [] } },

@@ -6,8 +6,6 @@ import { BotRecipeProvider, recipeReference, type RecipeProvider, type RecipeRec
 import { expandRequirements } from '../src/requirements.js';
 import { requirementsParamsSchema } from '../src/schema.js';
 import { ActionController } from '../src/controller.js';
-import { TaskScheduler } from '../src/scheduler.js';
-import { CompanionBrain } from '../src/brain.js';
 
 const require = createRequire(import.meta.url);
 const native = createRequire(require.resolve('mineflayer'));
@@ -203,9 +201,15 @@ test('cancellation during inventory reconciliation retains the native lease and 
   const recipeRef = provider.lookup('spruce_planks')[0]!.recipeRef;
   bot.craft = async () => {};
   let release!: () => void;
-  bot._syncWindow = () => new Promise<void>(resolve => { release = resolve; });
+  let syncEntered = false;
+  bot._syncWindow = () => new Promise<void>(resolve => { release = resolve; syncEntered = true; });
   const result = actions.execute({ type: 'craft', item: 'spruce_planks', recipeRef, repetitions: 1 });
-  await tick(); actions.stop();
+  // The craft loop pauses CRAFT_SETTLE_MS before the native craft, so wait until
+  // reconciliation is actually in flight; cancellation must land during _syncWindow.
+  const deadline = Date.now() + 3000;
+  while (!syncEntered && Date.now() < deadline) await new Promise(r => setTimeout(r, 20));
+  assert.equal(syncEntered, true, 'reconciliation should be in flight before cancelling');
+  actions.stop();
   assert.equal((await result).status, 'cancelled');
   assert.equal(actions.busy, true);
   assert.equal((await actions.execute({ type: 'wait', durationMs: 1 })).status, 'busy');
@@ -214,30 +218,88 @@ test('cancellation during inventory reconciliation retains the native lease and 
   actions.dispose();
 });
 
-test('knowledge queries feed a selected recipe through brain, scheduler, skill, action and final inventory', async () => {
-  const { actions, bot, put } = setup();
-  put('spruce_log', 1);
-  let turn = 0;
-  let selected: string | undefined;
-  const brain = new CompanionBrain(actions, { llm: { async complete(input) {
-    turn++;
-    if (turn === 1) return JSON.stringify({ kind: 'query', query: { type: 'recipe_lookup', item: 'spruce_planks', limit: 1 } });
-    const context = JSON.parse(input.user);
-    selected = context.knowledge[0].result.data.recipes[0].recipeRef;
-    return JSON.stringify({ kind: 'skill', skill: 'craft_item', params: { item: 'spruce_planks', count: 4, recipeRef: selected } });
-  } } });
-  const result = await brain.decide({ trigger: 'player_message', player: { name: 'alice', isOwner: true },
-    message: { id: 'm', player: 'alice', text: '制作4个云杉木板', receivedAt: Date.now() }, session: { player: 'alice', recent: [] } });
-  assert.equal(result.kind, 'task');
-  if (result.kind !== 'task') throw new Error('expected task');
-  const scheduler = new TaskScheduler(new ActionController(actions));
-  bot.craft = async () => { put('spruce_log', 0); put('spruce_planks', 4); };
-  bot._syncWindow = async () => {};
-  scheduler.submit(result.task);
-  await scheduler.runUntilIdle();
-  assert.equal(scheduler.get(result.task.id)?.state, 'completed');
-  const output = scheduler.get(result.task.id)?.lastResult?.data as any;
-  assert.equal(output.recipeRef, selected);
-  assert.equal(output.crafted, 4);
-  actions.dispose();
+test('craft_output safely deposits exact crafted output left on cursor by putAway desync without recrafting, and rejects wrong cursor items', async () => {
+  // Case 1: exact crafted output (stick×4) left on cursor after _syncWindow -> deposited into empty slot cleanly
+  {
+    const { actions, provider, bot, slots, put } = setup();
+    put('oak_planks', 3);
+    const stickRef = provider.lookup('stick').find(r => r.ingredients.some(i => i.item === '#planks' || i.item === 'oak_planks'))!.recipeRef;
+    let crafts = 0;
+    let clicks = 0;
+    (bot.inventory as any).firstEmptySlotRange = (start: number, end: number) => {
+      for (let i = start; i < end; i++) if (!slots[i]) return i;
+      return null;
+    };
+    (bot.inventory as any).findItemRange = () => null;
+    (bot as any).clickWindow = async (slot: number) => {
+      clicks++;
+      assert.notEqual(slot, -999, 'must never drop cursor item to world');
+      if (bot.inventory.selectedItem && !slots[slot]) {
+        slots[slot] = { ...bot.inventory.selectedItem, slot };
+        bot.inventory.selectedItem = null;
+      }
+    };
+    bot.craft = async () => {
+      crafts++;
+      put('oak_planks', 1);
+      bot.inventory.selectedItem = {
+        name: 'stick', count: 4, slot: -1,
+        type: bot.registry.itemsByName.stick.id, metadata: 0, stackSize: 64,
+      } as any;
+    };
+    bot._syncWindow = async () => {};
+
+    const result = await actions.execute({ type: 'craft_output', item: 'stick', outputCount: 2, recipeRef: stickRef });
+    assert.equal(result.status, 'succeeded', JSON.stringify(result));
+    assert.equal((result.data as any).gained, 4);
+    assert.equal(crafts, 1, 'must never retry bot.craft');
+    assert.equal(clicks, 1);
+    assert.equal(bot.inventory.selectedItem, null);
+    actions.dispose();
+  }
+
+  // Case 2: wrong item (oak_button) left on cursor -> must NOT auto-deposit, must fail honestly with INVENTORY_MISMATCH
+  {
+    const { actions, provider, bot, slots, put } = setup();
+    put('oak_planks', 3);
+    const stickRef = provider.lookup('stick').find(r => r.ingredients.some(i => i.item === '#planks' || i.item === 'oak_planks'))!.recipeRef;
+    let clicks = 0;
+    (bot.inventory as any).firstEmptySlotRange = (start: number, end: number) => {
+      for (let i = start; i < end; i++) if (!slots[i]) return i;
+      return null;
+    };
+    (bot as any).clickWindow = async () => { clicks++; };
+    bot.craft = async () => {
+      put('oak_planks', 2);
+      bot.inventory.selectedItem = {
+        name: 'oak_button', count: 1, slot: -1,
+        type: bot.registry.itemsByName.oak_button.id, metadata: 0, stackSize: 64,
+      } as any;
+    };
+    bot._syncWindow = async () => {};
+
+    const result = await actions.execute({ type: 'craft_output', item: 'stick', outputCount: 2, recipeRef: stickRef });
+    assert.equal(result.status, 'failed');
+    assert.equal(result.error?.code, 'INVENTORY_MISMATCH');
+    assert.equal(clicks, 0);
+    assert.equal(bot.inventory.selectedItem?.name, 'oak_button');
+    actions.dispose();
+  }
+
+  // Case 3: server set_slot inventory echo arrives ~65ms after _syncWindow -> waits briefly and succeeds without INVENTORY_MISMATCH
+  {
+    const { actions, provider, bot, put } = setup();
+    put('oak_planks', 3);
+    const stickRef = provider.lookup('stick').find(r => r.ingredients.some(i => i.item === '#planks' || i.item === 'oak_planks'))!.recipeRef;
+    bot.craft = async () => {
+      put('oak_planks', 1);
+      setTimeout(() => put('stick', 4), 60);
+    };
+    bot._syncWindow = async () => {};
+
+    const result = await actions.execute({ type: 'craft_output', item: 'stick', outputCount: 2, recipeRef: stickRef });
+    assert.equal(result.status, 'succeeded', JSON.stringify(result));
+    assert.equal((result.data as any).gained, 4);
+    actions.dispose();
+  }
 });

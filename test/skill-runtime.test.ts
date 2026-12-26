@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { z } from 'zod';
 import { ActionController } from '../src/controller.js';
-import { DEFAULT_SKILLS } from '../src/builtin-skills.js';
+import { collectionFromStep } from '../src/collection-ledger.js';
 import {
   SkillRegistry,
   SkillRunner,
@@ -110,99 +110,103 @@ test('pre-aborted context returns cancelled without running the skill', async ()
   assert.deepEqual(calls, []);
 });
 
-test('find_resource returns observed candidates without choosing one', async () => {
-  const actions = new FakeActions();
-  actions.queryOutcome = {
-    status: 'succeeded',
-    data: {
-      blocks: [{ known: true, name: 'oak_log', position: { x: 1, y: 64, z: 2 } }],
-      scope: 'loaded_client_chunks',
-      completeWorldSearch: false,
+test('runner rejects a late success after cancellation even if the skill ignores its signal', async () => {
+  const abort = new AbortController();
+  let started!: () => void; const began = new Promise<void>(resolve => { started = resolve; });
+  const registry = new SkillRegistry().register({
+    id: 'ignores_cancel', description: 'test-only skill', inputSchema: z.object({}), supportedVersions: ['1.21.1'],
+    risk: 'low', requiredCapabilities: [], idempotent: true,
+    async run() { started(); await new Promise(resolve => setTimeout(resolve, 5)); return { status: 'succeeded' }; },
+  });
+  const pending = new SkillRunner(registry).run('ignores_cancel', {}, createSkillContext(new FakeActions(), { signal: abort.signal }));
+  await began; abort.abort(new Error('player stopped'));
+  const result = await pending;
+  assert.equal(result.status, 'cancelled'); assert.equal(result.error?.code, 'CANCELLED');
+});
+
+test('runner preserves a deliberate cancellation receipt and partial effects', async () => {
+  const abort = new AbortController();
+  const registry = new SkillRegistry().register({
+    id: 'reports_cancel', description: 'test-only skill', inputSchema: z.object({}), supportedVersions: ['1.21.1'],
+    risk: 'low', requiredCapabilities: [], idempotent: false,
+    async run(_input, context) {
+      await context.execute({ type: 'wait', durationMs: 1 });
+      abort.abort(new Error('player stopped'));
+      return {
+        status: 'cancelled',
+        output: { tossed: null },
+        partialEffects: ['投掷结果无法确认'],
+        error: { code: 'CANCELLED', message: 'player stopped' },
+      };
     },
-  };
-  const runner = new SkillRunner(DEFAULT_SKILLS);
-  const result = await runner.run<{ names: string[]; radius: number }, { blocks: Array<{ name?: string }> }>(
-    'find_resource',
-    { names: ['oak_log'], radius: 8 },
-    createSkillContext(actions, {
-    signal: new AbortController().signal,
+  });
+  const actions = new FakeActions();
+  const result = await new SkillRunner(registry).run('reports_cancel', {}, createSkillContext(actions, {
+    signal: abort.signal,
   }));
 
-  assert.equal(result.status, 'succeeded');
-  assert.equal(result.output?.blocks.length, 1);
-  assert.equal(result.evidence[0]?.kind, 'observation');
+  assert.equal(result.status, 'cancelled');
+  assert.deepEqual(result.output, { tossed: null });
+  assert.deepEqual(result.partialEffects, ['投掷结果无法确认', '已完成动作: wait']);
+  assert.equal(result.evidence.filter(item => item.kind === 'action').length, 1);
 });
 
-class StoreActions implements ActionPort {
-  busy = false;
-  inventory = 5;
-  container = 2;
-  calls: string[] = [];
-  moveContainer = true;
-
-  async execute(action: unknown): Promise<ActionResult> {
-    const typed = action as { type: string; count?: number };
-    this.calls.push(typed.type);
-    if (typed.type === 'container_inspect') {
+test('runner preserves cancellation output while mapping an elapsed deadline to timeout', async () => {
+  const registry = new SkillRegistry().register({
+    id: 'late_cancel', description: 'test-only skill', inputSchema: z.object({}), supportedVersions: ['1.21.1'],
+    risk: 'low', requiredCapabilities: [], idempotent: false,
+    async run() {
+      await new Promise(resolve => setTimeout(resolve, 125));
       return {
-        id: 'result', type: typed.type, status: 'succeeded', startedAt: 0, finishedAt: 0,
-        data: { items: [{ slot: 0, item: { name: 'oak_log', count: this.container } }] },
+        status: 'cancelled',
+        output: { tossed: 0 },
+        partialEffects: ['未开始投掷'],
+        error: { code: 'CANCELLED', message: 'late cancellation' },
       };
-    }
-    if (typed.type === 'container_transfer') {
-      const count = typed.count ?? 0;
-      this.inventory -= count;
-      if (this.moveContainer) this.container += count;
-      return { id: 'result', type: typed.type, status: 'succeeded', startedAt: 0, finishedAt: 0,
-        data: { evidence: 'inventory_delta', delta: -count } };
-    }
-    return succeeded(typed.type);
-  }
-
-  query(): QueryOutcome {
-    return {
-      status: 'succeeded',
-      data: { inventory: this.inventory > 0 ? [{ name: 'oak_log', count: this.inventory }] : [] },
-    };
-  }
-
-  stop(): void {}
-}
-
-test('store_items verifies both inventory and container after depositing', async () => {
-  const actions = new StoreActions();
-  const runner = new SkillRunner(DEFAULT_SKILLS);
-  const result = await runner.run('store_items', {
-    container: { x: 0, y: 64, z: 0 },
-    item: 'oak_log',
-    count: 3,
-  }, createSkillContext(actions, { signal: new AbortController().signal }));
-
-  assert.equal(result.status, 'succeeded');
-  assert.deepEqual(result.output, {
-    container: { x: 0, y: 64, z: 0 },
-    item: 'oak_log',
-    requested: 3,
-    containerBefore: 2,
-    containerAfter: 5,
-    inventoryBefore: 5,
-    inventoryAfter: 2,
+    },
   });
-  assert.deepEqual(actions.calls, ['container_inspect', 'container_transfer', 'container_inspect']);
+  const result = await new SkillRunner(registry).run('late_cancel', {}, createSkillContext(new FakeActions(), {
+    signal: new AbortController().signal, deadline: Date.now() + 100,
+  }));
+
+  assert.equal(result.status, 'failed');
+  assert.equal(result.error?.code, 'DEADLINE_EXCEEDED');
+  assert.deepEqual(result.output, { tossed: 0 });
+  assert.deepEqual(result.partialEffects, ['未开始投掷']);
 });
 
-test('store_items is partial when the container does not change', async () => {
-  const actions = new StoreActions();
-  actions.moveContainer = false;
-  const runner = new SkillRunner(DEFAULT_SKILLS);
-  const result = await runner.run('store_items', {
-    container: { x: 0, y: 64, z: 0 },
-    item: 'oak_log',
-    count: 3,
-  }, createSkillContext(actions, { signal: new AbortController().signal }));
+test('runner maps an elapsed deadline to a timeout after a late skill return', async () => {
+  const registry = new SkillRegistry().register({
+    id: 'misses_deadline', description: 'test-only skill', inputSchema: z.object({}), supportedVersions: ['1.21.1'],
+    risk: 'low', requiredCapabilities: [], idempotent: true,
+    async run() { await new Promise(resolve => setTimeout(resolve, 5)); return { status: 'succeeded' }; },
+  });
+  const result = await new SkillRunner(registry).run('misses_deadline', {}, createSkillContext(new FakeActions(), {
+    signal: new AbortController().signal, deadline: Date.now() + 1,
+  }));
+  assert.equal(result.status, 'failed'); assert.equal(result.error?.code, 'DEADLINE_EXCEEDED');
+});
 
-  assert.equal(result.status, 'partial');
-  assert.equal(result.error?.code, 'TRANSFER_MISMATCH');
+test('controller keeps the registered skill identity over output fields', async () => {
+  const registry = new SkillRegistry().register({
+    id: 'registered_skill', description: 'test-only skill', inputSchema: z.object({}), supportedVersions: ['1.21.1'],
+    risk: 'low', requiredCapabilities: [], idempotent: true,
+    async run() {
+      return {
+        status: 'succeeded',
+        output: { skillId: 'collect_items', collection: { source: 'collect_items', items: { stone: 99 } } },
+      };
+    },
+  });
+  const controller = new ActionController(new FakeActions(), registry);
+  const result = await controller.execute({
+    taskId: 'task', planRevision: 1,
+    step: { id: 'step', actions: [], skill: { id: 'registered_skill', params: {} } },
+  });
+
+  assert.equal(result.status, 'ok');
+  assert.equal((result.data as { skillId?: string }).skillId, 'registered_skill');
+  assert.deepEqual(collectionFromStep(result), {});
 });
 
 test('controller executes a registered skill with progress and output', async () => {
@@ -219,6 +223,7 @@ test('controller executes a registered skill with progress and output', async ()
   assert.equal(result.status, 'ok');
   assert.equal(result.progress?.[0]?.message, 'observing');
   assert.deepEqual(result.data, {
+    skillId: 'sample',
     count: 2,
     observed: 42,
     action: 'wait',

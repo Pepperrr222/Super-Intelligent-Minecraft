@@ -75,7 +75,9 @@ test('snapshot entity cap is explicit and block queries expose executable refere
   } finally {f.actions.dispose();}
 });
 
-const goal:AgentDecision={kind:'goal',mode:'new',objective:'捡起两处掉落物',criteria:[{id:'pickup',text:'获得2个云杉原木与4个铁锭，地面目标已消失'}],assumptions:[]};
+const goal:AgentDecision={kind:'goal',mode:'new',objective:'捡起两处掉落物',criteria:[{id:'pickup',text:'背包获得2个云杉原木与4个铁锭',checks:[
+  {kind:'inventory_at_least',item:'spruce_log',count:2},{kind:'inventory_at_least',item:'iron_ingot',count:4},
+]}],assumptions:[]};
 function complete(p:any):AgentDecision {
   const observed=p.evidence.find((e:any)=>e.id===p.freshEvidenceId)?.data?.data;
   assert.ok(observed.inventory.some((i:any)=>i.name==='spruce_log'&&i.count===2));

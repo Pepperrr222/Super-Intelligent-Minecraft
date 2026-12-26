@@ -1,12 +1,30 @@
 # 底层动作目录
 
+2026-12-24：在本机原版 Minecraft 1.21.1 离线服完成更新后的全量五阶段实机探针，**287/287 通过、0 失败、0 跳过、0 协议告警**（聚焦 8、原生动作/查询 130、模型操作 93、V2 技能/调度 41、Agent/反射 15），覆盖全部 **48 个动作 Schema 条目（含 `engage_entity` 与 `operate` 网关）**、**47 种模型操作**、**16 种只读查询（含 `scan_surroundings` / `inspect_local_grid`）**，汇总证据见 `logs/all-live/all-current/all-live.{csv,jsonl}`。同期修复：`place` 自定义朝向等待 100ms 刷新服务端转向包、双层半砖合块验收 `reference` 状态变化、`equip` 对已装备目标槽位幂等返回、`targets.ts` 排除掉落物/经验球误占格。三种酿造动作在 1.21.1 仍只验证 `VERSION_MISMATCH` 拒绝，1.21.6 酿造与新输入包下乘仍未实测。
+
+2026-11-25：在本机 Minecraft 1.21.1 离线服完成当前工作区全量原生动作/查询探针，**110/110 通过、0 失败、0 跳过**，覆盖 47 个动作 Schema 条目（含 operate 网关）和 14 种查询，证据见 `logs/all-live/2026-11-25T12-27-47-541Z/native.{jsonl,csv}`；全阶段原始汇总见 `logs/all-live/all-current/all-live.{csv,jsonl}`。三种酿造动作在该版本只验证了 `VERSION_MISMATCH` 拒绝，不代表酿造玩法通过；`vehicle_control` 只证明持续发送输入，不证明船的实际路线位移；`dismount` 未验证安全落地。运行仍出现 Mineflayer/protodef 的 `SlotComponent → ArmorTrimMaterial` 非致命 `PartialReadError`，不能据此宣称协议零告警。附魔就绪后若用户所选候选为 0 级，产品返回 `INSUFFICIENT_LEVEL`；测试驱动可重新观察并显式换选，产品不会静默改选。成功回执的 `requiredLevel` 在请求发出前复制，避免 Mineflayer 清窗时把报价对象原位改成 0。
+
+2026-11-26：`container_transfer` 成功后同时核对容器槽与玩家背包的精确增减，再关窗；`transfer` 回执包含维度、坐标、方向和两侧变化。V2 `container_deposited_at_least` 只接受这种双侧对账成功的程序回执，常见维度别名（如 `overworld`）与规范 ID（`minecraft:overworld`）归一化后比较。`register_position` 只要求坐标所在客户端区块已加载，不再应用 32 格限制，但仍不证明可达。当前仍为 **47 种动作（含 operate）/46 种模型操作/14 种查询**；这些修改未改变动作参数 Schema。
+
+2026-11-26：`dig` 在确认客户端方块变化后以 50ms 轮询库存，最长观察 1500ms，发现正向增量即结束；每轮检查取消。返回 `collection:{source:'dig',items}`，`dropsCollected` 仍为 false。该增量只表示观察窗内观测到入包，不证明确切掉落来源。V2 采集验收按目标持久累计 `collect_items` 与 `dig` 的受信任增量，制作收益不进入采集账本。当前仍为 **47 种动作（含 operate）/46 种模型操作/14 种查询**；本次仅改观察时序，未改动作参数 Schema。
+
+2026-11-12：新增 `clear_cursor`（光标占用安全恢复，绝不丢弃）；`craft`/`craft_output` 改为逐批单 repetition 循环，每批前停顿 400ms 稳定服务器 stateId、每批后 `_syncWindow` 对账，光标占用或增量不足即诚实停止（不自动重试/换配方）。当前 **47 种动作（含 operate）/46 种模型操作/14 种查询**。下方日期较早的数量为历史记录。行为边界见 [控制与验收修复](controller-reliability.md)。
+
+2026-12-09：Phase 1 强小脑（`src/movement-policy.ts`）升级寻路物理策略（当前仍为 **47 种动作（含 operate）/46 种模型操作/16 种查询**，Schema 不变）：`configureCerebellumMovements` 启用软覆盖物白名单自动清理（积雪/树叶/草丛/藤蔓/蛛网等，绝不破坏农作物、容器或人工建筑）、原生木门/铜门/栅栏门自动开启与防误关门、避险列表增强（甜浆果丛/细雪/仙人掌/岩浆块等），并在 `navigate` 起步先清缠身软障碍及中止时清理 `stopDigging()`。
+
+2026-12-09：新增局部 3D 方块网格只读查询 `inspect_local_grid`（当前 **47 种动作（含 operate）/46 种模型操作/16 种查询**），返回 Bot 周边多层方块编码与关键状态属性（如 `snow(layers=N)`、`open=false`、`slab type`、`water level`）及可选 `focusPoint` 六邻接方块，用于任何受阻场景下的通用排障。
+
+2026-12-09：新增环境与建筑聚类只读查询 `scan_surroundings`（当前 **46 种动作（含 operate）/45 种模型操作/15 种查询**），`snapshot`（`radius >= 12`）自动附带轻量 `surroundings` 摘要。
+
+2026-11-07：新增 `close_window`，通用右键拒绝已知 GUI 目标，snapshot 增加 window 状态。下方日期较早的数量为历史记录。行为边界见 [控制与验收修复](controller-reliability.md)。
+
 2026-11-05：观测接口增加统一目标引用与实体过滤，动作/查询数量仍为 45/14。`snapshot.entities[]`、`find_blocks.blocks[]` 和范围内 `inspect_block` 返回的 `ref` 可交给模型基本操作；原生接口仍使用坐标/id。`observe_targets` 新增 `blockNames`、`entityNames`、`itemNames`、`entityKinds`，旧 `names` 只过滤方块。
 
 sim-v2-7：底层动作/查询数量不变；新增上层 [持续阶段方案](stage-execution.md)，通过相同执行器连续组合基本操作。其 Schema 单独导出为 stage-plan.schema.json，不是新的原生动作或技能。
 
 2026-11-03：新增 crafting_options（goals、mode、includeDependencies、expandMembers 与需求搜索限制）和 container_memory（items、limit）。当前 45 动作、14 查询。模型 craft/craft_output 的 recipeRef 支持短内容引用；原生 craft 仍使用 64 位引用。容器检查与取放记录持久历史，仍走原有执行器；接口及限制见 [资源知识](resource-knowledge.md)。
 
-当前共有 **45种动作 + 14种查询**。原有44种动作全部提供模型操作入口，operate 在同一个 ActionExecutor 租约内绑定引用并执行。模型目录列出全部44种及版本/能力限制，详见 [完整操作目录](operation-catalog.md)。`actions.query()` 是只读入口，不能向世界写数据。
+当前共有 **48种动作（含 operate）+ 16种查询**。47种原生动作全部提供模型操作入口，operate 在同一个 ActionExecutor 租约内绑定引用并执行。模型目录列出全部47种及版本/能力限制，详见 [完整操作目录](operation-catalog.md)。`actions.query()` 是只读入口，不能向世界写数据。
 
 2026-11-02：模型操作的装备位置、放置面、导航/跟随距离、看向部位、主副手和熔炉取出阈值改为显式必填，原生动作默认值暂留兼容。新增手持物品、掉落物身份/数量观察与本地位置引用；仅模拟验证，见 [V2 运行说明](agent-v2.md)。
 
@@ -19,21 +37,24 @@ sim-v2-7：底层动作/查询数量不变；新增上层 [持续阶段方案](s
 | look | yaw, pitch | look | 转向完成；单位为弧度 |
 | look_at | position | lookAt | 转向指定坐标 |
 | look_at_entity | entityId, part=head | lookAt | 按当前实体位置和部位高度转向一次；不移动、不持续追踪 |
-| navigate | position, range=1 | pathfinder.goto / GoalNear | 到达目标范围；默认禁止寻路挖掘和搭方块 |
-| follow | entityId, distance=2, durationMs | GoalFollow | 跟随时间段结束；返回实际距离，不保证全程保持距离 |
-| dig | position | dig / stopDigging | 单方块客户端状态变化；不包括拾取 |
-| place | reference, face | placeBlock | 在参考方块相邻面放置手持物品；检查目标位置变化 |
+| navigate | position, range=1 | pathfinder.goto / GoalNear | 到达目标范围；默认禁止寻路挖掘和搭方块。目标在上方且寻路失败时按剩余时间分段上升（搭柱或挖台阶），达到目标高度后再水平寻路；正上方同格目标跳过普通 A*，避免短超时动作把预算耗在寻路思考上。上升前检查上方水、岩浆、下落方块；`terrain` / `pickup` 下允许在沙子、沙砾下方挖掘（按上方会落下的方块数量计入代价，优先选薄的沙墙或绕行；铁砧、滴水石块下方以及紧邻液体的方块仍不挖），`careful` 下保持禁止；正在挖掘时不算无进展，失败返回 `NO_PATH` / `NAV_NO_PROGRESS` / `NAV_SEARCH_TIMEOUT` / `ASCENT_BLOCKED` / `GOAL_NOT_REACHED`，并带 `data.reason`；寻路器一步可走的步都给不出（例如被围住）时返回 `NO_PATH`，上升策略没有条件尝试时沿用原失败码并附 `data.ascent`，只有实际尝试上升并失败才是 `ASCENT_BLOCKED`；正上方或正下方一格且 range<=1 不算到达 |
+| follow | entityId, distance=2, durationMs | GoalFollow / 平顺直追 | 跟随时间段结束（最长 120000ms）；返回实际距离，不保证全程保持距离。开阔平地优先直视连续追随，地形复杂或有高差自动切回寻路；玩家停止且进入跟停距离后停下，玩家继续移动或拉开距离立即恢复；持续被高于自身的目标阻挡时尝试搭柱上升 |
+| dig | position | dig / stopDigging + 可取消库存观察窗 | 单方块客户端状态变化；另报最长 1500ms 内正向库存增量，不声称确切掉落来源或 dropsCollected |
+| place | reference, face, half?, sneak?, lookYaw?, lookPitch? | placeBlock / _genericPlace | 在参考方块相邻面放置手持物品（可选上下半格 `half`、潜行 `sneak` 与精确朝向 `lookYaw`/`lookPitch`）；检查目标位置变化 |
 | equip | item, destination=hand | equip | 装备操作完成 |
 | unequip | destination | unequip | 卸下装备操作完成 |
 | select_slot | slot | setQuickBarSlot | 选择快捷栏 0–8 槽 |
 | use_item | durationMs, offHand=false | activateItem / deactivateItem | 使用指定手中的物品一段时间；效果未确认 |
 | consume | 无 | consume | 食用/饮用 Promise 完成；需要先装备 |
-| activate_block | position | activateBlock | 对方块右键交互；具体效果需上层判断 |
-| activate_entity | entityId | activateEntity | 对实体右键交互；具体效果需上层判断 |
+| activate_block | position | activateBlock | 非窗口交互；已知 GUI 目标用专用动作，其他效果需上层判断 |
+| activate_entity | entityId | activateEntity | 非窗口交互；已知 GUI 目标用专用动作，其他效果需上层判断 |
+| close_window | 无 | closeWindow | 同一执行租约内关闭当前窗口，确认客户端窗口已消失；无窗口时幂等返回 |
+| clear_cursor | 无 | clickWindow / _syncWindow | 光标持有物品时安全放回背包空位或同名可合并堆叠，绝不丢弃；无空位且无可合并堆叠报 INVENTORY_FULL；空光标幂等返回；有窗口先要求 close_window |
 | attack_once | entityId | attack | 发出一次攻击；不保证伤害或击杀 |
-| craft | item, repetitions, table?, recipeRef? | 指定配方或 recipesFor / craft / 背包对账 | 按配方执行指定次数，检查完整批次产物增量 |
+| engage_entity | entityId, durationMs=12000, retreatHealth=6, allowShield=true, allowEat=true, allowPlayerTarget=false, playerSweepGuardDistance=2 | CombatEngine（自动换甲/盾/最优武器 + 1.9+ 冷却挥刀 + 苦力怕拉距 + 举盾 + 安全走位 + 低血撤退吃食 + 前方岩浆急停） | 在同一租约内完成有界近战交战；退出必定降盾清键；诚实返回 target_gone / retreated_low_health / timeout 及动作统计 |
+| craft | item, repetitions, table?, recipeRef? | 指定配方或 recipesFor / 单批 craft 循环 / 背包对账 | 逐批单 repetition 合成，每批前停顿稳定服务器、每批后对账；光标占用或增量不足即诚实停止，不自动重试/换配方 |
 | toss | item, count | toss | 背包减少指定数量；不保证指定玩家收到 |
-| container_transfer | position, direction, item, count | openContainer / deposit / withdraw / close | 单次转移后检查背包增量并关窗 |
+| container_transfer | position, direction, item, count | openContainer / deposit / withdraw / close | 单次转移后同时核对容器与背包的精确增减并关窗；返回双侧变化回执 |
 | wait | durationMs | 可取消计时器 | 等待结束 |
 
 控制键：forward / back / left / right / jump / sprint / sneak；相反方向不能同时指定。
@@ -58,7 +79,7 @@ sim-v2-7：底层动作/查询数量不变；新增上层 [持续阶段方案](s
 
 玩家站立时，头部偏移约1.62，身体按身高的60%（约1.08），腿按35%（约0.63），脚为0。通过版本注册表的pose字段定位姿态元数据：潜行采用1.5高度、1.27头部偏移；游泳/爬行/滑翔等低姿态采用0.6高度、0.4头部偏移，身体与腿相应降低。未知或未支持的明确玩家姿态返回UNSUPPORTED_POSE，不继续沿用站立头高；feet仍可用。没有姿态元数据时使用实体当前高度/眼高，缺少玩家高度时回退为站立估计。
 
-这是按高度定义的近似瞄准点，不是模型骨骼定位；尤其横躺姿态和其他生物的头部，不保证精确解剖位置。普通实体优先使用当前高度，缺失时尝试注册表高度；无法确定则返回UNKNOWN_ENTITY_HEIGHT。目标缺失、无效或超出感知范围会失败。已使用1.21.1注册表进行模拟测试，尚未实机验证本动作。
+这是按高度定义的近似瞄准点，不是模型骨骼定位；尤其横躺姿态和其他生物的头部，不保证精确解剖位置。普通实体优先使用当前高度，缺失时尝试注册表高度；无法确定则返回UNKNOWN_ENTITY_HEIGHT。目标缺失、无效或超出感知范围会失败。基本玩家/实体朝向已在本机 1.21.1 实机验证；未支持的明确姿态仍返回 UNSUPPORTED_POSE。
 
 ### 其他扩展动作
 
@@ -68,7 +89,7 @@ sim-v2-7：底层动作/查询数量不变；新增上层 [持续阶段方案](s
 |move_ticks|controls, ticks|setControlState + physicsTick|持续输入结束，退出清除按键|
 |use_item_ticks|ticks, offHand=false|activateItem / deactivateItem|持用刻数结束，不保证射击命中或格挡|
 |wait_until|condition|公开事件 + 局部验证|条件曾被观测为true；未知条件继续等，超时退出|
-|place_entity|reference, face|placeEntity|返回新实体观测；可放船/矿车，未包含驾驶|
+|place_entity|reference, face|placeEntity + 独立实体生成观测|返回唯一的新实体观测；支持 Mineflayer 已实现的船、竹筏、刷怪蛋、盔甲架和末影水晶，不包含驾驶|
 |activate_entity_at|entityId, offset|activateEntityAt|发出主手定点交互；offset先转成世界坐标|
 |craft_output|item, outputCount, table?, recipeRef?|指定配方或 recipesFor / craft / 背包对账|向上取整到完整批次，验收该批次产量|
 |container_inspect|position|openContainer / close|读取当前合法窗口的容器区，随后关窗|
@@ -85,11 +106,11 @@ sim-v2-7：底层动作/查询数量不变；新增上层 [持续阶段方案](s
 |anvil|position, target, second?, rename?, maxLevelCost|openAnvil / combine或rename|观测产物并核对耐久/附魔/名称；现代组件完全保真仍未实测|
 |fish_once|无|fish|完成一次原生咬钩/收竿周期，不保证渔获进入背包|
 |mount|entityId|mount + 乘坐关系事件|乘坐普通船/竹筏；不证明处于驾驶席|
-|vehicle_control|left, forward, ticks|每物理刻moveVehicle|普通船/竹筏水平输入完成；不证明沿路径到达|
-|dismount|无|dismount + 关系事件|解除乘坐关系；新player_input分支明确UNSUPPORTED|
+|vehicle_control|left, forward, ticks|乘坐期 50ms 可取消轮询 + moveVehicle|普通船/竹筏持续发送水平输入；证据为 client_vehicle_input_duration，不证明实际位移或沿路径到达|
+|dismount|无|持续 steer_vehicle 潜行位 + set_passengers 对账|1.21.1 旧输入分支观测到乘坐关系解除；safeLandingConfirmed=false；newPlayerInputPacket 分支明确 UNSUPPORTED|
 |say|message|chat|发送自然语言；过滤基础命令/工具JSON/代码，不证明玩家收到|
 
-`ticks`范围1–2400。客户端物理刻不是服务器权威刻，也不能用固定50ms休眠替代。长动作请显式给出timeoutMs；默认30秒仍有效。非持续动作的等待都受墙钟超时约束，事件监听会在结束/取消时删除。
+`ticks`范围1–2400。客户端物理刻不是服务器权威刻；`wait_ticks` / `move_ticks` / `use_item_ticks` 不改成固定墙钟计数。`vehicle_control` 因 Mineflayer 乘坐期间停止玩家物理循环，改按 50ms 轮询持续发送水平输入并在完成或取消时归零。长动作请显式给出timeoutMs；默认30秒仍有效。非持续动作的等待都受墙钟超时约束，事件监听会在结束/取消时删除。
 
 `source` / `target` / `second` 是 `{slot, fingerprint}`，slot只接受9–44（主背包与快捷栏），fingerprint从snapshot的inventory取得。它包含数量、名称、耐久、附魔、原始NBT和组件；物品改变后应重新观察。打开GUI后会把自己的背包槽转换到窗口inventoryStart，不能把背包slot直接当窗口slot。此精简引用尚不是CoCraftBench规范的session+revision引用。
 
@@ -97,9 +118,11 @@ sim-v2-7：底层动作/查询数量不变；新增上层 [持续阶段方案](s
 
 熔炉`slot`在装入时为input/fuel，取出时为input/fuel/output。`minCount`是等待阈值而不是精确取出量，原生take方法取走整堆；已有输出也可能被取走，不能据此证明本次加工来源。燃料可用性/配方选择由技能层负责。
 
-交易不接受固定tradeIndex。先取报价指纹，再重新开窗按完整价格及物品信息查找；价格变化返回STALE_OFFER；同时检查第二输入与剩余次数。只支持普通villager，不外推wandering_trader。
+交易不接受固定tradeIndex。先取报价指纹，再重新开窗按完整价格及物品信息查找；价格变化返回STALE_OFFER；同时检查第二输入与剩余次数。只支持普通villager，不外推wandering_trader。材料与产物对账保留真实组件和NBT，仅将null与空数组等等价空组件表示归一化，避免1.21.1不同窗口表示导致误报材料不足。
 
-附魔choice为0/1/2，实际消耗等级预算分别至少1/2/3；显示门槛可能为30级。先等待附魔候选，再检查当前等级。铁砧依据已安装Item.anvil估算费用；原生combine可能调整输入顺序；同类物品存在原生NBT匹配歧义时返回AMBIGUOUS_NATIVE_ITEM。失败/取消时投入的物品可能已经移动或消耗，应重新观察。
+`place_entity`在原生等待函数因无关实体生成提前丢失监听时，会独立记录目标附近的新实体；只有唯一且类型匹配时才接受，多个候选返回ENTITY_PLACEMENT_AMBIGUOUS，没有候选仍保留原生错误。
+
+附魔choice为0/1/2，`maxLevelCost` 约束青金石数量预算（至少1/2/3），与服务器显示的选项等级门槛不同。先等待三个候选就绪（`level >= 0`），再检查用户所选选项为正等级且当前经验达到其显示门槛；合法就绪但选中0级候选返回INSUFFICIENT_LEVEL，不静默改选。现代物品组件的附魔以`enchants.enchantments`对象或旧数组形式读取。铁砧依据已安装Item.anvil估算费用；原生combine可能调整输入顺序；同类物品存在原生NBT匹配歧义时返回AMBIGUOUS_NATIVE_ITEM。失败/取消时投入的物品可能已经移动或消耗，应重新观察。
 
 钓鱼没有原生公共cancel API。取消会尝试收竿，原生Promise未结束前仍占租约；无法结束时需要重建连接。船操作没有自动安全落脚或快乐恶魂飞行能力；1.21.6的dismount分支已发现语义未验证，主动拒绝执行。
 
@@ -107,22 +130,26 @@ sim-v2-7：底层动作/查询数量不变；新增上层 [持续阶段方案](s
 
 |type|参数|结果|
 |---|---|---|
-|register_position|position（整数坐标）|32格内已加载位置的短期引用，用于导航/看向；不证明可达，不可作为方块操作目标|
+|register_position|position（整数坐标）|坐标所在客户端区块已加载即可登记的短期引用，用于导航/看向；不应用 32 格距离限制，不证明可达，不可作为方块操作目标|
 |observe_targets|names/blockNames/entityNames/itemNames/entityKinds 均默认[]；radius=8, limit=8, placements=false, entities=false|names/blockNames 只查方块；itemNames 查掉落物内容；entityKinds 为 player/item/mob/other。实体过滤自动开启实体观测；返回 targets[].ref，执行前复查|
 |observe_inventory|offset=0, limit=8|分页背包摘要、物品 itemRef 与空槽 destinationRef；执行时检查物品/空槽是否改变|
 |operation_schema|types（1–4个）|查询指定模型操作的精确 Schema；只读，不产生动作|
-|snapshot|radius=16，最大32|会话ID、客户端刻、位置/速度、血饥饿/氧气/经验、装备、背包指纹；最近最多64个实体，含 ref/entityKind/droppedItem；entitiesTruncated 标示截断|
+|snapshot|radius=16，最大32|会话ID、客户端刻、位置/速度、血饥饿/氧气/经验、装备、背包指纹；最近最多64个实体，含 ref/entityKind/droppedItem；entitiesTruncated 标示截断；radius>=12 且有已加载区块时附带轻量 `surroundings` 摘要|
+|scan_surroundings|radius=16(4-32), verticalDown=5(1-16), verticalUp=12(2-24), maxStructures=6(1-12), focus='all'\|'structures'\|'terrain'|对已加载区块进行不限材质的人工结构空间聚类与地表地形摘要：返回 `structures[]`（方位、距离、尺寸、边界、`kindHint`、主要材质、门与工作/储物设施、`nearestPoint`）、`standaloneFacilities[]` 与 `terrain`（地表、树木、露头矿石、水/岩浆）|
+|inspect_local_grid|center?, radius=3(1-6), yDown=2(1-4), yUp=2(1-4), focusPoint?|读取以中心格（默认脚下）为基准的多层 3D ASCII 方块网格、图标图例、主要方块属性（如 `snow(layers=N)`、`open=false`、`slab type`、`water level`）与样本坐标（最多12类），可选返回 `focusPoint` 六邻接方块状态|
 |inspect_block|position|已加载方块及properties、ref；未加载或超出32格为unknown，不提供可操作引用|
-|find_blocks|names, radius=16, limit=32|在已加载感知区域查找，blocks[] 带可执行 ref；不意味着全世界不存在其他目标|
+|find_blocks|names, radius=16, limit=32, exposedOnly=false|在已加载感知区域查找（可选仅筛裸露面方块），blocks[] 带可执行 ref；不意味着全世界不存在其他目标|
 |recipes|item, table?|当前材料可用的配方、每次产量和消耗；不自动补齐资源|
 |recipe_lookup|item, offset=0, limit=8|理论合成配方、来源/版本、稳定引用和分页；不检查材料或设施|
 |recipe_evaluate|item, recipeRef, count, facilities=[]|指定配方整批材料与设施假设的可行性；不证明设施存在|
 |requirements_expand|goals, mode=total, facilities=[], maxDepth=8, maxNodes=128, maxAlternatives=6, recipeRefs?|递归材料依赖、批次/余量/缺料与搜索边界；只返回候选，不执行|
+|crafting_options|item, table?, mode=total, includeDependencies=true, expandMembers=false, maxDepth?, maxNodes?|按当前背包与设施合并配方/材料需求，给出可制作数量和缺料；只读，不代表设施真实存在|
+|container_memory|items?, limit?|读取本世界已记录的容器历史；历史可能过期，执行前必须重新检查|
 |verify|condition|value为true / false / "unknown"，附客户端证据|
 
 condition支持inventory_at_least、block_is（可比较properties）、dimension_is、entity_near、health_at_least。实体消失不等于死亡，未加载方块不等于空气；未解码property为unknown。公开感知半径不是射线遮挡过滤；若评测进一步限制视线，需在适配层增加过滤。
 
-知识查询、recipeRef 的来源/版本校验、整批材料预检、制作对账与失败部分效果见 [配方知识与精确制作](recipe-knowledge.md)。旧 recipes 语义不变；本地理论规则不代表当前服务器自定义规则。上述新增能力仅通过模拟测试，尚未实机验收。
+知识查询、recipeRef 的来源/版本校验、整批材料预检、制作对账与失败部分效果见 [配方知识与精确制作](recipe-knowledge.md)。旧 recipes 语义不变；本地理论规则不代表当前服务器自定义规则。1.21.1 支持路径已按上方全量探针记录；1.21.6 专属酿造、新输入包下乘及未覆盖的复杂组件/自定义服务器规则不能据此视为实机验收。
 
 `dimension_is.dimension`使用Mineflayer当前game.dimension原值，例如overworld/the_nether；物品名称也使用短名。这与CoCraftBench对外minecraft命名空间格式不同。
 
@@ -134,7 +161,7 @@ const result = await actions.execute({type:'use_item_ticks',offHand:true,ticks:4
 
 ## 保护与验证边界
 
-attack_once拒绝player类别/名称/username目标以及目标4格内可能被挥砍波及的玩家。此保护不等同于完整战斗安全：弓弩、爆炸、环境破坏和保护区域还需要上层策略。say是基础语法过滤，不应把未经处理的模型工具回显交给聊天。
+attack_once、engage_entity 与 combat_engage(mode=target) 允许在玩家发出指令或主动近距离交互时直接攻击目标。此保护不等同于完整战斗安全：弓弩、爆炸、环境破坏和保护区域还需要上层策略。say是基础语法过滤，不应把未经处理的模型工具回显交给聊天。
 
 所有动作成功均为本地定义的后置条件成立。客户端E1证据不能证明服务器最终判分、掉落来源、暴击归因、击杀、精确格挡、宝库奖励归属或整题完成。本项目没有读取隐藏fixture或服务器完整世界。
 

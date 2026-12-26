@@ -21,13 +21,23 @@ export function bindOperation(op: BasicOperation, observations: Observations, bo
     case 'place': {
       const observed = target(op.targetRef, ['block', 'placement']);
       if (bot.heldItem?.name !== op.item) throw new ActionError('HELD_ITEM_MISMATCH', '请先装备明确指定的方块物品');
-      if (!bot.registry.blocksByName[op.item]) throw new ActionError('UNSUPPORTED_PLACEMENT_ITEM', '当前方块放置要求同名方块物品');
+      if (!bot.registry.blocksByName[op.item] && !(op.item === 'redstone' && bot.registry.blocksByName.redstone_wire)) {
+        throw new ActionError('UNSUPPORTED_PLACEMENT_ITEM', '当前方块放置要求同名方块物品');
+      }
       if (observed.kind === 'placement' && op.face !== 'up') throw new ActionError('PLACEMENT_FACE_MISMATCH', '空气格候选只对应其支撑块的上表面');
       const reference = observed.kind === 'placement' ? observed.support! : observed.position;
       const faces = { up: [0, 1, 0], down: [0, -1, 0], north: [0, 0, -1], south: [0, 0, 1], east: [1, 0, 0], west: [-1, 0, 0] };
       const [x, y, z] = faces[op.face];
       observations.targets.validatePlacement(new Vec3(reference.x + x!, reference.y + y!, reference.z + z!));
-      action = { type: 'place', reference, face: op.face }; break;
+      action = {
+        type: 'place',
+        reference,
+        face: op.face,
+        ...(op.half !== undefined ? { half: op.half } : {}),
+        ...(op.sneak !== undefined ? { sneak: op.sneak } : {}),
+        ...(op.lookYaw !== undefined ? { lookYaw: op.lookYaw } : {}),
+        ...(op.lookPitch !== undefined ? { lookPitch: op.lookPitch } : {}),
+      }; break;
     }
     case 'place_entity': {
       if (bot.heldItem?.name !== op.item) throw new ActionError('HELD_ITEM_MISMATCH', '请先装备明确指定的实体物品');
@@ -60,7 +70,7 @@ export function bindOperation(op: BasicOperation, observations: Observations, bo
     default: {
       if ('targetRef' in op) {
         const { targetRef, ...rest } = op;
-        const entityTypes = ['look_at_entity', 'follow', 'activate_entity', 'attack_once', 'activate_entity_at', 'trade_inspect', 'mount'];
+        const entityTypes = ['look_at_entity', 'follow', 'activate_entity', 'attack_once', 'engage_entity', 'activate_entity_at', 'trade_inspect', 'mount'];
         action = entityTypes.includes(op.type) ? { ...rest, entityId: entity(targetRef) } : { ...rest, position: block(targetRef) };
       } else action = op;
     }
