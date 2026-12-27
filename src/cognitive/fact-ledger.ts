@@ -6,10 +6,11 @@ type Counts = Record<string, number>;
 type Inventory = readonly { name?: string; count?: number }[] | Counts;
 type Delivery = { player: string; item: string; count: number; tossedOnly: true; playerPickupConfirmed: false };
 type Outcome = { status: 'ok' | 'failed'; operation?: string; item?: string; errorCode?: string; summary: string };
+export type ActiveTarget = { operation: string; position?: GridPoint; targetRef?: string; face?: string };
 export interface FactLedger {
   position?: GridPoint; dimension?: string; health?: number; food?: number;
   inventory: Counts; inventoryDeltaSinceGoal: Counts;
-  activeAction: { running: boolean; skill?: string; isFollowing: boolean };
+  activeAction: { running: boolean; skill?: string; isFollowing: boolean; activeTarget?: ActiveTarget };
   lastActionOutcome?: Outcome;
   recentUnconfirmedDeliveries: Delivery[];
   crafted: Counts;
@@ -17,9 +18,10 @@ export interface FactLedger {
   truncated?: boolean;
 }
 export interface FactLedgerInput {
-  snapshot: { position?: GridPoint; dimension?: string; health?: number; food?: number; inventory?: Inventory };
+  snapshot: { position?: GridPoint; dimension?: string; health?: number; food?: number; inventory?: Inventory;
+    entities?: readonly { username?: string; position?: GridPoint }[] };
   baselineInventory?: Inventory;
-  activeAction?: { running?: boolean; status?: string; skill?: string; operations?: readonly (string | { type: string })[] } | null;
+  activeAction?: { activeTarget?: ActiveTarget; running?: boolean; status?: string; skill?: string; operations?: readonly (string | { type: string })[] } | null;
   lastBatch?: TaskSnapshot | Record<string, unknown>;
   containers?: readonly { position: GridPoint; items?: Inventory; slots?: Inventory }[];
   receipts?: Partial<GoalReceipts>;
@@ -103,7 +105,8 @@ export function buildFactLedger(input: FactLedgerInput): FactLedger {
   const ledger: FactLedger = {
     position: snapshot.position && positionOf(snapshot.position),
     dimension: textField(snapshot.dimension), health: snapshot.health, food: snapshot.food,
-    inventory: {}, inventoryDeltaSinceGoal: {}, activeAction: { running, skill, isFollowing },
+    inventory: {}, inventoryDeltaSinceGoal: {}, activeAction: { running, skill, isFollowing,
+      ...(running && active?.activeTarget ? { activeTarget: structuredClone(active.activeTarget) } : {}) },
     lastActionOutcome: outcome(input.lastBatch),
     recentUnconfirmedDeliveries: [], crafted: {}, containers: [],
   };
@@ -130,7 +133,7 @@ export function buildFactLedger(input: FactLedgerInput): FactLedger {
   }
   // Freeze only owned projections: callers retain their snapshots and receipts.
   for (const value of [ledger.position, ledger.inventory, ledger.inventoryDeltaSinceGoal, ledger.activeAction,
-    ledger.lastActionOutcome, ledger.crafted, ...ledger.recentUnconfirmedDeliveries, ledger.recentUnconfirmedDeliveries,
+    ledger.activeAction.activeTarget?.position, ledger.activeAction.activeTarget, ledger.lastActionOutcome, ledger.crafted, ...ledger.recentUnconfirmedDeliveries, ledger.recentUnconfirmedDeliveries,
     ...ledger.containers.flatMap(c => [c, c.position, c.items]), ledger.containers]) {
     if (value) Object.freeze(value);
   }
@@ -138,6 +141,8 @@ export function buildFactLedger(input: FactLedgerInput): FactLedger {
 }
 
 export interface SpeechContext {
+  /** Process narration cannot certify goal completion or rely on old inventory. */
+  narration?: boolean;
   player?: string;
   item?: string;
   itemAliases?: Record<string, string>;
@@ -145,7 +150,7 @@ export interface SpeechContext {
   playerPickupConfirmed?: boolean;
 }
 export type SpeechViolation = {
-  kind: 'false_follow' | 'false_placement' | 'false_craft' | 'false_delivery';
+  kind: 'false_completion' | 'false_follow' | 'false_placement' | 'false_craft' | 'false_delivery';
   detail: string;
 };
 export type SpeechCheck = { ok: true } | { ok: false; violations: SpeechViolation[]; correctionHint: string };
@@ -191,8 +196,29 @@ export function verifySpeechAgainstFacts(text: string, ledger: FactLedger, conte
     if (!violations.some(v => v.kind === kind)) violations.push({ kind, detail });
   }
   for (const clause of text.split(/[，,。；;！!\n]/)) {
-    if (/[？?]|[吗嘛]$|^(?:如果|要是|等我|等你|等到|请|能否|准备|我准备|我要|我会|我打算)/.test(clause)) continue;
     const item = mentionedItem(clause, context);
+    if (context.narration && !/(?:没|未|还差|无法|不能|不确定).{0,10}(?:完成|完工|好|交|放|跟|做|挖|砍|合成|送)/.test(clause)) {
+      // A successful sub-step or unrelated inventory is never a completion receipt.
+      if (/(?:已(?:经)?|都|全|任务|活儿?).{0,8}(?:完成|搞定|完工|办妥|干完)|(?:完成|搞定|完工|办妥|干完|做好|做完|弄好|砍完|挖完|建好|盖好|砍好|挖好|做成|造好|收集完)(?:了|啦|咯|$)/.test(clause)) {
+        flag('false_completion', '过程发言不能代替目标验收');
+      }
+      if (/(?:放置|放|摆|建|盖|搭)(?:好|完|成|下|了|成功)|已(?:经)?.{0,12}(?:放在|放置|放了|建成)/.test(clause)
+        && !(last?.status === 'ok' && /place|build/.test(last.operation ?? '') && (!item || last.item === item))) {
+        flag('false_placement', '缺少本次放置成功回执');
+      }
+      if (/(?:制作|合成|做)(?:好|完|出|成功|了)|已(?:经)?.{0,12}(?:制作|合成|做了)/.test(clause)
+        && !(item ? hasItemEvidence(item, {}, {}, crafted) : Object.values(crafted).some(n => n > 0))) {
+        flag('false_craft', '缺少本次合成回执');
+      }
+      if (/(?:已(?:经)?|都).{0,12}(?:交付|交给|送给|送达|递给)|(?:交付|交给|送给|递给)(?:了|成功|完成)|(?:交给|递给|送给|给|交到)您(?:手里|手上|了|啦)|您(?:已(?:经)?|刚刚)?(?:收到|拿到|捡到)(?:了|啦)/.test(clause)
+        && !confirmedDeliveries.some(d => d.player === context.player && (!item || d.item === item))) {
+        flag('false_delivery', '没有对方已拾取的证据');
+      }
+      if (/(?:在|正|一直|已|还).{0,3}(?:跟着|跟随|跟上|随行)/.test(clause) && !ledger.activeAction.isFollowing) {
+        flag('false_follow', '当前没有运行中的跟随动作');
+      }
+    }
+    if (/[？?]|[吗嘛]$|^(?:如果|要是|等我|等你|等到|请|能否|准备|我准备|我要|我会|我打算)/.test(clause)) continue;
     const denied = /(?:没[有能]?|未|无法|不能|不确定|不在|不是|不保证|不代表|不等于|不知道).{0,10}(?:跟|放|搭|建|做|合成|制作|交|收|拿|捡)/.test(clause);
     if (denied) continue;
     if (/(?:正在|一直|还在|正|已经在)(?:紧紧|紧)?跟(?:着|随|紧)/.test(clause)
@@ -212,8 +238,8 @@ export function verifySpeechAgainstFacts(text: string, ledger: FactLedger, conte
         flag('false_craft', '背包与制作回执都不能证明已做好该物品');
       }
     }
-    if (/(?:交|递|送|给)到(?:了)?你(?:的)?手(?:里|上)|你(?:已(?:经)?|都|刚刚)?(?:收到|拿到|捡到)(?:了|啦)?|(?:已(?:经)?|刚刚)?(?:交付给|交给|递给|送给)你(?:了|啦)?|(?:已(?:经)?|把.{1,10}|都)?给你(?:了|啦)/.test(clause)
-      && !/(?:丢|扔)给你|给你看|给你讲|给你说|给你问|给你报/.test(clause)
+    if (/(?:交|递|送|给)到(?:了)?[你您](?:的)?手(?:里|上)|[你您](?:已(?:经)?|都|刚刚)?(?:收到|拿到|捡到)(?:了|啦)?|(?:已(?:经)?|刚刚)?(?:交付给|交给|递给|送给)[你您](?:了|啦)?|(?:已(?:经)?|把.{1,10}|都)?给[你您](?:了|啦)/.test(clause)
+      && !/(?:丢|扔)给[你您]|给[你您]看|给[你您]讲|给[你您]说|给[你您]问|给[你您]报/.test(clause)
       && !context.playerPickupConfirmed) {
       const matchesDelivery = (d: { player: string; item: string }) => (!context.player || d.player === context.player)
         && (!item || d.item === item || (item.startsWith('_') && d.item.endsWith(item)));

@@ -155,7 +155,17 @@ export class AgentBrain {
     }
 
     if (signal.aborted) throw new Error('LLM_CANCELLED');
-    const parsed = roles[role].schema.safeParse(parseJsonObject(raw));
+    const candidate = parseJsonObject(raw);
+    let parsed = roles[role].schema.safeParse(candidate);
+    if (!parsed.success && correction && candidate && typeof candidate === 'object' && !Array.isArray(candidate)
+      && (candidate as Record<string, unknown>).kind === 'goal'
+      && Object.hasOwn(candidate, 'firstStep')
+      && parsed.error.issues.length > 0
+      && parsed.error.issues.every(issue => issue.path[0] === 'firstStep')) {
+      const { firstStep: _ignored, ...withoutFirstStep } = candidate as Record<string, unknown>;
+      const fallback = roles[role].schema.safeParse(withoutFirstStep);
+      if (fallback.success) parsed = fallback;
+    }
     return {
       raw,
       route,

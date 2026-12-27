@@ -11,14 +11,32 @@ import type { SkillRegistry } from './skill-runtime.js';
 import type { ActionPort } from './task.js';
 import type { LearnedSkillStore } from './learned-skills.js';
 import { goalReceiptsFromEvents } from './goal-receipts.js';
-import { buildFactLedger, type FactLedgerInput } from './cognitive/fact-ledger.js';
+import { buildFactLedger, type FactLedgerInput, type ActiveTarget } from './cognitive/fact-ledger.js';
 import { summarizeLargeBatchEvent, type StrategyGuard } from './cognitive/failure-memory.js';
 import { analyzeSurvivalAffordances } from './cognitive/mc-knowledge.js';
 import { packCognitiveContext, projectCompactCatalog, projectCompactSkills } from './cognitive/context-projector.js';
 import type { WorldModel } from './cognitive/world-model.js';
 
+type TargetSource = { currentStep?: number; resolveTarget?: (ref: string) => ActiveTarget['position'] };
+
+function currentTarget(pending: NonNullable<AgentGoal['pendingBatch']>, source: TargetSource,
+  snapshot: FactLedgerInput['snapshot']): ActiveTarget | undefined {
+  if (pending.skill) {
+    const { id, params } = pending.skill;
+    const position = 'origin' in params ? params.origin : 'position' in params ? params.position
+      : 'player' in params ? snapshot.entities?.find(e => e.username === params.player)?.position : undefined;
+    return { operation: id, ...(position ? { position } : {}) };
+  }
+  const op = pending.operations[source.currentStep ?? 0];
+  if (!op) return;
+  if (!('targetRef' in op)) return { operation: op.type };
+  const position = source.resolveTarget?.(op.targetRef);
+  return { operation: op.type, targetRef: op.targetRef, position,
+    ...(op.type === 'place' ? { face: op.face } : {}) };
+}
+
 export function executionLedger(state: AgentState, snapshot: FactLedgerInput['snapshot'],
-  runningId?: string, containers?: FactLedgerInput['containers']) {
+  runningId?: string, containers?: FactLedgerInput['containers'], source: TargetSource = {}) {
   const goal = state.goal;
   const pending = goal?.pendingBatch;
   const batch = [...state.events].reverse().find(e => e.kind === 'batch' && (!goal || e.goalId === goal.id));
@@ -28,7 +46,8 @@ export function executionLedger(state: AgentState, snapshot: FactLedgerInput['sn
   return buildFactLedger({
     snapshot, baselineInventory: goal?.inventoryBaseline, containers,
     activeAction: pending && pending.id === runningId && goal?.status === 'active'
-      ? { running: true, skill: pending.skill?.id, operations: pending.operations } : undefined,
+      ? { running: true, skill: pending.skill?.id, operations: pending.operations.slice(source.currentStep ?? 0, (source.currentStep ?? 0) + 1),
+        activeTarget: currentTarget(pending, source, snapshot) } : undefined,
     lastBatch: task && { ...task, skill: submitted?.skill?.id ?? operation?.type ?? task.skill },
     receipts: goal ? goalReceiptsFromEvents(state.events, goal.id) : undefined,
   });
@@ -58,6 +77,7 @@ export function buildDecisionContext(input: {
   worldModel?: WorldModel;
   strategyGuard?: StrategyGuard;
   runningId?: string | null;
+  targetSource?: TargetSource;
   persona?: CompanionPersona;
   state: AgentState;
   actions: Pick<ActionPort, 'query'>;
@@ -146,7 +166,7 @@ export function buildDecisionContext(input: {
     if (e.kind === 'memory' && (e.data as any)?.reason === 'read_evidence') return e;
     return JSON.stringify(c).length > 12000 ? { ...c, data: { omitted: true, instruction: 'read_evidence 或缩小查询分页' } } : c;
   };
-  const factLedger = executionLedger(state, latestObsData ?? {}, runningId, containerMemory?.data?.containers);
+  const factLedger = executionLedger(state, latestObsData ?? {}, runningId, containerMemory?.data?.containers, input.targetSource);
   const affordances = analyzeSurvivalAffordances(latestObsData, containerMemory, goal?.objective);
   const failures = input.strategyGuard?.getPromptDigest();
   const world = input.worldModel;

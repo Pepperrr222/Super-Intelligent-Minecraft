@@ -213,6 +213,90 @@ const PROJECTILE_NAMES = new Set([
 
 const RANGED_THREAT_MOBS = new Set(['skeleton', 'stray', 'bogged', 'pillager', 'blaze', 'ghast', 'witch', 'breeze']);
 
+type RayPoint = { x: number; y: number; z: number };
+export type PlayerLookTarget = {
+  kind: 'entity' | 'block'; name: string; entityKind?: string; position: RayPoint;
+  distance: number; face?: string;
+};
+const axes = ['x', 'y', 'z'] as const;
+const entryFaces = { x: ['west', 'east'], y: ['down', 'up'], z: ['north', 'south'] };
+
+// Slab intersection in blocks, including narrow dropped items and partial collision shapes.
+function rayBox(origin: RayPoint, dir: RayPoint, min: RayPoint, max: RayPoint, limit: number) {
+  let near = 0, far = limit, face: string | undefined;
+  for (const k of axes) {
+    if (!dir[k]) {
+      if (origin[k] < min[k] || origin[k] > max[k]) return;
+      continue;
+    }
+    const a = (min[k] - origin[k]) / dir[k], b = (max[k] - origin[k]) / dir[k];
+    if (Math.min(a, b) >= near) {
+      near = Math.min(a, b);
+      face = entryFaces[k][dir[k] > 0 ? 0 : 1];
+    }
+    far = Math.min(far, Math.max(a, b));
+    if (far < near) return;
+  }
+  return { distance: near, face };
+}
+
+/** Local only. Traverse each crossed voxel exactly once, stopping at the first unknown cell. */
+export function computePlayerLookTarget(bot: Bot, player: Bot['entity'], maxDistance = 10): PlayerLookTarget | undefined {
+  if (!player?.position || player.isValid === false || !Number.isFinite(maxDistance) || maxDistance <= 0) return;
+  const { position: p, yaw, pitch } = player;
+  if (![p.x, p.y, p.z, yaw, pitch].every(Number.isFinite)) return;
+  const crouching = (player as typeof player & { crouching?: boolean }).crouching
+    ?? Boolean(Number(player.metadata?.[0]) & 2);
+  const origin = { x: p.x, y: p.y + (crouching ? 1.27 : 1.62), z: p.z };
+  // Inverse of computeLookAngles: yaw 0 faces -Z, positive pitch looks up.
+  const dir = { x: -Math.sin(yaw) * Math.cos(pitch), y: Math.sin(pitch), z: -Math.cos(yaw) * Math.cos(pitch) };
+  for (const k of axes) if (Math.abs(dir[k]) < 1e-12) dir[k] = 0;
+  let limit = Math.min(10, maxDistance);
+  let entityHit: PlayerLookTarget | undefined;
+  for (const e of Object.values(bot.entities ?? {})) {
+    if (!e?.position || e.isValid === false || e === player || (player.id !== undefined && e.id === player.id) || e === bot.entity) continue;
+    const { x, y, z } = e.position;
+    if (![x, y, z].every(Number.isFinite) || Math.hypot(x-p.x, y-p.y, z-p.z) > limit + 8) continue;
+    const item = droppedItem(e);
+    const name = e.username ?? item?.name ?? e.name;
+    if (!name || e.type === 'orb') continue;
+    const r = item ? 0.125 : (e.width > 0 ? e.width : 0.6) / 2;
+    const h = item ? 0.25 : e.height > 0 ? e.height : 1.8;
+    const hit = rayBox(origin, dir, { x: x-r, y, z: z-r }, { x: x+r, y: y+h, z: z+r }, limit);
+    if (!hit) continue;
+    limit = hit.distance;
+    entityHit = { kind: 'entity', name, entityKind: item ? 'item' : e.username ? 'player' : e.type,
+      position: { x, y, z }, distance: limit };
+  }
+  const cell = new Vec3(origin.x, origin.y, origin.z).floored();
+  const next = { x: Infinity, y: Infinity, z: Infinity };
+  for (const k of axes) if (dir[k]) next[k] = (cell[k] + Number(dir[k] > 0) - origin[k]) / dir[k];
+  while (true) {
+    let block;
+    try { block = bot.blockAt(cell.clone(), false); } catch { return; }
+    if (!block) return;
+    if (block.name && !/^(?:(?:cave_|void_)?air|(?:flowing_)?(?:water|lava)|bubble_column)$/.test(block.name)
+      && block.boundingBox !== 'empty') {
+      const { x, y, z } = cell;
+      const shapes = block.shapes?.length ? block.shapes : [[0, 0, 0, 1, 1, 1]];
+      let closest: ReturnType<typeof rayBox>;
+      for (const [a,b,c,d,e,f] of shapes) {
+        const hit = rayBox(origin, dir, { x:x+a, y:y+b, z:z+c }, { x:x+d, y:y+e, z:z+f }, limit);
+        if (hit && (!closest || hit.distance < closest.distance)) closest = hit;
+      }
+      if (closest && (!entityHit || closest.distance < limit)) {
+        return { kind: 'block', name: block.name, position: { x, y, z }, ...closest };
+      }
+    }
+    const t = Math.min(next.x, next.y, next.z);
+    if (t > limit) return entityHit;
+    for (const k of axes) if (next[k] === t) {
+      cell[k] += Math.sign(dir[k]);
+      next[k] += Math.abs(1 / dir[k]);
+    }
+  }
+}
+
 export function isHostileEntity(entity: { type?: string; name?: string; isValid?: boolean; position?: { x: number; y: number; z: number } } | null | undefined): boolean {
   if (!entity || entity.isValid === false || !entity.position) return false;
   if (entity.type === 'player' || entity.type === 'object' || entity.type === 'orb') return false;

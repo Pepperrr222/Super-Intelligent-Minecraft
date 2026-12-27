@@ -32,10 +32,20 @@ export const assessmentSchema = z.object({
   omittedRequirements: list,
   summary: text,
 }).strict();
+const speech = z.string().trim().min(1).max(120).optional();
+const skillStep = z.object({ kind: z.literal('skill'), purpose: text, invocation: companionSkillSchema }).strict();
+const operationStep = z.object({ kind: z.literal('propose'), purpose: text,
+  operations: z.array(basicOperationSchema).min(1).max(4) }).strict();
+// Keep legacy top-level purpose lengths and flags. Embedded steps have a smaller, strict surface.
+const shortPurpose = { purpose: text.max(200) };
+const firstStep = z.discriminatedUnion('kind', [
+  skillStep.extend(shortPurpose), operationStep.extend(shortPurpose),
+]).optional();
+
 export const routeSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('goal'), mode: z.enum(['new', 'amend', 'replace', 'preempt', 'queue']),
     horizon: goalHorizonSchema.optional(),
-    objective: text,
+    objective: text, speech, firstStep,
     criteria: decisionCriteriaSchema, assumptions: list }).strict(),
   z.object({ kind: z.literal('respond'), text }).strict(),
   z.object({ kind: z.literal('control'), action: z.enum(['cancel', 'pause', 'resume']) }).strict(),
@@ -58,11 +68,10 @@ export const executionSchema = z.discriminatedUnion('kind', [
   z.object({kind:z.literal('plan'),plan:stagePlanSchema}).strict(),
   z.object({ kind: z.literal('read_evidence'), ids: z.array(text).min(1).max(8) }).strict(),
   z.object({ kind: z.literal('query'), query: querySchema }).strict(),
-  z.object({ kind: z.literal('propose'), purpose: text,
+  operationStep.extend({ speech,
     continueStage:z.boolean().optional(),
     // Accepted only for old clients; no model review is performed regardless of this value.
-    requestReview:z.boolean().optional(),
-    operations: z.array(basicOperationSchema).min(1).max(4) }).strict(),
+    requestReview:z.boolean().optional() }),
   z.object({ kind:z.literal('stage_done'), summary:text }).strict(),
   z.object({ kind: z.literal('cannot_execute'), reason: text }).strict(),
 ]);
@@ -89,7 +98,7 @@ export const agentDecisionSchema = z.discriminatedUnion('kind', [
   directorSchema.options[0].safeExtend(cognitiveFields),
   directorSchema.options[4].safeExtend(cognitiveFields),
   directorSchema.options[5].safeExtend(cognitiveFields),
-  planProgressDecisionSchema.safeExtend(cognitiveFields),
+  planProgressDecisionSchema.safeExtend({ ...cognitiveFields, speech }),
   z.object({
     kind: z.literal('search_memory'),
     query: z.string().trim().min(1).max(160),
@@ -97,11 +106,15 @@ export const agentDecisionSchema = z.discriminatedUnion('kind', [
     limit: z.number().int().min(1).max(20).optional(),
   }).strict().safeExtend(cognitiveFields),
   z.object({kind:z.literal('finish'),assessment:assessmentSchema}).strict().safeExtend(cognitiveFields),
-  z.object({kind:z.literal('skill'),purpose:text,invocation:companionSkillSchema}).strict().safeExtend(cognitiveFields),
+  skillStep.safeExtend({ ...cognitiveFields, speech }),
 ]);
 export type AgentDecision = z.infer<typeof agentDecisionSchema>;
 
 export const goalSchema = z.object({
+  activeConstraints: z.array(z.string().min(1).max(120)).max(6).optional(),
+  steeringNotes: z.array(z.object({
+    at: z.number(), text: z.string().min(1).max(160), lookTarget: z.unknown().optional(),
+  })).max(4).optional(),
   inventoryBaseline: z.record(z.string(), z.number()).optional(),
   id: text, owner: text, revision: z.number().int().min(1), originalRequest: text,
   messages: z.array(z.object({ id: text, text, at: z.number() })).max(128),
@@ -129,7 +142,7 @@ export const goalSchema = z.object({
 }).strict();
 export type AgentGoal = z.infer<typeof goalSchema>;
 export const eventSchema = z.object({ id: text, at: z.number(), goalId: text.nullable(), revision: z.number().int(),
-  kind: z.enum(['message', 'observation', 'query', 'proposal', 'review', 'submitted', 'batch', 'assessment', 'control', 'error', 'reply', 'memory']),
+  kind: z.enum(['message', 'observation', 'query', 'proposal', 'review', 'submitted', 'batch', 'assessment', 'control', 'error', 'reply', 'memory', 'steering']),
   data: z.unknown(),
 }).strict();
 export type AgentEvent = z.infer<typeof eventSchema>;

@@ -17,7 +17,9 @@ export type SocialCategory =
   | 'health_query'
   | 'memory_query';
 
+export type SteeringMode = 'constraint' | 'retarget';
 export type SocialRouteDecision =
+  | { kind: 'steering'; mode: SteeringMode; reason: string; matchedRule?: string }
   | {
     kind: 'social_reply';
     category: SocialCategory;
@@ -46,6 +48,9 @@ const ARRIVAL_RE = /(?:我们)?到了|到啦|到了这里|就在这里|到这儿
 const MEMORY_WRITE_RE = /记住|记下|记一下|记着|记好|忘掉|忘记|删除.{0,8}(?:记忆|地标|偏好|教训|经历)|删掉.{0,8}(?:记忆|地标|偏好|教训|经历)|改叫|改称|以后叫|把.{0,16}(?:记|保存)|这里是.{0,12}(?:家|基地|仓库|矿洞|营地)|这里是我家/u;
 const CONTROL_RE = /^(?:停止|停下|停|暂停|暂停一下|取消|取消任务|继续|恢复|别动了?|不要动|别动|先停|stop|pause|cancel|resume)[！!。.\s]*$/iu;
 const CONTROL_PHRASE_RE = /(?:停止|停下|停一下|暂停|取消|别做了|别挖了?|别砍了?|别砍树了?|别跟了?|别跟着我?了?|不要跟|不要动|别动|先停|继续(?:任务|刚才|干活|挖|砍|跟|做)|恢复任务|停止任务|取消任务)/u;
+// Match complete short corrections only. A separate new task belongs to the executive.
+const RETARGET_RE = /^(?:换(?:到|成)?(?:我(?:面前|指的|看着的)|左边|右边|旁边|前面|后面)?(?:这|那)?(?:一)?(?:棵|块|个|里|儿|边)|(?:别|不要)(?:挖|放|砍|搭)(?:了[，,]?(?:挖|放|砍|搭))?(?:这|那)(?:里|儿|个|块|棵)?|(?:放|挖|砍)(?:在|到)?我(?:指的|看着的|面前的?)(?:这|那)?(?:里|儿|个|块|棵)|(?:往|向)?[左右前后上下]边?(?:移|挪|走|移动|挪动)(?:[一二两三四五六七八九十\d]+格|一点|点))$/u;
+const CONSTRAINT_RE = /^(?:(?:顺便|另外|还有)?(?:(?:别|不要|只|尽量别|尽量只)(?:砍|挖|用|碰|动|拿|放|采|拆|吃|烧|捡|开)[^，,。！？!?]{1,24}|留(?:一)?(?:点|些|下|几)[^，,。！？!?]{1,16}|慢(?:一)?点|小心[^，,。！？!?]{0,16}|离我(?:近|远)(?:一)?点))$/u;
 const TASK_CHANGE_RE = /(?:修改|更改|改变|替换|换成|改成|改为|先看看|改做|改去|插队|抢占|优先做|重新安排|目标改|任务改|计划改|先做|直接做)/u;
 const ACTION_RE = /(?:帮我|帮忙|替我|给我.{0,8}(?:拿|找|做|挖|砍|建|盖|搭|种|取|放|存|带|杀|打|烧|烤|炼|修)|你去|去(?:挖|砍|采|采集|收集|捡|拾取|找|寻找|探索|做|制作|合成|建|建造|盖|搭|搭建|种|种植|杀|狩猎|打|攻击|烧|炼|存|存放|取|取出|放|搬|搬运|送|交给|跟|跟随|靠近|过来|来我)|来(?:帮|挖|砍|采|做|建|盖|搭|种|取|拿)|(?:挖|砍|采集|收集|捡|拾取)(?:一|点|些|个|根|块|下|树|石头|矿|木头|原木)|制作|合成|建造|搭建|种植|狩猎|攻击|烧炼|冶炼|存放|搬运|跟随|跟着|跟上|靠近我|过来一下|开箱|打开箱子|睡一觉|睡觉|起床|种地|开干|开始干活|开工|修理|升级|做一?[个把些栋座台张]|建一?[个座栋]|盖一?[个座栋]|搭一?[个座栋]|砍一?[个棵根]|挖一?[个块格]|采一?[个些]|种一?[个些棵]|给我(?:做|砍|挖|找|拿|建|盖|搭|种)|跟我来|带我(?:去|回)|回(?:家|基地|矿洞)|先.{1,16}(?:再|然后)|然后.{1,12}(?:去|做|挖|砍|建|搭|种)|顺便|接着做|继续搞|把.{1,24}(?:挖|砍|做|建|盖|搭|种|放|存|取|搬|修|扔|丢|给|送))/u;
 const EXPLICIT_GOAL_RE = /(?:目标|任务|计划|去|来|做|挖|砍|建|盖|搭|种|找|杀|打|存|取|搬|修|升级|跟随|过来|开干|开始)[\u4e00-\u9fffA-Za-z0-9_]{0,8}(?:吧|一下|好吗|可以吗|行吗)[！!。.\s]*$/u;
@@ -83,6 +88,15 @@ export function classifyPlayerMessageFast(input: SocialClassificationInput): Soc
     return { kind: 'social_reply', category: 'chitchat', reason: 'EMPTY_MESSAGE' };
   }
 
+  const correction = text.replace(/[吧呀啊。！!\s]+$/u, '');
+  const clauses = correction.split(/[，,、]/u).map(s => s.trim());
+  if (input.hasActiveGoal && input.isRunningAction && !MEMORY_WRITE_RE.test(text)
+    && !/(?:停止|停下|暂停|取消|继续|恢复|先停|别动|然后|再去|开始|插队|改做|改去)/u.test(text)) {
+    if (RETARGET_RE.test(correction)) return { kind: 'steering', mode: 'retarget', reason: 'POINTING_CORRECTION' };
+    if (clauses.every(c => CONSTRAINT_RE.test(c) && !/^(?:别|不要)(?:挖|砍|砍树|放)了?$/u.test(c))) {
+      return { kind: 'steering', mode: 'constraint', reason: 'ACTIVE_CONSTRAINT' };
+    }
+  }
   if (CONTROL_RE.test(text) || CONTROL_PHRASE_RE.test(text)) {
     return { kind: 'executive', reason: 'EXPLICIT_CONTROL_COMMAND', matchedRule: 'control' };
   }
@@ -479,6 +493,8 @@ function activeActionText(factLedger: unknown): string | undefined {
   if (value && typeof value === 'object') {
     const record = value as Record<string, unknown>;
     const name = record.skill ?? record.id ?? record.name ?? record.action ?? record.purpose;
+    const target = record.activeTarget as { operation?: unknown } | undefined;
+    if (!name && typeof target?.operation === 'string') return target.operation;
     if (typeof name === 'string' && name.trim()) return name.trim().slice(0, 80);
     if (Array.isArray(record.operations) && record.operations.length > 0) {
       const ops = record.operations
@@ -574,69 +590,98 @@ function isNaturalPersona(persona: SocialResponderDeps['persona']): boolean {
 
 function formatSocialItem(name: string, natural: boolean): string {
   if (!natural) return name;
-  return NATURAL_ITEM_NAMES[name] ?? name.replace(/_/g, ' ');
+  return NATURAL_ITEM_NAMES[name.replace(/^minecraft:/, '')] ?? '其他物品';
+}
+
+function voice(persona: SocialResponderDeps['persona']) {
+  const p = typeof persona === 'object' ? persona : undefined;
+  const address = typeof p?.playerAddress === 'string' ? p.playerAddress.trim() : undefined;
+  const knight = p?.preset === 'knight' || address === '阁下';
+  const jarvis = p?.preset === 'jarvis' || address === '先生';
+  const title = address ?? (knight ? '阁下' : jarvis ? '先生' : '');
+  const choose = (casual: string, formal: string, noble: string, shy: string, lively = casual, calm = casual) =>
+    knight ? noble : jarvis ? formal : p?.preset === 'tsundere' ? shy
+      : p?.preset === 'energetic' ? lively : p?.preset === 'chill' ? calm : casual;
+  const lead = (title ? title + '，' : '') + choose('', '', '', '哼，', '嘿，', '嗯，');
+  return { lead, choose };
+}
+
+export function formatSteeringAck(mode: SteeringMode, constraintText: string, persona?: SocialResponderDeps['persona']) {
+  const turn = mode === 'retarget';
+  if (!isNaturalPersona(persona)) return turn ? '收到，调整目标。' : '收到，我会注意。';
+  const { lead, choose } = voice(persona);
+  return lead + (turn
+    ? choose('好，我换个方向。', '明白，我这就调整方向。', '遵命，我这就转向。', '知道啦，我这就换。', '好嘞，马上调整！', '行，咱换个方向。')
+    : choose(/小心/.test(constraintText) ? '好，我会小心的。' : '好，我记着呢。', '明白，我会注意照办。', '遵命，我会留意。', '知道啦，我会注意的。', '好嘞，记住啦！', '行，我留意着。'));
 }
 
 function deterministicReply(
-  category: SocialCategory,
-  factLedger: unknown,
-  messageText?: string,
-  persona?: SocialResponderDeps['persona'],
+  category: SocialCategory, factLedger: unknown, message?: string, persona?: SocialResponderDeps['persona'],
 ): string | undefined {
-  if (messageText && category === 'inventory_query' && STATUS_QUERY_RE.test(messageText)) {
-    const statusPart = deterministicReply('status_query', factLedger, undefined, persona);
-    const invPart = deterministicReply('inventory_query', factLedger, undefined, persona);
-    if (statusPart && invPart) return `${statusPart}${invPart}`;
-  }
+  const encouragement = message && /^加油[！!。]*$/u.test(message.trim());
   const natural = isNaturalPersona(persona);
-  switch (category) {
-    case 'greeting':
-      return '你好呀，我在呢。';
-    case 'thanks':
-      return '不客气，有事随时说。';
-    case 'chitchat':
-      return '嗯，我在听，你说。';
-    case 'status_query': {
-      const active = activeActionText(factLedger);
-      if (active === 'follow_player_for') return '我正在跟着你呢。';
-      if (active === 'build_blueprint') return '我正在按蓝图施工。';
-      if (active && (natural || lookupFact(factLedger, ['running']).value === true)) {
-        const actions: Record<string, string> = {
-          gather_wood: '砍树', mine_blocks: '挖方块', collect_items: '捡东西', craft_item: '合成物品',
-          combat_engage: '战斗', fetch_items: '取材料', store_items: '存东西', explore_for_resource: '找资源',
-        };
-        return actions[active] ? '我正在' + actions[active] + '。' : '我还在忙手头的活儿。';
+  const { lead, choose } = voice(persona);
+  const combined = category === 'inventory_query' && message && STATUS_QUERY_RE.test(message);
+  const body = (key: SocialCategory): string => {
+    switch (key) {
+      case 'greeting':
+        return natural ? choose('我在呢！', '您好，我在听。', '我在，随时听候差遣。', '我在呢，叫我干嘛？') : '你好呀，我在呢。';
+      case 'thanks':
+        return natural ? choose('别客气！', '您客气了。', '能帮上忙是我的荣幸。', '顺手而已啦。') : '不客气，有事随时说。';
+      case 'chitchat':
+        if (!natural) return encouragement ? '收到，我会加油的！' : '嗯，我在听，你说。';
+        return encouragement
+          ? choose('我会加油的！', '多谢鼓励，我会尽力。', '定当尽力！', '我当然会加油啦！')
+          : choose('我在听呢。', '您说，我在听。', '请讲，我在听。', '你说嘛，我听着呢。');
+      case 'status_query': {
+        const active = activeActionText(factLedger);
+        const follow = lookupFact(factLedger, ['following', 'isFollowing']);
+        if (natural && (active === 'follow_player_for' || isTruthyActive(follow.value))) {
+          return choose('我正跟着你呢。', '我正在跟着您。', '我正随行左右。', '我这不正跟着你嘛。');
+        }
+        if (active === 'follow_player_for') return '我正在跟着你呢。';
+        if (active === 'build_blueprint') return '我正在按蓝图施工。';
+        if (active && (natural || lookupFact(factLedger, ['running']).value === true)) {
+          const actions: Record<string, string> = {
+            navigate: '赶路', dig: '挖方块', place: '放方块', approach_player: '往你那儿走',
+            gather_wood: '砍树', mine_blocks: '挖方块', collect_items: '捡东西', craft_item: '合成物品',
+            combat_engage: '战斗', fetch_items: '取材料', store_items: '存东西', explore_for_resource: '找资源',
+          };
+          return actions[active] ? '我正在' + actions[active] + '。' : '我还在忙手头的活儿。';
+        }
+        if (active) return `我现在正在执行 ${active}。`;
+        if (follow.found && isTruthyActive(follow.value)) return '我现在正在跟着你。';
+        return natural ? choose('我这会儿正好有空。', '我在等您吩咐。', '我在静候差遣。', '我这会儿倒是有空。') : '我现在没在忙，等你安排。';
       }
-      if (active) return `我现在正在执行 ${active}。`;
-      const follow = lookupFact(factLedger, ['following', 'isFollowing']);
-      if (follow.found && isTruthyActive(follow.value)) return '我现在正在跟着你。';
-      return '我现在没在忙，等你安排。';
+      case 'inventory_query': {
+        const inventory = inventoryFromFacts(factLedger);
+        const known = lookupFact(factLedger, ['inventory', 'inventoryCounts', 'items']);
+        if (!known.found) return natural ? '我还没看清包里有什么。' : '我这边暂时没有确切的背包数据。';
+        if (inventory.length === 0) return '背包目前是空的。';
+        const summary = inventory.slice(0, 6).map(item => `${formatSocialItem(item.name, natural)}×${item.count}`).join('、');
+        return (natural ? choose('背包里有', '背包里目前有', '背包里有', '包里有') : '背包里有：') + summary + '。';
+      }
+      case 'position_query': {
+        const position = pointFromFacts(factLedger);
+        return position ? `我在 (${position.x}, ${position.y}, ${position.z})。` : natural ? '我还没弄清自己的位置。' : '我这边暂时没有确切坐标。';
+      }
+      case 'health_query': {
+        const { health, food } = healthFromFacts(factLedger);
+        if (health === undefined && food === undefined) return natural ? '我还不清楚现在的体力。' : '我这边暂时没有确切的血量和饱食度数据。';
+        const parts: string[] = [];
+        if (health !== undefined) parts.push(`血量 ${health}/20`);
+        if (food !== undefined) parts.push(`饱食度 ${food}/20`);
+        return `我现在${parts.join('，')}。`;
+      }
+      case 'memory_query': {
+        const memory = memoryFromFacts(factLedger);
+        if (!natural) return memory ? '我记得：' + memory + '。' : '我这边暂时没有相关记忆。';
+        const recalled = memory?.replace(/(?:minecraft:)?[a-z]+(?:_[a-z0-9]+)+/g, id => formatSocialItem(id, true));
+        return recalled ? '我记得' + recalled + '。' : choose('这事我还真没印象。', '这件事我暂时想不起来了。', '此事我未曾听闻。', '我可不记得这事。');
+      }
     }
-    case 'inventory_query': {
-      const inventory = inventoryFromFacts(factLedger);
-      const known = lookupFact(factLedger, ['inventory', 'inventoryCounts', 'items']);
-      if (!known.found) return '我这边暂时没有确切的背包数据。';
-      if (inventory.length === 0) return '背包目前是空的。';
-      const summary = inventory.slice(0, 6).map(item => `${formatSocialItem(item.name, natural)}×${item.count}`).join('、');
-      return `背包里有：${summary}。`;
-    }
-    case 'position_query': {
-      const position = pointFromFacts(factLedger);
-      return position ? `我在 (${position.x}, ${position.y}, ${position.z})。` : '我这边暂时没有确切坐标。';
-    }
-    case 'health_query': {
-      const { health, food } = healthFromFacts(factLedger);
-      if (health === undefined && food === undefined) return '我这边暂时没有确切的血量和饱食度数据。';
-      const parts: string[] = [];
-      if (health !== undefined) parts.push(`血量 ${health}/20`);
-      if (food !== undefined) parts.push(`饱食度 ${food}/20`);
-      return `我现在${parts.join('，')}。`;
-    }
-    case 'memory_query': {
-      const memory = memoryFromFacts(factLedger);
-      return memory ? `我记得：${memory}。` : '我这边暂时没有相关记忆。';
-    }
-  }
+  };
+  return (natural ? lead : '') + (combined ? body('status_query') : '') + body(category);
 }
 
 /** Deterministic fact-grounded fallback reply used when social LLM fails or is rejected. */
@@ -646,7 +691,6 @@ export function deterministicSocialReply(
   messageText?: string,
   persona?: SocialResponderDeps['persona'],
 ): string {
-  if (messageText && /^加油[！!。]*$/u.test(messageText.trim())) return '收到，我会加油的！';
   return deterministicReply(category, factLedger, messageText, persona) ?? '嗯，我在听，你说。';
 }
 
@@ -761,7 +805,7 @@ export class SocialResponder {
     const client = deps.fastLlm ?? deps.primaryLlm;
 
     if (!client) {
-      const fallback = /^加油[！!。]*$/u.test(text.trim()) ? '收到，我会加油的！' : deterministicReply(classification.category, factLedger, text, persona);
+      const fallback = deterministicReply(classification.category, factLedger, text, persona);
       return fallback
         ? { handled: true, reply: fallback, text: fallback, source: 'deterministic', classification, promptBytes }
         : { handled: false, reason: 'NO_SOCIAL_LLM', classification };

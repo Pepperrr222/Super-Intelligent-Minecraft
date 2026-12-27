@@ -1,7 +1,14 @@
 import type { GridPoint } from '../building/placement.js';
 import type { SurroundingsSummary } from '../surroundings.js';
 
+import type { PlayerLookTarget } from '../observation.js';
+
 type Point = GridPoint;
+export type NearbyDrop = { name: string; at: number; position: Point };
+export type PlayerDetails = {
+  yaw?: number; pitch?: number; health?: number; heldItem?: string;
+  lookTarget?: PlayerLookTarget; recentDrop?: NearbyDrop;
+};
 type Clock = () => number;
 const FIVE_MINUTES = 300_000;
 const dim = (name: string) => name.replace(/^minecraft:/, '');
@@ -17,7 +24,7 @@ const directions = [
   ['north_east', 1, -1], ['south_east', 1, 1], ['south_west', -1, 1], ['north_west', -1, -1],
 ] as const;
 
-type Entity = {
+type Entity = Pick<PlayerDetails, 'lookTarget' | 'recentDrop'> & {
   name?: string; type?: string; entityKind?: string; username?: string; position?: Point;
   velocity?: Point; yaw?: number; pitch?: number; health?: number;
   heldItem?: string | { name?: string; food?: boolean; block?: boolean } | null;
@@ -153,7 +160,7 @@ export class SpatialFailureHotspots {
   restore(state: SpatialHotspot[]) { this.entries = structuredClone(state.slice(-64)); this.prune(); }
 }
 
-export interface PlayerContext {
+export interface PlayerContext extends Pick<PlayerDetails, 'lookTarget' | 'recentDrop'> {
   name: string; position: Point; distance: number;
   trend: 'approaching' | 'moving_away' | 'stationary' | 'unknown';
   speed?: number; yaw?: number; pitch?: number; heldItem?: string; lowHealth?: boolean;
@@ -173,7 +180,7 @@ function activity(item: Entity['heldItem']): PlayerContext['activity'] {
 
 export class PlayerActivityTracker {
   private previous?: { dimension: string; player: PlayerContext };
-  constructor(private readonly authorized: readonly string[] = []) {}
+  constructor(private readonly authorized: readonly string[] = [], private readonly now: Clock = Date.now) {}
 
   recordObservation(s: WorldObservation, primary?: string): PlayerContext | undefined {
     const allowed = this.authorized.map(x => x.toLowerCase());
@@ -201,11 +208,27 @@ export class PlayerActivityTracker {
     if (held) player.heldItem = held.slice(0, 48);
     for (const k of ['heldItem', 'pitch', 'yaw', 'speed'] as const) if (bytes(player) >= 300) delete player[k];
     if (bytes(player) >= 300) player.name = name.slice(0, 8);
+    if (e.lookTarget) {
+      const { position: p } = e.lookTarget;
+      player.lookTarget = { ...e.lookTarget, distance: round(e.lookTarget.distance),
+        position: { x: round(p.x), y: round(p.y), z: round(p.z) } };
+    }
+    const drop = e.recentDrop ?? prior?.recentDrop;
+    if (drop && this.now() - drop.at < 15_000 && this.now() >= drop.at) {
+      player.recentDrop = { name: drop.name, at: drop.at, position: grid(drop.position) };
+    }
+    for (const k of ['heldItem', 'speed', 'pitch', 'yaw', 'lowHealth', 'recentDrop', 'lookTarget'] as const) {
+      if (bytes(player) < 450) break;
+      delete player[k];
+    }
     this.previous = { dimension: dim(s.dimension), player };
     return structuredClone(player);
   }
   getContext(dimension?: string) {
-    return !dimension || dim(dimension) === this.previous?.dimension ? structuredClone(this.previous?.player) : undefined;
+    if (dimension && dim(dimension) !== this.previous?.dimension) return;
+    const player = structuredClone(this.previous?.player);
+    if (player?.recentDrop && this.now() - player.recentDrop.at >= 15_000) delete player.recentDrop;
+    return player;
   }
   snapshot() { return structuredClone(this.previous ?? null); }
   restore(state: ReturnType<PlayerActivityTracker['snapshot']>) { this.previous = structuredClone(state ?? undefined); }
@@ -218,7 +241,7 @@ export class WorldModel {
   constructor(owners: readonly string[] = [], now: Clock = Date.now) {
     this.sectors = new SectorMap(now);
     this.hotspots = new SpatialFailureHotspots(now);
-    this.player = new PlayerActivityTracker(owners);
+    this.player = new PlayerActivityTracker(owners, now);
   }
   recordObservation(s: WorldObservation, primary?: string) {
     this.sectors.recordObservation(s);

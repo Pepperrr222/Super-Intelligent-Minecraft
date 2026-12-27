@@ -2,6 +2,13 @@
 
 这是计划，不是已完成清单。当前进度以 [PROJECT_STATUS.md](../PROJECT_STATUS.md) 为准。
 
+## SIM V3.5 阶段验收更新与后续计划（2026-12-27）
+
+- **已完成首轮闭环（详见 [PROJECT_STATUS.md](../PROJECT_STATUS.md)）**：`sim-v3-2` 五大支柱（共享视线射线求交、Hi Robot 三通道与执行中轻纠偏、言行同帧 `speech` + 首轮直出 `firstStep`、人设统一社交流、执行间隙微共在）已完成实现、跨 Agent 独立评审与 P1/P2 修复；625/625 离线单测全绿；独立隔离 1.21.1 原版服 + 真实 DeepSeek 双套件（[probe-v35-embodied-live.mjs](../scripts/probe-v35-embodied-live.mjs) 4/4 + [probe-v3-cognitive-live.mjs](../scripts/probe-v3-cognitive-live.mjs) 5/5）合计 9/9 全绿（0 协议告警）。
+- **仍待推进（计划项，尚未完成）**：
+  - 执行中连续指向改标（`retarget`）与疑似写入 `pendingBatch` 对账在真实复杂建筑/采矿中的高频压力验证；
+  - 结合共享视线与过程微叙事的真实真人长时间联机体验评估。
+
 ## SIM V3 阶段验收更新与后续计划（2026-12-26）
 
 - **已完成首轮闭环（详见 [PROJECT_STATUS.md](../PROJECT_STATUS.md)）**：`sim-v3-1` 六大认知模块实现与接线、跨 Agent 独立评审与 P1/P2 清零、597/597 离线单测全绿、独立隔离 1.21.1 原版服 + 真实 DeepSeek 五场景实机探针（[probe-v3-cognitive-live.mjs](../scripts/probe-v3-cognitive-live.mjs)）5/5 全绿（0 协议告警）。

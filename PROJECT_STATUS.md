@@ -1,5 +1,30 @@
 # SIM 项目进度
 
+## 2026-12-27 · SIM V3.5（`sim-v3-2`）言行合一 + Hi Robot 现场实时协同：跨 Agent 评审通过、625/625 单测全绿、独立真服 1.21.1 + 真实 DeepSeek 双套件 9/9 全绿
+
+`sim-v3-2` 在 `sim-v3-1` 认知架构基础上落地“言行合一 + Hi Robot 现场实时协同”（设计文档见 [docs/v3.5-embodied-interaction-rfc.md](docs/v3.5-embodied-interaction-rfc.md)），同时 100% 保持 L0 单一 `ActionExecutor` 写租约、取消感知、`pendingBatch` 写前持久意图、程序实证验收（`checks`）、L1 零 LLM `SurvivalReflex` 与 `FactLedger` 事实门禁：
+
+- **五大核心升级**：
+  - **共享现场感知（Player Gaze Raycast + Active Target）**：[observation.ts](src/observation.ts)、[world-model.ts](src/cognitive/world-model.ts)、[fact-ledger.ts](src/cognitive/fact-ledger.ts) 与 [runtime.ts](src/runtime.ts) 增加本地零发包玩家视线射线求交（`computePlayerLookTarget`，遵循 Mineflayer `yaw`/`pitch` 惯例，优先检测实体包围盒并求交已加载方块碰撞形状与命中面，最远 10 格，未加载/未命中省略目标）；同步提供 15 秒 / 4 格内近期掉落物 `recentDrop` 与当前执行步骤 `activeTarget`，`playerContext` 预算严格限制在 450 B 内。
+  - **Hi Robot 三通道路由与执行中轻纠偏（`steering`）**：[social-stream.ts](src/cognitive/social-stream.ts) 将玩家消息升级为 `social_reply` / `steering`（软约束 `constraint` + 指向纠偏 `retarget`）/ `executive` 三通道；[agent-contract.ts](src/agent-contract.ts) 与 [context-projector.ts](src/cognitive/context-projector.ts) 为 `AgentGoal` 增加受上下文保护的 `activeConstraints`（最多 6 条去重）与 `steeringNotes`（最多 4 条含当时视线）；[agent-loop.ts](src/agent-loop.ts) 接入 `steer()`：软约束不中断当前安全批次并即时人设应声，指向纠偏仅取消当前单步批次待原生租约释放后沿原目标转向（疑似已写入时仍保留 `pendingBatch` 先对账）。
+  - **言行同帧（`speech`）+ 首轮直出首步（`firstStep`）**：`goal`/`skill`/`propose`/`plan_progress` 支持可选 `speech`（≤120 字，须经 `FactLedger` 事实校验；过程搭话按目标去重并受 ≥12s 冷却门控）；`goal` 支持可选 `firstStep`（复用单写者租约、预检、预算与 `StrategyGuard`），清晰指令 1 次 LLM 调用即可同时开口应声并开始动作；[agent-brain.ts](src/agent-brain.ts) 在重试阶段对仅因可选 `firstStep` 越界导致的校验失败做温和剥离，保留合法 `goal` 不丢指令。
+  - **人设统一社交流**：[social-stream.ts](src/cognitive/social-stream.ts) 升级 `deterministicSocialReply` 与 `formatSteeringAck`，按当前 `persona`（含 `jarvis`/`knight`/`tsundere`/`default` 等预设与称呼）输出中文物品名与自然口语，消除并发社交流与主大脑“两张皮”及原始英文 ID / 调试词泄露。
+  - **执行间隙微共在**：[companion-presence.ts](src/companion-presence.ts)、[runtime.ts](src/runtime.ts) 与 [agent-loop.ts](src/agent-loop.ts) 在批次间隙/刚收到消息且未持写租约时通过共享执行器执行可取消的短暂注视（`glanceAtSpeaker`）。
+- **多 Agent 协作与独立评审**：
+  - 由 Antigravity 统筹设计与终验、Codex（GPT）负责 V3.5 五大模块主力实现与单测、Qoder 负责 V3.5 实机探针（[probe-v35-embodied-live.mjs](scripts/probe-v35-embodied-live.mjs)）及 Phase 3 只读独立评审。
+  - 独立评审拦截并修复了 1 项 P1（`别砍白桦木，只砍橡木，顺便留点木头` 被 `顺便` 误归入 `executive` 导致中途取消重建目标）与 2 项 P2（`FactLedger` 非叙事交付校验补充敬称 `您`、`steer()` 批次不匹配补诊断事件），并新增对应回归断言。
+- **离线验证（模拟 Bot + 真实调度器 + 桩模型，未连服）**：
+  - 顺序运行 `pnpm schema`、`pnpm prompts:export`、`pnpm build`、`pnpm test`：**625/625 全绿**（含 [28 项 V3.5 专项测试](test/v35-embodied-interaction.test.ts)），0 失败、0 跳过。
+  - [运行清单](docs/brain-prompt-manifest.json)、[审阅包](docs/brain-prompts-review.md) 与 [决策 Schema](docs/agent-decision.schema.json) 一致；系统提示词 `player_message` `10,259 B`、`goal_step` `11,544 B`；`sim-v3-2` 最终哈希 `be615f91650a91e64988d09abfee77c37ed2ef02ffac000d2495ccab12e5590e` 已审阅写入本机 `.prompt-approval.local.json`，`scripts/start-all-test.ps1 -Check -NoGame` 体检显示 `sim-v3-2:OK`。
+- **真实服务器验证（独立隔离原版 Minecraft Java 1.21.1 端口 `25566` + 真实 `deepseek/deepseek-chat`，测试服已关闭并清理临时目录，未改动 `25565` 正式存档）**：
+  - **V3.5 专项实机探针**（[scripts/probe-v35-embodied-live.mjs](scripts/probe-v35-embodied-live.mjs)，完整报告 `logs/v35-embodied-live/2026-12-26T18-52-34-100Z/report.json`）：**4/4 全通过，0 协议告警（`protocolWarnings=0`）**：
+    1. `E1_single_turn_speech_and_action`：仅 **1 次** LLM 调用（`719ms`，总耗时 `845ms` 即开始跟随），同轮输出 `"如您所愿，先生。我就在您身后。"` 并启动 `follow_player_for`，喊停后干净释放租约；
+    2. `E2_persona_unified_concurrent_social`：跟随时并发询问返回 `"先生，我正在跟着您。背包里目前有橡木原木×2、面包×1。"`，**0 批次取消**、统一管家口吻、0 英文 ID / 调试词泄露；
+    3. `E3_shared_gaze_deictic_action`：玩家盯住 `(257, 81, 248)` 橡木原木（旁置干扰橡木与石块），不报坐标直接识别 `playerContext.lookTarget`，4.90s 精准挖掉目标块并捡起，干扰块与其他方块 100% 完好，汇报 `"已挖掉您正看着的那块橡木原木，掉落物也收好了。"`；
+    4. `E4_hi_robot_mid_task_steering`：砍木批次运行中收到 `"别砍白桦木，只砍橡木，顺便留点木头"`，**4ms** 即时按人设确认 `"先生，明白，我会注意照办。"`，**0 批次取消**、保留同一 `goal.id` 并写入 `activeConstraints`，最终收获 4 根橡木原木且白桦木 0 损耗（`6 → 6`）。
+  - **V3 认知回归实机探针**（[scripts/probe-v3-cognitive-live.mjs](scripts/probe-v3-cognitive-live.mjs)，完整报告 `logs/v3-cognitive-live/2026-12-26T18-53-45-955Z/report.json`）：**5/5 全通过，0 协议告警（`protocolWarnings=0`）**，`S1` 首轮输入 `16,151 B`（较旧基线 `119,452 B` 缩减 **86.48%**），`S2`–`S5` 全部通过无回归。
+- **未宣称完成项**：执行中高频指向改标（`retarget`）连续压力测试、多轮开放生存复杂施工长时稳定率与多 Bot 协同仍保留在路线图。
+
 ## 2026-12-26 · SIM V3（`sim-v3-1`）认知架构升级：跨 Agent 评审通过、597/597 单测全绿、独立真服 1.21.1 + 真实 DeepSeek 5/5 全绿
 
 `sim-v3-1` 已完成“持续认知四流 + 独占身体”全面改造（设计文档见 [docs/v3-cognitive-architecture.md](docs/v3-cognitive-architecture.md)），接入 [src/cognitive/](src/cognitive/world-model.ts) 六大认知模块（`failure-memory.ts`、`world-model.ts`、`fact-ledger.ts`、`mc-knowledge.ts`、`social-stream.ts`、`context-projector.ts`），同时 100% 保留原有 L0 单一写入租约（`ActionExecutor`）、取消感知、写前持久意图（`pendingBatch`）、程序实证验收（`checks`）与 L1 零 LLM 生存反射（`SurvivalReflex`）：

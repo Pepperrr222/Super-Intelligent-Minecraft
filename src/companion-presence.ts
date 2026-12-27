@@ -252,6 +252,7 @@ export class CompanionPresence {
   private gestureActive = false;
   private holdingSneak = false;
   private holdingJump = false;
+  private glanceAbort?: AbortController;
   private nextIdleAt = 0;
   private idleIndex = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -351,6 +352,7 @@ export class CompanionPresence {
    * increments generation, wakes/cancels in-flight micro-actions, and resets sneak/jump.
    */
   yield(): void {
+    this.glanceAbort?.abort();
     this.generation++;
     const wakeups = [...this.pendingWakeups];
     this.pendingWakeups.clear();
@@ -413,6 +415,16 @@ export class CompanionPresence {
 
   dispose(): void {
     this.stop();
+  }
+
+  /** One short look through the shared executor, only when the loop offers a safe gap. */
+  async glanceAtSpeaker(player: string, execute: (id: number, signal: AbortSignal) => Promise<unknown>) {
+    const speaker = this.bot.players?.[player]?.entity;
+    if (this.options.isBusy() || this.glanceAbort || this.gestureActive || !speaker?.position || speaker.isValid === false
+      || !isBotEnvironmentSafeForEmote(this.bot) || this.bot.entity.position.distanceTo(speaker.position) > 8) return;
+    const abort = this.glanceAbort = new AbortController();
+    try { await execute(speaker.id, abort.signal); }
+    finally { this.glanceAbort = undefined; }
   }
 
   /**

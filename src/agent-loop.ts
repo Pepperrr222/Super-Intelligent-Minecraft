@@ -6,9 +6,9 @@ import type { BasicOperation } from './schema.js';
 import { availableOperations } from './basic-operations.js';
 import { handPrerequisite, stableFacts } from './agent-preflight.js';
 import { StrategyGuard, ThreeTierProgress, computeStrategySignature, type StrategyContext } from './cognitive/failure-memory.js';
-import { WorldModel, type WorldObservation } from './cognitive/world-model.js';
+import { WorldModel, type WorldObservation, type PlayerDetails } from './cognitive/world-model.js';
 import { verifySpeechAgainstFacts, type FactLedger } from './cognitive/fact-ledger.js';
-import { classifyPlayerMessageFast, deterministicSocialReply, SocialResponder } from './cognitive/social-stream.js';
+import { classifyPlayerMessageFast, formatSteeringAck, deterministicSocialReply, SocialResponder } from './cognitive/social-stream.js';
 import { matchesItemSpec, verifyGoalCheck } from './goal-verification.js';
 import { goalReceiptsFromEvents } from './goal-receipts.js';
 import { buildDecisionContext, executionLedger, summarizedBatch, packAgentContext } from './agent-context.js';
@@ -125,7 +125,9 @@ export type AgentLoopOptions = {
   requirePromptApproval?: boolean; approvedPromptHash?: string;
   socialStream?: boolean;
   /** Optional client-side details for players already present in the bounded observation. */
-  playerDetails?: (id: number) => { yaw?: number; pitch?: number; health?: number; heldItem?: string };
+  playerDetails?: (id: number) => PlayerDetails;
+  resolveTarget?: (ref: string) => WorldObservation['position'] | undefined;
+  onInteractionGap?: (player: string) => void | Promise<void>;
   subscribeWorld?: (wake: () => void, changed?: (dimension: string, position: WorldObservation['position']) => void) => () => void;
   /** Optional presence hooks: called when an authorized player speaks or before work/reflex starts. */
   onPlayerMessage?: (player: string) => void;
@@ -171,6 +173,10 @@ export class AgentLoop {
   private epoch = 0;
   private controlGeneration = 0;
   private activeBatch?: string;
+  private retargetBatch?: string;
+  private glancing = false;
+  private glance?: { player: string; at: number };
+  private readonly narration = new WeakMap<AgentGoal, { text: string; at: number }>();
   private rate = new Map<string, number[]>();
   private unauthorizedReplyAt = new Map<string, number>();
   private seen = new Set<string>();
@@ -407,7 +413,7 @@ export class AgentLoop {
       this.record('message', message); this.control('resume', message.player); return;
     }
     const goal = this.state.goal;
-    if (this.options.socialStream !== false && (this.activeBatch || goal?.pendingBatch)
+    if (this.options.socialStream !== false && (this.activeBatch || goal?.pendingBatch || this.llmInFlight)
       && !/^[!！]/u.test(text) && goal?.status === 'active') {
       const classification = classifyPlayerMessageFast({
         messageText: text, player: message.player, hasActiveGoal: isOpenGoal(goal),
@@ -415,7 +421,18 @@ export class AgentLoop {
         isFollowing: goal?.pendingBatch?.skill?.id === 'follow_player_for',
         awaitingPlayerReply: !!this.state.pendingRequest,
       });
-      if (classification.kind === 'social_reply') {
+      if (classification.kind === 'steering') {
+        if (goal.owner.toLowerCase() !== message.player.toLowerCase()) {
+          this.direct(message.player, '当前任务属于另一位玩家。', 'busy');
+          return;
+        }
+        this.steer(message, goal, classification.mode);
+        return;
+      }
+      // Between batches, ambiguous replies still belong to the executive turn.
+      if (classification.kind === 'social_reply' && (this.activeBatch || goal.pendingBatch
+        || classification.reason !== 'NO_EXECUTIVE_SIGNAL')) {
+        this.requestGlance(message.player);
         await this.socialTurn(message, classification).catch(error => {
           this.options.diagnostics?.emit('reply', 'error', '社交回复不可用', String(error));
         });
@@ -430,7 +447,63 @@ export class AgentLoop {
   private runningBatch() {
     const id = this.activeBatch;
     const task = id && this.scheduler.get(id);
-    return task && !terminal(task.state) ? id : undefined;
+    return task && !terminal(task.state) && task.state !== 'cancelling' ? id : undefined;
+  }
+
+  private targetSource(id?: string) {
+    return { currentStep: id ? this.scheduler.get(id)?.currentStep : undefined, resolveTarget: this.options.resolveTarget };
+  }
+
+  private requestGlance(player: string) {
+    if (!this.options.onInteractionGap) return;
+    this.glance = { player, at: Date.now() };
+    this.tryGlance();
+  }
+
+  private tryGlance() {
+    if (!this.glance || this.controller.busy || this.activeBatch || this.reflexRunning || this.pendingReflex) return;
+    const { player, at } = this.glance;
+    this.glance = undefined;
+    if (this.closed || this.glancing || Date.now() - at >= 2500) return;
+    this.glancing = true;
+    void this.performGlance(player);
+  }
+
+  private async performGlance(player: string) {
+    try { await this.options.onInteractionGap?.(player); }
+    catch (error) { this.options.diagnostics?.emit('runtime', 'error', '间隙注视失败', String(error)); }
+    finally { this.glancing = false; }
+  }
+
+  private steer(message: PlayerMessage, goal: AgentGoal, mode: 'constraint' | 'retarget') {
+    const id = this.runningBatch();
+    if (!id || goal.pendingBatch?.id !== id) {
+      this.options.diagnostics?.emit('reply', 'blocked', '现场纠偏跳过（运行批次已切换）', { mode, text: message.text });
+      return;
+    }
+    const text = message.text.trim().replace(/\s+/gu, ' ').slice(0, 160);
+    const at = Date.now();
+    const observed = this.actions.query({ type: 'snapshot', radius: 16 });
+    const data = observed.status === 'succeeded' ? observed.data : undefined;
+    const player = data ? this.trackPlayer(publicEvidence(data), message.player) : undefined;
+    const lookTarget = player?.name.toLowerCase() === message.player.toLowerCase() ? player.lookTarget : undefined;
+    const ledger = executionLedger(this.state, data ?? {}, id, undefined, this.targetSource(id));
+    const constraint = text.replace(/[。！!]+$/u, '').slice(0, 120);
+    goal.activeConstraints = [...(goal.activeConstraints ?? []).filter(s => s !== constraint), constraint].slice(-6);
+    if (mode === 'retarget') {
+      goal.steeringNotes = [...(goal.steeringNotes ?? []), { at, text, lookTarget }].slice(-4);
+    }
+    this.state.recent = [...this.state.recent, { player: message.player, text, at }].slice(-16);
+    // Persist before signalling cancellation. A restart still reconciles the original intent.
+    this.record('message', message);
+    this.record('steering', { mode, text, at, lookTarget, batchId: id, activeTarget: ledger.activeAction.activeTarget });
+    const persona = this.options.persona && buildPersonaContext(this.options.persona, this.state.companionMemory, this.state.recent, message.player);
+    if (mode === 'retarget') {
+      this.retargetBatch = id;
+      this.scheduler.cancel(id, '玩家现场纠偏');
+    }
+    this.emitCompanionSpeech(message.player, formatSteeringAck(mode, text, persona), ledger, 'steering');
+    this.requestGlance(message.player);
   }
 
   // No executive epoch, action lease or shared model abort controller on this path.
@@ -443,7 +516,7 @@ export class AgentLoop {
       return true;
     }
     const containers = this.actions.query({ type: 'container_memory', limit: 6 });
-    const ledger = executionLedger(this.state, observed.data, running, (containers.data as any)?.containers);
+    const ledger = executionLedger(this.state, observed.data, running, (containers.data as any)?.containers, this.targetSource(running));
     const memory = retrieveCompanionMemory(this.state.companionMemory, {
       query: message.text, position: ledger.position, dimension: ledger.dimension,
     });
@@ -466,7 +539,7 @@ export class AgentLoop {
     if (!reply) {
       const fresh = this.actions.query({ type: 'snapshot', radius: 8 });
       const freshLedger = fresh.status === 'succeeded' && fresh.data
-        ? executionLedger(this.state, fresh.data, this.runningBatch(), (containers.data as any)?.containers)
+        ? executionLedger(this.state, fresh.data, this.runningBatch(), (containers.data as any)?.containers, this.targetSource(this.runningBatch()))
         : ledger;
       const factInput = classification.category === 'memory_query' && memory ? { memory } : freshLedger;
       const candidate = deterministicSocialReply(classification.category, factInput, message.text, this.options.persona);
@@ -475,6 +548,24 @@ export class AgentLoop {
     this.state.recent = [...this.state.recent, { player: message.player, text: message.text, at: message.receivedAt }].slice(-16);
     this.record('message', message);
     this.say(message.player, reply);
+    return true;
+  }
+
+  private emitCompanionSpeech(player: string, text: string, ledger: FactLedger, kind: 'goal' | 'progress' | 'steering') {
+    const goal = this.state.goal;
+    if (!goal || this.closed || this.storageFailed) return false;
+    const verified = verifySpeechAgainstFacts(text, ledger, { player, narration: true });
+    if (!verified.ok) {
+      this.options.diagnostics?.emit('validation', 'blocked', '发言缺少事实依据', { kind, text, violations: verified.violations });
+      return false;
+    }
+    const previous = this.narration.get(goal);
+    const now = Date.now();
+    if (kind === 'progress' && previous && (now - previous.at < 12_000 || text === previous.text)) return false;
+    const last = this.lastSentReply;
+    this.say(player, text);
+    if (last === this.lastSentReply) return false;
+    if (kind !== 'steering') this.narration.set(goal, { text, at: now });
     return true;
   }
 
@@ -661,6 +752,7 @@ export class AgentLoop {
           this.pause('本轮执行额度已用完，进度已保留；发送 !继续（或 !resume）可开启下一轮并先核对状态。未完成事项：' + goal.remaining.join('；'), 'paused_budget'); return;
         }
         if (this.controller.busy) { await delay(25); goal.budget.activeMs = Math.max(0, goal.budget.activeMs - 25); continue; }
+        this.tryGlance();
         if (this.combatSettleUntil > 0) {
           if (Date.now() < this.combatSettleUntil) {
             const snap = this.actions.query({ type: 'snapshot', radius: 8 });
@@ -971,17 +1063,23 @@ export class AgentLoop {
     return totals;
   }
 
-  private observe() {
+  private trackPlayer(snapshot: unknown, owner?: string) {
+    const data = snapshot as WorldObservation;
+    if (!data?.position || typeof data.dimension !== 'string') return;
+    for (const entity of data.entities ?? []) {
+      if (!entity.username || !('id' in entity) || typeof entity.id !== 'number') continue;
+      if (owner && entity.username.toLowerCase() !== owner.toLowerCase()) continue;
+      Object.assign(entity, this.options.playerDetails?.(entity.id));
+    }
+    return this.world.recordObservation(data, owner);
+  }
+
+  private observe(speaker?: string) {
     const result = this.actions.query({ type: 'snapshot', radius: 16 });
     if (result.status === 'succeeded') {
       const data = publicEvidence(result.data) as any;
       const goal = this.state.goal;
-      if (data?.position && typeof data.dimension === 'string') {
-        for (const entity of data.entities ?? []) {
-          if (entity.username && typeof entity.id === 'number') Object.assign(entity, this.options.playerDetails?.(entity.id));
-        }
-        this.world.recordObservation(data, goal?.owner ?? this.state.recent.at(-1)?.player);
-      }
+      this.trackPlayer(data, speaker ?? goal?.owner ?? this.state.recent.at(-1)?.player);
       if (goal) {
         updatePositionProgress(goal, data);
         goal.lastState = observationStateHash(data);
@@ -1050,7 +1148,7 @@ export class AgentLoop {
     return buildDecisionContext({
       persona: this.options.persona,
       worldModel: this.world, strategyGuard: goal ? this.forGoal(goal).guard : undefined,
-      runningId: this.runningBatch() ?? null,
+      runningId: this.runningBatch() ?? null, targetSource: this.targetSource(this.runningBatch()),
       state: this.state,
       actions: this.actions,
       skills: this.options.skills,
@@ -1064,10 +1162,11 @@ export class AgentLoop {
     const { message } = entry;
     const epoch = this.epoch;
     const controlGeneration = this.controlGeneration;
+    let committed = false;
     try {
       this.state.recent.push({ player: message.player, text: message.text, at: message.receivedAt });
       this.state.recent = this.state.recent.slice(-16);
-      this.record('message', message); this.observe();
+      this.record('message', message); this.observe(message.player);
       const consumedAlertId = this.state.survivalAlert?.id;
       const followingNow = this.state.goal?.pendingBatch?.skill?.id === 'follow_player_for';
       const arrivalOrStartCue = /^(?:到了|到这|到地方了?|这儿|这里|就在这儿?|在这儿?|种地去?|开种|开干|开始|干活|动手|就在这里|行了|好了|停这|停下吧|可以了|开始吧|种吧)[。！!\s]*$/u.test(message.text.trim());
@@ -1116,6 +1215,29 @@ export class AgentLoop {
       if (isOpenGoal(current) && current.owner.toLowerCase() !== message.player.toLowerCase()) {
         this.say(message.player, '正在处理另一位玩家的目标，请等它结束。', 'busy'); return;
       }
+      const startGoal = async () => {
+        const goal = this.state.goal!;
+        const acceptedEpoch = this.epoch;
+        committed = true;
+        // The message is accepted. Keep the worker (not the chat caller) responsible for settling work.
+        entry.resolve();
+        if (route.speech) {
+          const ledger = executionLedger(this.state, this.latestSnapshot() ?? {});
+          this.emitCompanionSpeech(message.player, route.speech, ledger, 'goal');
+        }
+        if (!route.firstStep || goal.status !== 'active' || goal.pendingBatch || this.activeBatch
+          || this.controller.busy || this.pendingReflex || this.inbox.length || goal.budget.operations <= 0
+          || goal.budget.activeMs <= 0 || Date.now() >= goal.deadline) return;
+        this.check(acceptedEpoch);
+        const started = Date.now();
+        try {
+          this.observe();
+          await this.executeDecision(route.firstStep, acceptedEpoch, true);
+        } finally {
+          goal.budget.activeMs = Math.max(0, goal.budget.activeMs - (Date.now() - started));
+          this.save();
+        }
+      };
       const createGoal = (): AgentGoal => {
         const pending = this.state.pendingRequest?.player === message.player ? this.state.pendingRequest : undefined;
         const horizonFields = route.horizon ? {
@@ -1160,7 +1282,7 @@ export class AgentLoop {
         this.state.survivalAlert = undefined;
         this.epoch++;
         this.record('memory', { reason: 'queue', startedImmediately: true, ...(res.finalized ? { finalizedGoalId: res.finalized.id } : {}), messageId: message.id });
-        return;
+        await startGoal(); return;
       }
       if (route.mode === 'preempt') {
         const nextGoal = createGoal();
@@ -1177,14 +1299,14 @@ export class AgentLoop {
         if (res.finalized) {
           this.recordGoalHistory(res.finalized, 'completed', res.finalized.assessment?.summary);
           this.record('memory', { reason: 'new', finalizedGoalId: res.finalized.id, messageId: message.id });
-          return;
+          await startGoal(); return;
         }
         this.record('memory', { reason: 'preempt', suspendedGoalId: res.suspended?.id, messageId: message.id });
         if (res.suspended) {
           this.recordGoalHistory(res.suspended, 'preempted');
           this.say(message.player, `已暂时挂起「${res.suspended.objective}」，先处理：${nextGoal.objective}`, 'preempt_suspend');
         }
-        return;
+        await startGoal(); return;
       }
       clearTimeout(this.wakeTimer);
       if (current) this.cognition.delete(current);
@@ -1222,7 +1344,9 @@ export class AgentLoop {
       this.state.survivalAlert = undefined;
       if (this.activeBatch) this.scheduler.cancel(this.activeBatch, '玩家修订目标');
       this.epoch++; this.record('memory', { reason: route.mode, messageId: message.id });
+      await startGoal();
     } catch (error) {
+      if (committed) throw error; // Never requeue an accepted goal after an interrupted first step.
       if (error instanceof Error && error.message === 'STALE_AGENT_TURN') {
         // Newer messages invalidate model output, but retain the earlier request for rerouting.
         if (controlGeneration === this.controlGeneration && !this.closed) this.inbox.unshift(entry);
@@ -1262,6 +1386,15 @@ export class AgentLoop {
       }
       return undefined;
     });
+    if (this.glancing) {
+      this.options.onWorkStart?.();
+      // An aborted look can return while Mineflayer still holds the native lease.
+      while (this.controller.busy) {
+        this.check(epoch);
+        await delay(10);
+      }
+      this.check(epoch);
+    }
     goal.noProgress++;
     if (consumedAlertId && this.state.survivalAlert?.id === consumedAlertId && !['reconcile', 'query', 'read_evidence', 'remember'].includes(decision.kind)) {
       this.state.survivalAlert = undefined;
@@ -1269,7 +1402,9 @@ export class AgentLoop {
     }
     const readOnlyGuard = advanceReadOnlyStepGuard(goal, decision);
     if (readOnlyGuard.exceeded) { this.pause(readOnlyGuard.reason!, 'paused_readonly'); return; }
-    if (decision.kind === 'propose' && decision.operations.some(isLocomotionOperation) && this.pauseStalledMovement(goal)) return;
+    if ((decision.kind === 'propose' || decision.kind === 'skill' || decision.kind === 'plan_progress') && decision.speech) {
+      this.emitCompanionSpeech(goal.owner, decision.speech, context.factLedger as FactLedger, 'progress');
+    }
     if (['query','read_evidence','propose','plan','skill'].includes(decision.kind)) { await this.executeDecision(decision, epoch); return; }
     if (decision.kind === 'plan_progress') {
       const applied = applyPlanProgress(goal, decision, this.options.maxAutoRenewals ?? 10);
@@ -1279,7 +1414,7 @@ export class AgentLoop {
         activeMilestone: applied.activeMilestone?.id,
         notebookKeys: Object.keys(goal.notebook ?? {}),
       });
-      if (decision.report) this.say(goal.owner, decision.report);
+      if (decision.report && !decision.speech) this.say(goal.owner, decision.report);
       this.syncLongHorizonMilestones(goal);
       return;
     }
@@ -1361,7 +1496,8 @@ export class AgentLoop {
   }
 
   /** One model decision produces at most one query, batch or bounded stage. */
-  private async executeDecision(decision: AgentDecision, epoch: number) {
+  private async executeDecision(decision: AgentDecision, epoch: number, firstStep = false) {
+    this.check(epoch);
     const goal = this.state.goal!;
     const version = (this.state.events.filter(e=>e.kind==='observation').at(-1)?.data as any)?.data?.version;
     const allowed: string[] = availableOperations(version,this.options.capabilities).filter(t=>t!=='say');
@@ -1370,6 +1506,11 @@ export class AgentLoop {
     const fail = (data: Record<string, unknown>) => {
       memory.guard.record(decision, this.record('error', data), strategy);
     };
+    if (decision.kind === 'propose' && decision.operations.some(isLocomotionOperation) && positionMovementStalled(goal)) {
+      if (firstStep) fail({ code: 'MOVEMENT_STALLED' });
+      else this.pauseStalledMovement(goal);
+      return;
+    }
     if (decision.kind !== 'plan' && !this.checkStrategy(goal, decision, strategy).allowed) return;
     if (decision.kind==='read_evidence') {
       const raw = decision.ids.map(id=>this.state.events.find(e=>e.id===id && e.goalId===goal.id));
@@ -1401,6 +1542,7 @@ export class AgentLoop {
     }
     if (decision.kind!=='propose' && decision.kind!=='plan' && decision.kind!=='skill') return;
     if(goal.pendingBatch) {this.record('error',{code:'PENDING_BATCH',reason:'先查询并对账未确认操作，不能提交新写操作'});return;}
+    if (firstStep && goal.budget.calls < 1) { fail({ code: 'NO_VERIFICATION_BUDGET' }); return; }
     if(goal.budget.calls<1 && !this.tryAutoRenewLongHorizon(goal,'calls_low')) {this.pause('本轮模型额度不足以在执行后核对结果，进度已保存。', 'paused_budget');return;}
     if(decision.kind==='skill') {
       const card=companionSkillCatalog(this.options.skills,version,this.options.capabilities).find(c=>c.id===decision.invocation.id);
@@ -1425,6 +1567,9 @@ export class AgentLoop {
             params: { ...invocation.params, maxOps: clamped },
           } as CompanionSkillInvocation;
           cost = companionSkillBudget(invocation);
+        } else if (firstStep) {
+          fail({ code: 'SKILL_BUDGET_INSUFFICIENT', skill: invocation.id, requiredOperations: cost, remainingOperations: goal.budget.operations });
+          return;
         } else if (!this.tryAutoRenewLongHorizon(goal, 'skill_ops') || goal.budget.operations < cost) {
           const lastGoalEvent=[...this.state.events].reverse().find(e=>e.goalId===goal.id && e.revision===goal.revision && e.kind!=='observation');
           const alreadyWarned=lastGoalEvent?.kind==='error' && (lastGoalEvent.data as {code?:unknown}|undefined)?.code==='SKILL_BUDGET_INSUFFICIENT';
@@ -1465,6 +1610,10 @@ export class AgentLoop {
     const invalid=this.options.validateOperations?.(decision.operations)
       ?? (current?.status==='succeeded'?handPrerequisite(decision.operations,current.data):'当前观察不可用，先重新观察');
     if(invalid) {fail({code:'OPERATION_PREFLIGHT',operations:decision.operations,reason:invalid});return;}
+    if (firstStep && goal.budget.operations < decision.operations.length) {
+      fail({ code: 'OPERATION_BUDGET_INSUFFICIENT', remainingOperations: goal.budget.operations });
+      return;
+    }
     if(goal.budget.operations<decision.operations.length && (!this.tryAutoRenewLongHorizon(goal,'propose_ops') || goal.budget.operations<decision.operations.length)) {this.pause('本轮动作额度不足，进度已保留。', 'paused_budget');return;}
     this.record('proposal',{decision});
     await this.runBatch(decision.operations,epoch);
@@ -1546,6 +1695,7 @@ export class AgentLoop {
     const goal = this.state.goal!;
     if (this.controller.busy) return;
     this.options.onWorkStart?.();
+    this.check(epoch);
     const id = `v2-${randomUUID()}`, revision = goal.revision;
     const reservedActions=skill?companionSkillBudget(skill):operations.length;
     goal.budget.operations -= reservedActions;
@@ -1559,7 +1709,7 @@ export class AgentLoop {
         : operations.map((operation, i) => ({ id: `op-${i}`, actions: [{ type: 'operate', operation }], idempotent: false })),
       metadata: { goalId: goal.id, revision, owner: goal.owner, agent: 'v2' } });
     this.activeBatch = id;
-    if (this.state.events.filter(e => e.goalId === goal.id && e.kind === 'submitted').length === 1) this.say(goal.owner, '开始执行：' + goal.objective, 'start_goal');
+    if (!this.narration.has(goal) && this.state.events.filter(e => e.goalId === goal.id && e.kind === 'submitted').length === 1) this.say(goal.owner, '开始执行：' + goal.objective, 'start_goal');
     try {
       while (!this.closed) {
         const task = this.scheduler.get(id);
@@ -1575,7 +1725,10 @@ export class AgentLoop {
         if (this.state.goal?.id !== goal.id || goal.revision !== revision || !['active', 'reconciling'].includes(goal.status)) this.scheduler.cancel(id, '目标版本改变');
         if (this.controller.busy) await delay(25);
       }
-      if (this.closed) return;
+      // Cancellation may resolve the scheduler before native dig/place releases its lease.
+      const redirected = id === this.retargetBatch;
+      while (redirected && !this.closed && !this.storageFailed && this.controller.busy) await delay(25);
+      if (this.closed || this.storageFailed) return;
       const task = this.scheduler.get(id);
       // Preserve the original scope even if the player replaced the goal during an action.
       this.recordBatch(goal, revision, task);
@@ -1594,17 +1747,25 @@ export class AgentLoop {
         const NON_MUTATING_OPS = new Set(['navigate', 'look', 'look_at', 'look_at_entity', 'wait', 'wait_ticks', 'move', 'move_ticks']);
         const ZERO_WRITE_ERRORS = new Set(['GOAL_NOT_REACHED', 'NO_PATH', 'NAV_NO_PROGRESS', 'NAV_SEARCH_TIMEOUT', 'OUT_OF_REACH', 'TARGET_NOT_FOUND', 'ENTITY_NOT_FOUND', 'BLOCK_NOT_OBSERVED', 'POSITION_NOT_OBSERVED', 'UNLOADED_BLOCK', 'CANNOT_DIG', 'INVALID_ARGUMENT', 'UNKNOWN_ITEM', 'UNKNOWN_BLOCK', 'MISSING_REQUIRED_TOOL']);
         for (const step of t?.stepResults ?? []) {
+          const index = /^op-\d+$/.test(step.stepId) ? Number(step.stepId.slice(3)) : -1;
           for (const eff of step.partialEffects ?? []) {
             if (eff.status === 'invalid' || eff.status === 'not_ready' || eff.status === 'busy') continue;
             const op = eff.type === 'operate' ? (eff.data as { operation?: unknown } | undefined)?.operation : eff.type;
             if (typeof op === 'string' && NON_MUTATING_OPS.has(op)) continue;
+            // Only an intentional steering cancellation can use the original movement
+            // command to supplement a missing receipt. Unknown failures still reconcile.
+            if (redirected && eff.status === 'cancelled') {
+              const movement = op ?? operations[index]?.type;
+              if (movement === 'follow' || movement === 'navigate' || (!movement && skill?.id === 'follow_player_for')) continue;
+            }
             if (eff.status === 'failed' && typeof eff.error?.code === 'string' && ZERO_WRITE_ERRORS.has(eff.error.code)) continue;
             return true;
           }
         }
         return false;
       };
-      const noWriteIssued = Boolean(task && ['blocked', 'failed'].includes(task.state) && !hasPossibleWorldWrite(task));
+      const noWriteIssued = Boolean(task && (['blocked', 'failed'].includes(task.state)
+        || (redirected && task.state === 'cancelled')) && !hasPossibleWorldWrite(task));
       if (this.state.goal?.id === goal.id && !this.controller.busy) {
         if (task?.state === 'completed' || noWriteIssued) {
           goal.pendingBatch = undefined;
@@ -1614,7 +1775,11 @@ export class AgentLoop {
           this.save();
         }
       }
-    } finally { this.activeBatch = undefined; }
+      if (redirected && stageDeadline !== undefined) throw new Error('STAGE_RETARGETED');
+    } finally {
+      if (this.retargetBatch === id) this.retargetBatch = undefined;
+      this.activeBatch = undefined;
+    }
   }
   private captureFailureScene(goal: AgentGoal, revision: number, task: TaskSnapshot | undefined) {
     const findPoint = (val: unknown, depth = 0): { x: number; y: number; z: number } | undefined => {

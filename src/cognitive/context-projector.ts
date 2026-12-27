@@ -34,13 +34,15 @@ const MEMORY_OPS_HINT = [
 ].join('');
 
 const PLAYER_MESSAGE_GUIDE = [
-  'SIM_V3_DECISION_GUIDE trigger=player_message（仅路由/对话；禁止输出 goal_step 执行层决策）',
+  'SIM_V3_DECISION_GUIDE trigger=player_message（顶层仅路由/对话，首步嵌入 goal）',
   '允许的 5 种 kind：goal | respond | control | ask | remember。',
   '- goal {kind:"goal", mode:"new"|"amend"|"replace"|"preempt"|"queue", horizon?:"standard"|"long"|"open_ended", objective:string(保留玩家原话与合理常识下限), criteria:[{id,text,checks?:GoalCheck[],unverifiable?:true}], assumptions:string[]}。',
   '  mode 语义：new 新目标；amend 补充/修正当前目标；replace 整体替换；preempt 紧急抢占并暂停当前目标；queue 排入当前目标之后。',
   '  criteria 至少 1 条、id 唯一（如 c1/c2），text 必须可观测；每条必须有 checks 或显式 unverifiable:true，不得两者皆空。多阶段/长程填 horizon:"long"，持续采集后勤填 "open_ended"；未指定树种用 #logs/#planks。',
   '  assumptions 只写必要的环境/资源前提，不要写行动内心独白。',
   CHECK_KINDS_HINT,
+  '  goal 可加 "speech":"好，我这就来。"（1–120字）和 "firstStep":{"kind":"skill","purpose":"靠近玩家","invocation":{"id":"approach_player","params":{"player":"Alex"}}}，替换为真实玩家。常用 follow_player_for{player,durationMs}、gather_wood{count,woodType?}、collect_items{item,count}、craft_item{item,count}、run_script{code}（精确坐标挖/放用 sim.moveTo/sim.dig/sim.place，勿传多余字段）。',
+  '  或 "firstStep":{"kind":"propose","purpose":"看向目标","operations":[{"type":"look_at","targetRef":"已有有效UUID"}]}。purpose 1–200字，操作1–4个，首步内无其他字段；挖/放精确坐标或不确定技能参数时直接省略 firstStep，留给下一拍 goal_step 执行。',
   '  示例：{"kind":"goal","mode":"new","objective":"帮我砍3根橡木原木并交给我","criteria":[{"id":"c1","text":"获得3根橡木原木","checks":[{"kind":"inventory_at_least","item":"oak_log","count":3}]},{"id":"c2","text":"把原木交给玩家","checks":[{"kind":"delivered_to_player","player":"Alex","item":"oak_log","count":3}]}],"assumptions":[]}',
   '- respond {kind:"respond", text:string}。仅用于聊天、状态/总结回答；绝不承诺“我这就去/马上做/已做好/正在做”等行动或进度，需要行动必须输出 goal 或 control(resume)。',
   '- control {kind:"control", action:"cancel"|"pause"|"resume"}。玩家明确取消/暂停/恢复时使用；cancel 取消当前目标，pause 保留现场暂停，resume 继续暂停/排队目标。',
@@ -56,6 +58,7 @@ const PLAYER_MESSAGE_GUIDE = [
 
 const GOAL_STEP_GUIDE = [
   'SIM_V3_DECISION_GUIDE trigger=goal_step（推进当前 goal；可执行/调度/验收）',
+  'skill / propose / plan_progress 可附 speech:string(1–120字)，只在真实转折搭话，不重复 report。优先遵守 goal.activeConstraints 与最新 goal.steeringNotes。',
   '常用 kind：query | read_evidence | search_memory | plan_progress | propose | skill | plan | reconcile | wait | ask | blocked | finish | control | respond | remember。普通推进不要多余 respond，勿重复已答闲聊。',
   CHECK_KINDS_HINT,
   MEMORY_OPS_HINT,
@@ -444,7 +447,7 @@ export const CONTEXT_PROTECTED_FIELDS = [
   'affordances',
   'worldBrief',
   'playerContext',
-  'goal',
+  'goal', // Preserve the whole goal, including activeConstraints and steeringNotes.
 ] as const;
 
 export function contextByteSize(value: unknown): number {

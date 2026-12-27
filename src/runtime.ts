@@ -1,7 +1,9 @@
 import { loadCompanionPersona, saveCompanionPersona, type CompanionPersona } from './companion-persona.js';
 import { CompanionPresence } from './companion-presence.js';
 import type { Bot } from 'mineflayer';
-import { isHostileEntity } from './observation.js';
+import { droppedItem } from './entity-observation.js';
+import type { NearbyDrop } from './cognitive/world-model.js';
+import { computePlayerLookTarget, isHostileEntity } from './observation.js';
 import { MinecraftActions } from './actions.js';
 import { ActionController } from './controller.js';
 import { TaskScheduler } from './scheduler.js';
@@ -111,6 +113,22 @@ export class CompanionRuntime {
       : undefined;
 
     const plannerLlm = (loaded && process.env.LLM_PLANNER_MODEL ? loadLlmFromSecrets('LLM_PLANNER_MODEL')?.client : undefined) ?? llm;
+    const drops = new WeakMap<Bot['entity'], NearbyDrop>();
+    const seenDrops = new WeakSet<Bot['entity']>();
+    // Mineflayer emits itemDrop once metadata is decoded (and may repeat it on updates).
+    const onDrop = (entity: Bot['entity']) => {
+      if (!entity.position || seenDrops.has(entity)) return;
+      const name = droppedItem(entity)?.name;
+      if (!name) return;
+      seenDrops.add(entity);
+      const { x, y, z } = entity.position;
+      for (const player of Object.values(bot.players ?? {})) {
+        const e = player?.entity;
+        if (e && e !== bot.entity && e.position?.distanceTo(entity.position) <= 4) {
+          drops.set(e, { name, at: Date.now(), position: { x, y, z } });
+        }
+      }
+    };
     this.interaction = new AgentLoop(this.transport, this.actions, this.controller, this.scheduler, {
       ...options.agent,
       persona,
@@ -119,7 +137,12 @@ export class CompanionRuntime {
       playerDetails: options.agent?.playerDetails ?? (id => {
         const entity = bot.entities[id];
         if (!entity?.username) return {};
-        return { yaw: entity.yaw, pitch: entity.pitch, health: entity.health, heldItem: entity.heldItem?.name };
+        return { yaw: entity.yaw, pitch: entity.pitch, health: entity.health, heldItem: entity.heldItem?.name,
+          lookTarget: computePlayerLookTarget(bot, entity), recentDrop: drops.get(entity) };
+      }),
+      resolveTarget: options.agent?.resolveTarget ?? (ref => {
+        try { return this.actions.observations.targets.resolve(ref, ['block', 'entity', 'position', 'placement']).position; }
+        catch { return undefined; }
       }),
       skills: registry,
       learnedSkills: this.learnedSkills,
@@ -142,6 +165,12 @@ export class CompanionRuntime {
         options.agent?.onPlayerMessage?.(player);
         void this.presence?.onPlayerChat(player);
       },
+      onInteractionGap: options.agent?.onInteractionGap ?? (player => {
+        if (this.actions.busy || this.controller.busy || this.actions.inCombat) return;
+        return this.presence.glanceAtSpeaker(player, (entityId, signal) =>
+          this.actions.execute({ type: 'look_at_entity', entityId, part: 'head' }, { signal, timeoutMs: 500 })
+        );
+      }),
       onWorkStart: () => {
         options.agent?.onWorkStart?.();
         this.presence?.yield();
@@ -179,6 +208,7 @@ export class CompanionRuntime {
           lastHostileWake = now;
           wake();
         };
+        bot.on('itemDrop', onDrop);
         bot.on('entityHurt', onEntityHurt);
         bot.on('entitySpawn', onEntitySpawn);
         const onBlockUpdate = (before: { stateId: number } | null, after: { stateId: number; position: Bot['entity']['position'] }) => {
@@ -190,6 +220,7 @@ export class CompanionRuntime {
         bot.on('health', wake);
         bot.inventory?.on('updateSlot', wake);
         return () => {
+          bot.removeListener('itemDrop', onDrop);
           bot.removeListener('entityHurt', onEntityHurt);
           bot.removeListener('entitySpawn', onEntitySpawn);
           bot.removeListener('blockUpdate', onBlockUpdate);
@@ -201,7 +232,8 @@ export class CompanionRuntime {
     });
     this.agentBrain = this.interaction.brain;
     this.presence = new CompanionPresence(bot, {
-      isBusy: () => this.actions.busy || this.controller.busy || this.actions.inCombat || this.interaction.hasActiveWork,
+      isBusy: () => this.actions.busy || this.controller.busy || this.actions.inCombat,
+      canAct: () => !this.interaction.hasActiveWork,
       behaviorStyle: persona.behaviorStyle,
     });
     wireDiagnostics(this, this.diagnostics);
