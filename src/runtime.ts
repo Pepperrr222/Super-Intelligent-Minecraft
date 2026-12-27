@@ -1,3 +1,4 @@
+import type { RuntimeKnowledgeOptions } from './modding/runtime-knowledge.js';
 import { loadCompanionPersona, saveCompanionPersona, type CompanionPersona } from './companion-persona.js';
 import { CompanionPresence } from './companion-presence.js';
 import type { Bot } from 'mineflayer';
@@ -18,7 +19,7 @@ import { loadPromptApproval } from './prompt-approval.js';
 import { MemoryLearnedSkillStore, type LearnedSkillStore } from './learned-skills.js';
 import { BlueprintCatalog } from './building/index.js';
 
-export type CompanionRuntimeOptions = {
+export type CompanionRuntimeOptions = RuntimeKnowledgeOptions & {
   /** Authorized player names; empty means local development mode (all players allowed). */
   owners?: string[];
   /** Change when resetting/replacing the world; agent store separately isolates server/account. */
@@ -66,7 +67,12 @@ export class CompanionRuntime {
     const persona = options.agent?.persona ?? loadCompanionPersona({ botName: bot.username, file: options.personaFile });
     this.persona = persona;
     this.diagnostics = options.diagnostics ?? new DiagnosticBus();
-    this.actions = new MinecraftActions(bot, options.knowledgeScope ?? 'default-world');
+    this.actions = new MinecraftActions(bot, options.knowledgeScope ?? 'default-world', {
+      tagRegistry: options.tagRegistry ?? options.agent?.tagRegistry,
+      recipeProvider: options.recipeProvider ?? options.agent?.recipeProvider,
+      loadedMods: options.loadedMods ?? options.agent?.loadedMods,
+      modPackRegistry: options.modPackRegistry ?? options.agent?.modPackRegistry,
+    });
     this.learnedSkills = options.agent?.learnedSkills ?? options.learnedSkills ?? new MemoryLearnedSkillStore();
     this.blueprintCatalog = options.blueprintCatalog ?? new BlueprintCatalog();
     const registry = createCompanionSkills(this.learnedSkills, this.blueprintCatalog);
@@ -131,6 +137,7 @@ export class CompanionRuntime {
     };
     this.interaction = new AgentLoop(this.transport, this.actions, this.controller, this.scheduler, {
       ...options.agent,
+      knowledge: this.actions.observations.knowledge,
       persona,
       owners: options.owners ?? options.agent?.owners,
       botName: bot.username,

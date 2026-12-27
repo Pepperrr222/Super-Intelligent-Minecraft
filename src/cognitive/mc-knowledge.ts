@@ -1,3 +1,5 @@
+import type { TagRegistry } from '../modding/tag-registry.js';
+import { isValidResourceOrTagSpec } from '../modding/resource-id.js';
 /**
  * Deterministic Minecraft 1.21.1 survival knowledge and affordance engine.
  * No LLM calls, no world writes: callers use these mappings to normalise
@@ -520,13 +522,17 @@ const FOOD_PRIORITY: readonly string[] = [
   'rabbit', 'cod', 'salmon', 'potato', 'cookie', 'dried_kelp',
 ];
 
-function foodRank(name: string): number {
+function foodRank(name: string, tags?: TagRegistry): number {
+  if (name.includes(':') && isValidResourceOrTagSpec(name) && !name.startsWith('#')) {
+    const food = tags?.getFoodProperty(name);
+    if (food) return 8 - food.nutrition - Math.min(food.saturation, 20) / 100;
+  }
   const index = FOOD_PRIORITY.indexOf(name);
   return index >= 0 ? index : 999;
 }
 
-function isEdibleName(name: string): boolean {
-  return EDIBLE_ITEMS.has(name);
+function isEdibleName(name: string, tags?: TagRegistry): boolean {
+  return EDIBLE_ITEMS.has(name) || !!(tags && isValidResourceOrTagSpec(name) && !name.startsWith('#') && tags.isEdible(name));
 }
 
 function cleanNameLoose(raw: unknown): string {
@@ -549,7 +555,7 @@ function pointDistance(a: AffordancePoint, b: AffordancePoint | undefined): numb
   return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 }
 
-function normalizeInventory(raw: unknown): Array<{ name: string; count: number; food: boolean }> {
+function normalizeInventory(raw: unknown, tags?: TagRegistry): Array<{ name: string; count: number; food: boolean }> {
   const result: Array<{ name: string; count: number; food: boolean }> = [];
   if (Array.isArray(raw)) {
     for (const item of raw) {
@@ -559,21 +565,21 @@ function normalizeInventory(raw: unknown): Array<{ name: string; count: number; 
       if (!name) continue;
       const count = Number(record.count ?? 1);
       if (!Number.isFinite(count) || count <= 0) continue;
-      result.push({ name, count: Math.trunc(count), food: record.food === true || isEdibleName(name) });
+      result.push({ name, count: Math.trunc(count), food: record.food === true || isEdibleName(name, tags) });
     }
   } else if (raw && typeof raw === 'object') {
     for (const [name, countRaw] of Object.entries(raw as Record<string, unknown>)) {
       const clean = cleanName(name);
       const count = Number(countRaw);
       if (clean && Number.isFinite(count) && count > 0) {
-        result.push({ name: clean, count: Math.trunc(count), food: isEdibleName(clean) });
+        result.push({ name: clean, count: Math.trunc(count), food: isEdibleName(clean, tags) });
       }
     }
   }
   return result;
 }
 
-function containerFoodCandidates(containerMemory: unknown, origin: AffordancePoint | undefined): Array<{
+function containerFoodCandidates(containerMemory: unknown, origin: AffordancePoint | undefined, tags?: TagRegistry): Array<{
   item: string;
   count: number;
   position?: AffordancePoint;
@@ -601,14 +607,14 @@ function containerFoodCandidates(containerMemory: unknown, origin: AffordancePoi
       const name = cleanNameLoose(item.name ?? item.item);
       const count = Math.trunc(Number(item.count ?? 1));
       if (!name || !Number.isFinite(count) || count <= 0) continue;
-      const isFood = isEdibleName(name);
+      const isFood = isEdibleName(name, tags);
       const isIngredient = name === 'wheat' || name === 'hay_block';
       if (!isFood && !isIngredient) continue;
       candidates.push({
         item: name,
         count,
         ...(position ? { position } : {}),
-        rank: isFood ? foodRank(name) : 500 + (name === 'hay_block' ? 1 : 0),
+        rank: isFood ? foodRank(name, tags) : 500 + (name === 'hay_block' ? 1 : 0),
       });
     }
   }
@@ -772,6 +778,7 @@ export function analyzeSurvivalAffordances(
   snapshot: unknown,
   containerMemory?: unknown,
   objectiveText?: string,
+  tagRegistry?: TagRegistry,
 ): AffordanceBrief {
   const snap: Record<string, any> = snapshot && typeof snapshot === 'object'
     ? snapshot as Record<string, any>
@@ -820,16 +827,16 @@ export function analyzeSurvivalAffordances(
   let note: string | undefined;
 
   if (triggerFood) {
-    const inventory = normalizeInventory(snap.inventory);
+    const inventory = normalizeInventory(snap.inventory, tagRegistry);
     const edible = inventory
       .filter(item => item.food)
-      .sort((a, b) => foodRank(a.name) - foodRank(b.name));
+      .sort((a, b) => foodRank(a.name, tagRegistry) - foodRank(b.name, tagRegistry));
     if (edible.length > 0) {
       const item = edible[0]!;
       options.push({ action: 'eat', item: item.name, count: item.count, reason: 'inventory' });
     }
 
-    const containerFoods = containerFoodCandidates(containerMemory, origin);
+    const containerFoods = containerFoodCandidates(containerMemory, origin, tagRegistry);
     if (containerFoods.length > 0) {
       const pick = containerFoods[0]!;
       options.push({

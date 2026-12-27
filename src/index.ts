@@ -22,8 +22,8 @@ export { BotRecipeProvider, RecipeKnowledgeError, evaluateRecipe, recipeReferenc
 export type { RecipeProvider, RecipeRecord, RecipeIngredient } from './recipes.js';
 export { expandRequirements } from './requirements.js';
 export type { RequirementsInput } from './requirements.js';
-export { knowledgeQuerySchema, recipeRefSchema, requirementsParamsSchema } from './schema.js';
-export type { KnowledgeQuery } from './schema.js';
+export { knowledgeQuerySchema, recipeRefSchema, requirementsParamsSchema, compileTaskDagParamsSchema } from './schema.js';
+export type { KnowledgeQuery, CompileTaskDagParams } from './schema.js';
 export { TargetRegistry } from './targets.js';
 export type { ObservedTarget } from './targets.js';
 export { basicOperationSchema, basicOperationJsonSchema, modelQuerySchema, targetQuerySchema, surroundingsQuerySchema, localGridQuerySchema } from './schema.js';
@@ -287,3 +287,6 @@ export * from './cognitive/failure-memory.js';
 export * from './cognitive/world-model.js';
 export * from './cognitive/fact-ledger.js';
 export * from './cognitive/mc-knowledge.js';
+
+export * from './modding/index.js';
+export { matchesItemSpec, matchesBlockSpec, verifyGoalCheck } from './goal-verification.js';

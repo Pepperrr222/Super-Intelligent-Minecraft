@@ -1,3 +1,5 @@
+import { isValidResourceOrTagSpec, isTagSpec } from './modding/resource-id.js';
+import type { TagRegistry } from './modding/tag-registry.js';
 import { randomUUID } from 'node:crypto';
 import type { BasicOperation } from './schema.js';
 import type { SurvivalAlert } from './agent-contract.js';
@@ -14,6 +16,7 @@ export type ReflexPlan = {
 };
 
 export type SurvivalConfig = {
+  tagRegistry?: TagRegistry;
   /** oxygenLevel is 0-20 in mineflayer; at or below this the bot tries to surface. */
   drowningOxygen?: number;
   /** health 0-20; at or below this the bot interrupts and retreats. */
@@ -253,6 +256,7 @@ const isConfirmedThreatFree = (reading: SurvivalReading, tookRecentDamage: boole
  * bot or the lease. The L2 single-writer loop decides when to run the plan.
  */
 export class SurvivalReflex {
+  private readonly tagRegistry?: TagRegistry;
   private readonly config: typeof DEFAULTS;
   private readonly customSelfDefenseCooldown: boolean;
   private lastFired = new Map<SurvivalStimulus, number>();
@@ -264,7 +268,9 @@ export class SurvivalReflex {
 
   constructor(config: SurvivalConfig = {}) {
     this.customSelfDefenseCooldown = typeof config.selfDefenseCooldownMs === 'number';
-    this.config = { ...DEFAULTS, ...config };
+    const { tagRegistry, ...limits } = config;
+    this.tagRegistry = tagRegistry;
+    this.config = { ...DEFAULTS, ...limits };
   }
 
   get pollMs(): number { return this.config.pollMs; }
@@ -285,6 +291,12 @@ export class SurvivalReflex {
   detect(reading: SurvivalReading | undefined | null, now = Date.now()): ReflexPlan | undefined {
     if (!reading) return undefined;
     const { health, food, oxygen } = reading;
+    const threat = reading.combatThreat;
+    const target = threat?.loneTarget ?? threat?.nearestMeleeTarget ?? threat?.nearestEngageTarget ?? threat?.rangedThreat;
+    if (threat && target && isValidResourceOrTagSpec(target.name) && !isTagSpec(target.name) && this.tagRegistry?.isBossEntity(target.name)) {
+      reading = { ...reading, combatThreat: { ...threat, hasExplosiveOrBoss: true,
+        bossClose: threat.bossClose || target.distance <= 7 } };
+    }
     if (typeof health !== 'number' || health <= 0) return undefined;
 
     if (typeof this.lastObservedHealth === 'number' && health < this.lastObservedHealth - 0.05) {
@@ -751,12 +763,20 @@ export class SurvivalReflex {
   }
 
   private bestFood(inventory?: InventoryEntry[]): string | undefined {
-    let best: InventoryEntry | undefined;
+    let best: string | undefined, nutrition = -1, saturation = -1;
     for (const item of inventory ?? []) {
-      if (!item.food || item.count <= 0) continue;
-      if (!best || (item.foodPoints ?? 0) > (best.foodPoints ?? 0)) best = item;
+      if (item.count <= 0 || !isValidResourceOrTagSpec(item.name) || isTagSpec(item.name)) continue;
+      const food = this.tagRegistry?.getFoodProperty(item.name);
+      if (!item.food && !food && !this.tagRegistry?.isEdible(item.name)) continue;
+      const points = item.foodPoints ?? food?.nutrition ?? 0;
+      const restored = food?.saturation ?? 0;
+      if (points > nutrition || (points === nutrition && restored > saturation && item.name.includes(':'))) {
+        best = item.name;
+        nutrition = points;
+        saturation = restored;
+      }
     }
-    return best?.name;
+    return best;
   }
 
   private emergencyGoldenApple(inventory?: InventoryEntry[]): string | undefined {

@@ -652,6 +652,7 @@ export function summarizeCompanionMemory(memory: CompanionMemory | undefined): {
 }
 
 export type CompanionMemoryRetrievalOptions = {
+  loadedMods?: readonly string[];
   query?: string;
   position?: { x: number; y: number; z: number };
   dimension?: string;
@@ -794,11 +795,20 @@ export function retrieveCompanionMemory(
   const preferenceLimit = limitValue(options.preferenceLimit, 8, MAX_PREFERENCES);
   const lessonLimit = limitValue(options.lessonLimit, 6, MAX_LESSONS);
   const episodeLimit = limitValue(options.episodeLimit, 6, MAX_EPISODES);
+  const loaded = new Set(options.loadedMods);
+  function preferred<T extends CompanionLesson | CompanionEpisode>(items: ScoredMemory<T>[]) {
+    if (loaded.size) {
+      for (const result of items) {
+        if (result.entry.tags.some(tag => loaded.has(tag))) result.score += 8;
+      }
+    }
+    return sortScored(items);
+  }
   const slice: CompanionMemorySlice = {
     landmarks: sortScored(scoreLandmarks(landmarks, queryTokens, options)).slice(0, landmarkLimit).map(item => compactLandmark(item.entry)),
     preferences: sortScored(scorePreferences(preferences, queryTokens)).slice(0, preferenceLimit).map(item => compactPreference(item.entry)),
-    lessons: sortScored(scoreLessons(lessons, queryTokens)).slice(0, lessonLimit).map(item => compactLesson(item.entry)),
-    episodes: sortScored(scoreEpisodes(episodes, queryTokens)).slice(0, episodeLimit).map(item => compactEpisode(item.entry)),
+    lessons: preferred(scoreLessons(lessons, queryTokens)).slice(0, lessonLimit).map(item => compactLesson(item.entry)),
+    episodes: preferred(scoreEpisodes(episodes, queryTokens)).slice(0, episodeLimit).map(item => compactEpisode(item.entry)),
   };
   const total = slice.landmarks.length + slice.preferences.length + slice.lessons.length + slice.episodes.length;
   return total > 0 ? slice : undefined;

@@ -1,7 +1,12 @@
+import { applyTaskDagPatch, projectDagFrontier, reconcileTaskDag, taskDagPatchSchema, taskDagSchema,
+  taskDagToMilestones, type TaskDag } from './planning/task-dag.js';
+import { compileTaskDagParamsSchema, type CompileTaskDagParams } from './schema.js';
+import type { TagRegistry } from './modding/tag-registry.js';
+import { milestoneSchema, type GoalMilestone } from './planning/milestone.js';
 import { formatCompanionNotice, type CompanionPersona } from './companion-persona.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { goalCheckSchema, verifyGoalCheck } from './goal-verification.js';
+import { matchesItemSpec, verifyGoalCheck } from './goal-verification.js';
 import { goalReceiptsFromEvents } from './goal-receipts.js';
 import type { ActionPort } from './task.js';
 import type { AgentEvent, AgentGoal } from './agent-contract.js';
@@ -9,19 +14,7 @@ import type { AgentEvent, AgentGoal } from './agent-contract.js';
 export const goalHorizonSchema = z.enum(['standard', 'long', 'open_ended']);
 export type GoalHorizon = z.infer<typeof goalHorizonSchema>;
 
-export const milestoneSchema = z.object({
-  id: z.string().trim().min(1).max(64),
-  title: z.string().trim().min(1).max(200),
-  dependsOn: z.array(z.string().trim().min(1).max(64)).max(8).default([]),
-  status: z.enum(['pending', 'active', 'done', 'blocked', 'skipped']).default('pending'),
-  checks: z.array(goalCheckSchema).min(1).max(8).optional(),
-  checkpointKind: z.enum(['milestone', 'evaluate_stop', 'maintenance', 'patrol_cycle']).optional(),
-  summary: z.string().trim().min(1).max(240).optional(),
-  attempts: z.number().int().nonnegative().default(0),
-  maxAttempts: z.number().int().min(1).max(20).optional(),
-  completedAt: z.number().optional(),
-}).strict();
-export type GoalMilestone = z.infer<typeof milestoneSchema>;
+export { milestoneSchema, type GoalMilestone } from './planning/milestone.js';
 
 export const goalNotebookSchema = z.record(
   z.string().trim().min(1).max(48),
@@ -65,6 +58,11 @@ export type LongHorizonMeta = z.infer<typeof longHorizonMetaSchema>;
 
 export const planProgressDecisionSchema = z.object({
   kind: z.literal('plan_progress'),
+  taskDag: z.union([
+    taskDagSchema,
+    z.strictObject({ patch: taskDagPatchSchema }),
+    z.strictObject({ compileFor: compileTaskDagParamsSchema }),
+  ]).optional(),
   horizon: goalHorizonSchema.optional(),
   milestones: z.array(milestoneSchema).min(1).max(16)
     .refine(items => new Set(items.map(i => i.id)).size === items.length, 'milestone ids must be unique')
@@ -72,7 +70,7 @@ export const planProgressDecisionSchema = z.object({
   notebook: z.record(z.string().trim().min(1).max(48), z.string().max(240).nullable()).optional(),
   maxCycles: z.number().int().min(1).max(20).optional(),
   report: z.string().trim().min(1).max(240).optional(),
-}).strict();
+}).strict().refine(d => !d.milestones || !d.taskDag, 'Use one plan representation at a time');
 export type PlanProgressDecision = z.infer<typeof planProgressDecisionSchema>;
 
 const WORN_TOOL_RE = /(?:_pickaxe|_axe|_shovel|_sword|^shield)$/u;
@@ -119,7 +117,7 @@ function ensureOneActiveMilestone(milestones: GoalMilestone[]): GoalMilestone | 
 
 export function isLongHorizonGoal(goal: AgentGoal | null | undefined): boolean {
   if (!goal) return false;
-  return goal.horizon === 'long'
+  return !!goal.taskDag || goal.horizon === 'long'
     || goal.horizon === 'open_ended'
     || (goal.milestones?.length ?? 0) >= 2;
 }
@@ -135,12 +133,69 @@ export function ensureLongHorizonMeta(goal: AgentGoal, maxRenewals = 10): LongHo
   return goal.longHorizon;
 }
 
+// The durable V4 graph is authoritative. Keep the legacy view within the original
+// 16-milestone limit, with the active node first and no dangling dependencies.
+function setGoalDag(goal: AgentGoal, dag: TaskDag) {
+  const view = taskDagToMilestones(dag);
+  const sorted = view.sort((a, b) => Number(b.status === 'active') - Number(a.status === 'active'));
+  const visible = sorted.slice(0, 16);
+  const ids = new Set(visible.map(m => m.id));
+  for (const m of visible) m.dependsOn = m.dependsOn.filter(dep => ids.has(dep));
+  goal.taskDag = dag;
+  goal.milestones = visible;
+}
+
+export function reconcileGoalMilestones(
+  goal: AgentGoal, events: readonly AgentEvent[], actions: Pick<ActionPort, 'query'>, tagRegistry?: TagRegistry,
+) {
+  if (!goal.taskDag) return;
+  const receipts = goalReceiptsFromEvents(events, goal.id);
+  // Share observations for this synchronous pass only. No stale snapshot across steps.
+  const cache = new Map<string, ReturnType<ActionPort['query']>>();
+  const port = { query(input: unknown) {
+    const key = JSON.stringify(input);
+    if (!cache.has(key)) cache.set(key, actions.query(input));
+    return cache.get(key)!;
+  } };
+  const dag = reconcileTaskDag(goal.taskDag, {
+    tagRegistry,
+    evaluateCheck: check => {
+      if (check.kind === 'inventory_at_least') {
+        const snapshot = port.query({ type: 'snapshot' });
+        const inventory = (snapshot.data as { inventory?: { name: string; count: number }[] })?.inventory;
+        if (snapshot.status === 'succeeded' && Array.isArray(inventory)) {
+          if (inventory.some(s => !Number.isSafeInteger(s.count) || s.count < 0)) return 'unknown';
+          return inventory.reduce((sum, s) => sum + (matchesItemSpec(s.name, check.item, tagRegistry) ? s.count : 0), 0) >= check.count;
+        }
+      }
+      return verifyGoalCheck(check, port, goal.collectionTotals, receipts, tagRegistry).value;
+    },
+  });
+  setGoalDag(goal, dag);
+}
+
 export function applyPlanProgress(
   goal: AgentGoal,
   decision: PlanProgressDecision,
   maxRenewals = 10,
+  compile?: (params: CompileTaskDagParams) => TaskDag,
 ): { changed: boolean; activeMilestone?: GoalMilestone } {
+  const request = decision.taskDag;
+  let nextDag: TaskDag | undefined;
+  if (request) {
+    if (decision.milestones) throw new Error('Ambiguous plan');
+    if ('compileFor' in request) {
+      if (!compile) throw new Error('DAG compiler unavailable');
+      nextDag = compile(compileTaskDagParamsSchema.parse(request.compileFor));
+    } else if ('patch' in request) {
+      if (!goal.taskDag) throw new Error('No DAG to patch');
+      nextDag = applyTaskDagPatch(goal.taskDag, request.patch);
+    } else nextDag = request;
+    // Validate the entire proposed graph before touching goal or notebook state.
+    nextDag = reconcileTaskDag(nextDag);
+  }
   const before = JSON.stringify({
+    taskDag: goal.taskDag,
     horizon: goal.horizon,
     milestones: goal.milestones,
     notebook: goal.notebook,
@@ -156,7 +211,9 @@ export function applyPlanProgress(
     meta.cycleCount = meta.cycleCount ?? 0;
   }
 
+  if (nextDag) setGoalDag(goal, nextDag);
   if (decision.milestones) {
+    delete goal.taskDag;
     const prevDoneAt = new Map<string, number>();
     for (const m of goal.milestones ?? []) {
       if (m.status === 'done' && typeof m.completedAt === 'number') {
@@ -194,6 +251,7 @@ export function applyPlanProgress(
   meta.checkpointPrompted = false;
 
   const after = JSON.stringify({
+    taskDag: goal.taskDag,
     horizon: goal.horizon,
     milestones: goal.milestones,
     notebook: goal.notebook,
@@ -208,12 +266,19 @@ export function evaluateAndAdvanceMilestones(
   actions: Pick<ActionPort, 'query'>,
   now = Date.now(),
   persona?: CompanionPersona,
+  tagRegistry?: TagRegistry,
 ): {
   advanced: GoalMilestone[];
   activeMilestone?: GoalMilestone;
   checkpointTriggered: boolean;
   summaryLine?: string;
 } {
+  if (goal.taskDag) {
+    const prior = new Set(goal.taskDag.nodes.filter(n => n.status === 'done').map(n => n.id));
+    reconcileGoalMilestones(goal, events, actions, tagRegistry);
+    const advanced = goal.milestones?.filter(m => m.status === 'done' && !prior.has(m.id)) ?? [];
+    return { advanced, activeMilestone: goal.milestones?.find(m => m.status === 'active'), checkpointTriggered: false };
+  }
   const milestones = goal.milestones;
   if (!milestones?.length) {
     return { advanced: [], checkpointTriggered: false };
@@ -231,7 +296,7 @@ export function evaluateAndAdvanceMilestones(
       if (!eligible || !m.checks?.length) continue;
 
       const allMet = m.checks.every(check => {
-        const res = verifyGoalCheck(check, actions, goal.collectionTotals, receipts);
+        const res = verifyGoalCheck(check, actions, goal.collectionTotals, receipts, tagRegistry);
         return res.value === true;
       });
       if (allMet) {
@@ -301,6 +366,8 @@ export function recordMilestoneAttempt(
 ): { milestone?: GoalMilestone; stalled: boolean } {
   const active = goal?.milestones?.find(m => m.status === 'active');
   if (!active) return { stalled: false };
+  const taskNode = goal?.taskDag?.nodes.find(n => n.id === active.id);
+  if (taskNode) taskNode.attempts = succeeded ? 0 : taskNode.attempts + 1;
   if (succeeded) {
     active.attempts = 0;
     return { milestone: active, stalled: false };
@@ -679,7 +746,8 @@ export function buildLongHorizonAdvisory(
 
   return {
     horizon: goal.horizon ?? 'standard',
-    ...(milestones.length > 0 ? {
+    ...(goal.taskDag ? { dagFrontier: projectDagFrontier(goal.taskDag, 900) } : {}),
+    ...(!goal.taskDag && milestones.length > 0 ? {
       progress: {
         done: milestones.filter(m => m.status === 'done' || m.status === 'skipped').length,
         total: milestones.length,

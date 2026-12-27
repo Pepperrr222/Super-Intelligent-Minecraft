@@ -28,7 +28,7 @@ sim-v2-7：底层动作/查询数量不变；新增上层 [持续阶段方案](s
 
 2026-11-02：模型操作的装备位置、放置面、导航/跟随距离、看向部位、主副手和熔炉取出阈值改为显式必填，原生动作默认值暂留兼容。新增手持物品、掉落物身份/数量观察与本地位置引用；仅模拟验证，见 [V2 运行说明](agent-v2.md)。
 
-所有坐标都位于 Bot 当前维度。方块坐标必须是整数；视角、实体位置和 look_at 目标允许小数。物品使用版本注册表名称，如 oak_log，不加 minecraft: 前缀。
+所有坐标都位于 Bot 当前维度。方块坐标必须是整数；视角、实体位置和 look_at 目标允许小数。原生写操作仍使用当前版本注册表的具体名称（如 oak_log）。标签和命名空间在下列只读查询与目标检查中按域解析。
 
 | type | 参数 | Mineflayer 接口 | 完成条件 / 语义 |
 |---|---|---|---|
@@ -128,6 +128,10 @@ sim-v2-7：底层动作/查询数量不变；新增上层 [持续阶段方案](s
 
 ## 只读查询
 
+`sim-v4-0` 的 `find_blocks`、`observe_targets` 名称过滤、`verify` 的库存与方块条件以及目标检查支持短名、`minecraft:` 前缀、模组 `namespace:id` 和对应域的 `#tag`。例如 `#logs` 与 `#minecraft:logs` 等价，`#c:ingots/iron` 用于物品，`#farmersdelight:heat_sources` 用于方块。仅搜索当前客户端已加载且能识别的成员。
+
+`compile_task_dag` 只读返回完整 `data.dag` 与紧凑 `data.frontier`。模型预览只携带前沿，写入目标需使用 `plan_progress.taskDag.compileFor` 或提交完整图。更新时可用 `taskDag.patch`。规划、历史箱子记录和节点状态都不能独立证明任务成功，最终仍要复查目标条件。
+
 |type|参数|结果|
 |---|---|---|
 |register_position|position（整数坐标）|坐标所在客户端区块已加载即可登记的短期引用，用于导航/看向；不应用 32 格距离限制，不证明可达，不可作为方块操作目标|
@@ -143,6 +147,7 @@ sim-v2-7：底层动作/查询数量不变；新增上层 [持续阶段方案](s
 |recipe_lookup|item, offset=0, limit=8|理论合成配方、来源/版本、稳定引用和分页；不检查材料或设施|
 |recipe_evaluate|item, recipeRef, count, facilities=[]|指定配方整批材料与设施假设的可行性；不证明设施存在|
 |requirements_expand|goals, mode=total, facilities=[], maxDepth=8, maxNodes=128, maxAlternatives=6, recipeRefs?|递归材料依赖、批次/余量/缺料与搜索边界；只返回候选，不执行|
+|compile_task_dag|target（物品或标签），count=1（1–2304），maxDepth=6（1–10），maxNodes=40（4–80）|根据配方、当前背包、同维度历史容器及附近工作站编译 AND/OR 依赖图，无世界写入|
 |crafting_options|item, table?, mode=total, includeDependencies=true, expandMembers=false, maxDepth?, maxNodes?|按当前背包与设施合并配方/材料需求，给出可制作数量和缺料；只读，不代表设施真实存在|
 |container_memory|items?, limit?|读取本世界已记录的容器历史；历史可能过期，执行前必须重新检查|
 |verify|condition|value为true / false / "unknown"，附客户端证据|

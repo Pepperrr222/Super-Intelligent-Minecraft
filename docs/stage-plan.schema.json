@@ -238,6 +238,7 @@
                       "find_blocks",
                       "recipes",
                       "verify",
+                      "compile_task_dag",
                       "crafting_options",
                       "container_memory",
                       "recipe_lookup",

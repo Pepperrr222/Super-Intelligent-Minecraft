@@ -36,17 +36,17 @@ const CRAFT_SETTLE_MS = 400;
 async function depositCraftedCursor(
   bot: Bot,
   c: Context,
-  expectedItem: string,
+  allowedItems: ReadonlySet<string>,
   sync?: (window: Bot['inventory']) => Promise<void>,
 ): Promise<boolean> {
   const window = bot.inventory;
-  if (bot.currentWindow || !window.selectedItem || window.selectedItem.name !== expectedItem) return false;
+  if (bot.currentWindow || !window.selectedItem || !allowedItems.has(window.selectedItem.name)) return false;
   if (typeof bot.clickWindow !== 'function' || typeof window.firstEmptySlotRange !== 'function') return false;
   const start = window.inventoryStart;
   const end = window.inventoryEnd;
   let deposited = false;
   let guard = 0;
-  while (window.selectedItem && window.selectedItem.name === expectedItem) {
+  while (window.selectedItem && allowedItems.has(window.selectedItem.name)) {
     c.check();
     if (guard++ >= 16) break;
     const empty = window.firstEmptySlotRange(start, end);
@@ -129,13 +129,28 @@ export async function craftWithEvidence(bot: Bot, c: Context, request: CraftRequ
       completed = i + 1;
       // Reconcile the player inventory after every single batch. Hand craft's
       // last click may only be predicted; table craft already syncs its window.
-      if (sync) { c.check(); await sync.call(bot, bot.inventory); c.check(); reconciled = true; }
-      // On 1.21.1, putAway(0) occasionally leaves the already-crafted output on
-      // the mouse cursor when its put-away click races stateId. Deposit only the
-      // exact expected output into an empty/mergeable slot (never drop, never recraft).
+      if (sync) {
+        c.check(); await sync.call(bot, bot.inventory); c.check(); reconciled = true;
+        // On 1.21.1, delayed set_slot echoes and stateId updates settle 1-3 ticks
+        // after _syncWindow resolves. Always wait briefly before inspecting or
+        // clicking to deposit a leftover cursor stack so the click never races stateId.
+        await c.sleep(150); c.check();
+      }
+      // On 1.21.1, putAway occasionally leaves either the crafted output OR a
+      // leftover split ingredient stack (e.g., 1 remaining oak_log from a stack of 2)
+      // on the mouse cursor when fire-and-forget clicks race stateId. Safely deposit
+      // only the expected output or this recipe's ingredients into an empty/mergeable
+      // inventory slot (never drop to world, never recraft).
+      const allowedCursor = new Set<string>([request.item]);
+      for (const delta of recipe.delta ?? []) {
+        if (delta.count < 0) {
+          const name = bot.registry.items[delta.id]?.name;
+          if (name) allowedCursor.add(name);
+        }
+      }
       const cursor = bot.inventory.selectedItem as { name?: string } | null;
-      if (cursor?.name === request.item) {
-        await depositCraftedCursor(bot, c, request.item, sync);
+      if (cursor?.name && allowedCursor.has(cursor.name)) {
+        await depositCraftedCursor(bot, c, allowedCursor, sync);
       }
       // An occupied cursor after reconciliation means the batch desynced; stop
       // honestly rather than compounding it into the next batch.

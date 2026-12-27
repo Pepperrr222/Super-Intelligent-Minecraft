@@ -1,3 +1,4 @@
+import { DEFAULT_MOD_PACKS, type RuntimeKnowledgeOptions } from './modding/runtime-knowledge.js';
 import { buildPersonaContext, type CompanionPersona } from './companion-persona.js';
 import { operationCatalog } from './basic-operations.js';
 import { publicEvidence, type AgentEvent, type AgentGoal, type AgentState } from './agent-contract.js';
@@ -73,7 +74,7 @@ function compact(value:any):any {
 }
 
 /** Assemble the bounded working context handed to the single decision model. */
-export function buildDecisionContext(input: {
+export function buildDecisionContext(input: RuntimeKnowledgeOptions & {
   worldModel?: WorldModel;
   strategyGuard?: StrategyGuard;
   runningId?: string | null;
@@ -136,6 +137,7 @@ export function buildDecisionContext(input: {
   const goalBacklog = summarizeGoalBacklog(state);
   const queryText = [goal?.objective, state.recent.at(-1)?.text].filter(Boolean).join(' ');
   const companionMemory = retrieveCompanionMemory(state.companionMemory, {
+    loadedMods: input.loadedMods,
     query: queryText,
     position: latestObsData?.position,
     dimension: typeof latestObsData?.dimension === 'string' ? latestObsData.dimension : undefined,
@@ -167,7 +169,7 @@ export function buildDecisionContext(input: {
     return JSON.stringify(c).length > 12000 ? { ...c, data: { omitted: true, instruction: 'read_evidence 或缩小查询分页' } } : c;
   };
   const factLedger = executionLedger(state, latestObsData ?? {}, runningId, containerMemory?.data?.containers, input.targetSource);
-  const affordances = analyzeSurvivalAffordances(latestObsData, containerMemory, goal?.objective);
+  const affordances = analyzeSurvivalAffordances(latestObsData, containerMemory, goal?.objective, input.tagRegistry);
   const failures = input.strategyGuard?.getPromptDigest();
   const world = input.worldModel;
   const brief = world && factLedger.position && factLedger.dimension
@@ -175,9 +177,13 @@ export function buildDecisionContext(input: {
   const registry = extra.trigger === 'player_message' ? undefined : companionSkillCatalog(skills, version, capabilities);
   const tools = registry && projectCompactSkills(
     registry, goal?.objective, failures?.recentFailures);
-  const { inventoryBaseline: _baseline, ...projectedGoal } = modelGoal ?? {};
+  const { inventoryBaseline: _baseline, taskDag, ...projectedGoal } = modelGoal ?? {};
+  if (taskDag && 'milestones' in projectedGoal) delete projectedGoal.milestones;
+  const promptHints = input.loadedMods?.length
+    ? (input.modPackRegistry ?? DEFAULT_MOD_PACKS).hints(input.loadedMods) : '';
   return {
     promptVersion: AGENT_PROMPT_VERSION,
+    ...(promptHints ? { modContext: { promptHints } } : {}),
     goal: modelGoal ? projectedGoal : null,
     factLedger,
     ...(affordances.needs.length || affordances.immediateOptions.length ? { affordances } : {}),

@@ -33,7 +33,7 @@ test('V3 validates optional cognitive fields strictly and reduces both approved 
   }
   assert.ok(agentStateSchema.safeParse(emptyAgentState()).success);
   const manifest = brainPromptManifest();
-  assert.equal(manifest.version, 'sim-v3-2');
+  assert.equal(manifest.version, 'sim-v4-0');
   assert.equal(brainSystemPrompt('decision'), brainSystemPrompt('decision', 'goal_step'));
   for (const trigger of ['player_message', 'goal_step'] as const) {
     const system = brainSystemPrompt('decision', trigger);

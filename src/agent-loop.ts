@@ -1,3 +1,4 @@
+import { queryTaskDag, runtimeKnowledge, type RuntimeKnowledgeOptions, type RuntimeKnowledge } from './modding/runtime-knowledge.js';
 import { applyPersonaCommand, buildPersonaContext, formatCompanionNotice, defaultTechnicalPersona, sanitizePlayerSpeech,
   type CompanionPersona, type NoticeKind } from './companion-persona.js';
 import { randomUUID } from 'node:crypto';
@@ -111,7 +112,8 @@ export function parseDirectCommand(text: string): DirectCommand | undefined {
   return DIRECT_COMMAND_ALIASES[match[1]!.toLowerCase()] ?? { kind: 'unknown', raw: trimmed };
 }
 
-export type AgentLoopOptions = {
+export type AgentLoopOptions = RuntimeKnowledgeOptions & {
+  knowledge?: RuntimeKnowledge;
   persona?: CompanionPersona;
   skills?: SkillRegistry;
   learnedSkills?: LearnedSkillStore;
@@ -182,6 +184,7 @@ export class AgentLoop {
   private seen = new Set<string>();
   private recovered = false;
   private unsubscribeMemory?:()=>void;
+  private readonly knowledge: RuntimeKnowledge;
   private reflex?: SurvivalReflex;
   private pendingReflex?: PendingReflex;
   private reflexGeneration = 0;
@@ -197,7 +200,11 @@ export class AgentLoop {
     if (options.persona && !options.persona.name) {
       this.options = { ...options, persona: { ...options.persona, name: options.botName } };
     }
-    this.reflex = options.survival === false ? undefined : new SurvivalReflex(options.survival ?? {});
+    const port = actions as ActionPort & { bindKnowledge?(options: RuntimeKnowledgeOptions): RuntimeKnowledge };
+    this.knowledge = options.knowledge ?? port.bindKnowledge?.(options) ?? runtimeKnowledge(options);
+    this.reflex = options.survival === false ? undefined : new SurvivalReflex({
+      tagRegistry: this.knowledge.tagRegistry, ...options.survival,
+    });
     this.brain = new AgentBrain(options);
     this.store = options.store ?? new MemoryAgentStore();
     this.state = this.store.load();
@@ -518,7 +525,7 @@ export class AgentLoop {
     const containers = this.actions.query({ type: 'container_memory', limit: 6 });
     const ledger = executionLedger(this.state, observed.data, running, (containers.data as any)?.containers, this.targetSource(running));
     const memory = retrieveCompanionMemory(this.state.companionMemory, {
-      query: message.text, position: ledger.position, dimension: ledger.dimension,
+      loadedMods: this.knowledge.loadedMods, query: message.text, position: ledger.position, dimension: ledger.dimension,
     });
     // Direct facts and encouragement do not need a model round trip.
     const chat = classification.category === 'chitchat' && !/^加油[！!。]*$/u.test(message.text.trim());
@@ -671,8 +678,8 @@ export class AgentLoop {
   }
   private syncLongHorizonMilestones(goal: AgentGoal): void {
     syncBuildCheckpointFromEvents(goal, this.state.events);
-    if (!goal.milestones?.length) return;
-    const res = evaluateAndAdvanceMilestones(goal, this.state.events, this.actions, Date.now(), this.options.persona);
+    if (!goal.taskDag && !goal.milestones?.length) return;
+    const res = evaluateAndAdvanceMilestones(goal, this.state.events, this.actions, Date.now(), this.options.persona, this.knowledge.tagRegistry);
     if (res.advanced.length > 0) {
       for (const m of res.advanced) {
         this.record('memory', {
@@ -688,7 +695,7 @@ export class AgentLoop {
       if (res.summaryLine) this.say(goal.owner, res.summaryLine);
     }
     // Phase 2: auto-inject bounded maintenance milestone on high-urgency bag full or critical tool wear.
-    if (isLongHorizonGoal(goal) && goal.milestones.some(m => m.status === 'active')) {
+    if (!goal.taskDag && isLongHorizonGoal(goal) && goal.milestones?.some(m => m.status === 'active')) {
       const latestObs = [...this.state.events].reverse().find(e => e.goalId === goal.id && e.kind === 'observation');
       const latestObsData = (latestObs?.data as any)?.data;
       const containerMem = publicEvidence(this.actions.query({ type: 'container_memory', limit: 8 }));
@@ -1099,7 +1106,7 @@ export class AgentLoop {
     for (const check of checks) {
       if (check.kind === 'inventory_at_least' || check.kind === 'collected_at_least') {
         const totals = check.kind === 'inventory_at_least' ? inventory : goal.collectionTotals ?? {};
-        const count = Object.entries(totals).reduce((sum, [name, n]) => sum + (matchesItemSpec(name, check.item) ? n : 0), 0);
+        const count = Object.entries(totals).reduce((sum, [name, n]) => sum + (matchesItemSpec(name, check.item, this.knowledge.tagRegistry) ? n : 0), 0);
         targetItems += Math.min(check.count, count);
         if (count >= check.count) verifiedChecks++;
       } else if (check.kind === 'health_at_least') {
@@ -1107,7 +1114,7 @@ export class AgentLoop {
       } else if (check.kind !== 'block_nearby' && check.kind !== 'block_is') {
         // Reuse the current observation. Spatial scans are reserved for real acceptance.
         const cached = { query: () => ({ status: snapshot ? 'succeeded' : 'failed', data: snapshot }) };
-        if (verifyGoalCheck(check, cached, goal.collectionTotals, receipts).value === true) verifiedChecks++;
+        if (verifyGoalCheck(check, cached, goal.collectionTotals, receipts, this.knowledge.tagRegistry).value === true) verifiedChecks++;
       }
     }
     const before = memory.progress.taskProgress;
@@ -1132,7 +1139,7 @@ export class AgentLoop {
     const relevantInventory = inventory && Object.fromEntries(Object.entries(inventory).filter(([name]) =>
       (build && /(?:_planks|_log|_stairs|_slab|_brick[s]?|stone|glass|dirt|_door|_fence|scaffolding)$/.test(name))
       || items.includes(JSON.stringify(name)) || goal.criteria.some(c => c.checks?.some(check =>
-        'item' in check && matchesItemSpec(name, check.item)))));
+        'item' in check && matchesItemSpec(name, check.item, this.knowledge.tagRegistry)))));
     return { goalId: goal.id, dimension: snapshot?.dimension, botPos: snapshot?.position, targetPositions,
       relevantInventory, relevantBlocks: decision.kind === 'propose' ? snapshot?.heldItem?.name : undefined };
   }
@@ -1146,6 +1153,7 @@ export class AgentLoop {
       ? { capturedAt: this.lastFailureScene.capturedAt, reason: this.lastFailureScene.reason, ...((this.lastFailureScene.grid && typeof this.lastFailureScene.grid === 'object') ? this.lastFailureScene.grid as Record<string, unknown> : {}) }
       : undefined;
     return buildDecisionContext({
+      ...this.knowledge,
       persona: this.options.persona,
       worldModel: this.world, strategyGuard: goal ? this.forGoal(goal).guard : undefined,
       runningId: this.runningBatch() ?? null, targetSource: this.targetSource(this.runningBatch()),
@@ -1320,9 +1328,10 @@ export class AgentLoop {
           current.longHorizon = { renewals: 0, maxRenewals: this.options.maxAutoRenewals ?? 10, deathCount: 0 };
         }
         if (current.longHorizon) current.longHorizon.checkpointPrompted = false;
-        if (objectiveChanged && current.milestones?.length) {
+        if (objectiveChanged && (current.taskDag || current.milestones?.length)) {
           // Clear outdated pre-amend milestones so stale progress templates cannot contradict the amended objective.
           current.milestones = undefined;
+          delete current.taskDag;
         }
         this.renewExecutionWindow(current,'player_amend',current.status==='paused');
         current.remaining = route.criteria.map(c => c.text); current.status = current.pendingBatch ? 'reconciling' : 'active'; current.assessment = undefined;
@@ -1407,7 +1416,14 @@ export class AgentLoop {
     }
     if (['query','read_evidence','propose','plan','skill'].includes(decision.kind)) { await this.executeDecision(decision, epoch); return; }
     if (decision.kind === 'plan_progress') {
-      const applied = applyPlanProgress(goal, decision, this.options.maxAutoRenewals ?? 10);
+      let applied: ReturnType<typeof applyPlanProgress>;
+      try {
+        applied = applyPlanProgress(goal, decision, this.options.maxAutoRenewals ?? 10,
+          params => queryTaskDag(this.actions, params, this.knowledge).dag);
+      } catch (error) {
+        this.record('error', { code: 'INVALID_TASK_DAG', reason: String(error).slice(0, 600) });
+        return;
+      }
       this.record('memory', {
         reason: 'plan_progress',
         horizon: goal.horizon,
@@ -1495,6 +1511,17 @@ export class AgentLoop {
     return check;
   }
 
+  /** Direct and staged model queries share the same compact, non-factual DAG preview. */
+  private modelQuery(query: Extract<AgentDecision, { kind: 'query' }>['query']): ReturnType<ActionPort['query']> {
+    if (query.type !== 'compile_task_dag') return publicEvidence(this.actions.query(query)) as ReturnType<ActionPort['query']>;
+    try {
+      const { frontier } = queryTaskDag(this.actions, query, this.knowledge);
+      return { status: 'succeeded', data: { frontier } };
+    } catch (error) {
+      return { status: 'failed', error: String(error).slice(0, 600) };
+    }
+  }
+
   /** One model decision produces at most one query, batch or bounded stage. */
   private async executeDecision(decision: AgentDecision, epoch: number, firstStep = false) {
     this.check(epoch);
@@ -1522,7 +1549,7 @@ export class AgentLoop {
       this.record('memory',{reason:'read_evidence',records});return;
     }
     if (decision.kind==='query') {
-      const result=publicEvidence(this.actions.query(decision.query));
+      const result = this.modelQuery(decision.query);
       const entry={query:decision.query,result};
       const searchResults=decision.query.type==='find_blocks' ? (result as any)?.data?.blocks
         : decision.query.type==='observe_targets' ? (result as any)?.data?.targets : undefined;
@@ -1649,7 +1676,7 @@ export class AgentLoop {
           const ctx = this.strategyContext(goal, decision);
           const check = this.checkStrategy(goal, decision, ctx);
           if (!check.allowed) return { status: 'failed', error: check };
-          const result = publicEvidence(this.actions.query(query)) as {status:string;data?:unknown;error?:unknown};
+          const result = this.modelQuery(decision.query);
           const event = this.record('query', { query, result, stageId: stage.id, node: stage.cursor });
           if (result.status !== 'succeeded') this.forGoal(goal).guard.record(decision, event, ctx);
           return result;
@@ -1883,6 +1910,7 @@ export class AgentLoop {
   private applyAssessment(result: Assessment) {
     const goal = this.state.goal!;
     const evaluation = evaluateGoalAssessment({
+      tagRegistry: this.knowledge.tagRegistry,
       dialogueMode: this.options.persona?.dialogueMode,
       goal, events: this.state.events, result, actions: this.actions, controllerBusy: this.controller.busy,
     });

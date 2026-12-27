@@ -34,11 +34,11 @@ const MEMORY_OPS_HINT = [
 ].join('');
 
 const PLAYER_MESSAGE_GUIDE = [
-  'SIM_V3_DECISION_GUIDE trigger=player_message（顶层仅路由/对话，首步嵌入 goal）',
+  'SIM_V4_DECISION_GUIDE trigger=player_message（顶层仅路由/对话，首步嵌入 goal）',
   '允许的 5 种 kind：goal | respond | control | ask | remember。',
   '- goal {kind:"goal", mode:"new"|"amend"|"replace"|"preempt"|"queue", horizon?:"standard"|"long"|"open_ended", objective:string(保留玩家原话与合理常识下限), criteria:[{id,text,checks?:GoalCheck[],unverifiable?:true}], assumptions:string[]}。',
   '  mode 语义：new 新目标；amend 补充/修正当前目标；replace 整体替换；preempt 紧急抢占并暂停当前目标；queue 排入当前目标之后。',
-  '  criteria 至少 1 条、id 唯一（如 c1/c2），text 必须可观测；每条必须有 checks 或显式 unverifiable:true，不得两者皆空。多阶段/长程填 horizon:"long"，持续采集后勤填 "open_ended"；未指定树种用 #logs/#planks。',
+  '  criteria 至少 1 条、id 唯一（如 c1/c2），text 必须可观测；每条必须有 checks 或显式 unverifiable:true，不得两者皆空。多阶段/长程填 horizon:"long"，持续采集后勤填 "open_ended"；未指定树种用 #minecraft:logs/#minecraft:planks（兼容 #logs/#planks）；保留模组命名空间。',
   '  assumptions 只写必要的环境/资源前提，不要写行动内心独白。',
   CHECK_KINDS_HINT,
   '  goal 可加 "speech":"好，我这就来。"（1–120字）和 "firstStep":{"kind":"skill","purpose":"靠近玩家","invocation":{"id":"approach_player","params":{"player":"Alex"}}}，替换为真实玩家。常用 follow_player_for{player,durationMs}、gather_wood{count,woodType?}、collect_items{item,count}、craft_item{item,count}、run_script{code}（精确坐标挖/放用 sim.moveTo/sim.dig/sim.place，勿传多余字段）。',
@@ -57,15 +57,16 @@ const PLAYER_MESSAGE_GUIDE = [
 ].join('\n');
 
 const GOAL_STEP_GUIDE = [
-  'SIM_V3_DECISION_GUIDE trigger=goal_step（推进当前 goal；可执行/调度/验收）',
+  'SIM_V4_DECISION_GUIDE trigger=goal_step（推进当前 goal；可执行/调度/验收）',
   'skill / propose / plan_progress 可附 speech:string(1–120字)，只在真实转折搭话，不重复 report。优先遵守 goal.activeConstraints 与最新 goal.steeringNotes。',
   '常用 kind：query | read_evidence | search_memory | plan_progress | propose | skill | plan | reconcile | wait | ask | blocked | finish | control | respond | remember。普通推进不要多余 respond，勿重复已答闲聊。',
   CHECK_KINDS_HINT,
   MEMORY_OPS_HINT,
-  '- query {kind:"query", query:{type,...params}}：只读查询。可用 type：register_position{position} | observe_targets{blockNames?/entityNames?/itemNames?/entityKinds?,radius?,limit?} | snapshot{radius?} | scan_surroundings{radius?,focus?,...} | inspect_local_grid{center?,focusPoint?,radius?,...} | find_blocks{names,radius?,limit?,exposedOnly?} | inspect_block{position} | verify{condition} | observe_inventory{offset?,limit?} | operation_schema{types[1..4]} | recipes{item,table?} | crafting_options{goals,...} | container_memory{items?,limit?}。参数按 queryContracts，不猜字段；ref 约 30 秒过期，不可编造。',
+  '- query {kind:"query", query:{type,...params}}：只读查询。可用 type：register_position{position} | observe_targets{blockNames?/entityNames?/itemNames?/entityKinds?,radius?,limit?} | snapshot{radius?} | scan_surroundings{radius?,focus?,...} | inspect_local_grid{center?,focusPoint?,radius?,...} | find_blocks{names,radius?,limit?,exposedOnly?} | inspect_block{position} | verify{condition} | observe_inventory{offset?,limit?} | operation_schema{types[1..4]} | recipes{item,table?} | compile_task_dag{target,count?,maxDepth?,maxNodes?} | crafting_options{goals,...} | container_memory{items?,limit?}。参数按 queryContracts，不猜字段；ref 约 30 秒过期，不可编造。',
   '- read_evidence {kind:"read_evidence", ids:string[1..8]}：读取历史 evidence id；证据过大时减少 ids，批次超限自动返回摘要，不重复盲目查询。',
   '- search_memory {kind:"search_memory", query:string(<=160), kinds?:["landmarks"|"preferences"|"lessons"|"episodes"|"skills"], limit?}：按关键词检索长期记忆/已学技能。',
-  '- plan_progress {kind:"plan_progress", horizon?:"standard"|"long"|"open_ended", milestones?:[{id,title,dependsOn?,status?:"pending"|"active"|"done"|"blocked"|"skipped",checks?,checkpointKind?: "milestone"|"evaluate_stop"|"maintenance"|"patrol_cycle",summary?,attempts?,maxAttempts?}], notebook?:Record<string,string|null>, maxCycles?, report?}。长程任务先拆 3-8 个带 checks 的里程碑；常驻事实写 notebook。',
+  '- 配方任务示例 {"kind":"plan_progress","taskDag":{"compileFor":{"target":"iron_pickaxe","count":1}}}。compileFor 同只读查询参数。也可传完整 {rootId,nodes} 或 {patch:{upsertNodes?,markStatus?,pruneNode?}}，与 milestones 二选一，依赖不可成环。分支受阻示例 {"kind":"plan_progress","taskDag":{"patch":{"markStatus":{"id":"n3","status":"blocked","failureReason":"箱子已空"}}}}，用真实节点 id 和原因。按 dagFrontier 继续，勿自行声明成功。',
+  '- plan_progress {kind:"plan_progress", horizon?:"standard"|"long"|"open_ended", milestones?:[{id,title,dependsOn?,status?:"pending"|"active"|"done"|"blocked"|"skipped",checks?,checkpointKind?: "milestone"|"evaluate_stop"|"maintenance"|"patrol_cycle",summary?,attempts?,maxAttempts?}], notebook?:Record<string,string|null>, maxCycles?, report?}。其他长程任务先拆 3-8 个带 checks 的里程碑；常驻事实写 notebook。',
   '- propose {kind:"propose", purpose:string, operations:BasicOperation[1..4], continueStage?, requestReview?}：简单一步交互/拆放少量方块；动作参数不确定先用 query operation_schema，place 前先 equip，WINDOW_BUSY 先 close_window，CURSOR_OCCUPIED 先 clear_cursor。',
   '- skill {kind:"skill", purpose:string, invocation:{id:string, params:object}}：使用 skills 卡片（available=true，catalog 中 ! 前缀表示不可用）；params 必须符合该技能参数（最近失败技能会额外展开完整参数）。固定技能受阻或需要循环/清障/临时结构时改用 skill run_script；已沉淀高可靠技能用 run_learned_skill。不要在 invocation.id 填内置技能到 run_learned_skill。',
   '- plan {kind:"plan", plan:{purpose, entry, guards?, maxOperations<=128, maxDurationMs<=300000, nodes:[...]}}：仅复杂多阶段图式计划；节点 kind 含 value/query/act/branch/repeat/foreach/end，id 唯一且 entry 可达。',
@@ -614,7 +615,7 @@ export function packCognitiveContext<T extends Record<string, any>>(payload: T, 
     ['learnedSkills', () => undefined],
     ['goalHistory', () => undefined],
     ['goalBacklog', () => undefined],
-    ['longHorizonStatus', () => undefined],
+    ['longHorizonStatus', value => value?.dagFrontier ? { dagFrontier: value.dagFrontier } : undefined],
     ['failureScene', () => undefined],
     ['persona', (value: any) => {
       if (!value || typeof value !== 'object') return undefined;

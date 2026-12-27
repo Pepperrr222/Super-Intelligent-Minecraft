@@ -1,3 +1,4 @@
+import { resourceSpecSchema } from './modding/resource-id.js';
 import { z } from 'zod';
 
 const number = z.number().finite();
@@ -30,7 +31,13 @@ export const requirementsParamsSchema = z.object({
   maxAlternatives: number.int().min(1).max(32).default(6),
   recipeRefs: z.record(item, recipeRefSchema).optional(),
 }).strict();
+export const compileTaskDagParamsSchema = z.strictObject({
+  target: resourceSpecSchema.max(100), count: count.default(1),
+  maxDepth: z.int().min(1).max(10).default(6), maxNodes: z.int().min(4).max(80).default(40),
+});
+export type CompileTaskDagParams = z.infer<typeof compileTaskDagParamsSchema>;
 export const knowledgeQuerySchema = z.discriminatedUnion('type', [
+  compileTaskDagParamsSchema.extend({ type: z.literal('compile_task_dag') }),
   requirementsParamsSchema.omit({ recipeRefs: true }).extend({ type:z.literal('crafting_options'),
     includeDependencies:z.boolean().default(true), expandMembers:z.boolean().default(false) }).strict(),
   z.object({type:z.literal('container_memory'), items:z.array(item).max(32).default([]), limit:number.int().min(1).max(32).default(16)}).strict(),

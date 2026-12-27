@@ -1,3 +1,4 @@
+import type { RuntimeKnowledgeOptions } from './modding/runtime-knowledge.js';
 import type { Bot } from 'mineflayer';
 import { patchBotCompatibility } from './protocol-compat.js';
 import pathfinderPackage from 'mineflayer-pathfinder';
@@ -85,7 +86,7 @@ export class MinecraftActions {
     this.dimension = next;
   };
 
-  constructor(private bot: Bot, knowledgeScope = 'local') {
+  constructor(private bot: Bot, knowledgeScope: string | RuntimeKnowledgeOptions = 'local', options: RuntimeKnowledgeOptions = {}) {
     patchBotCompatibility(bot);
     if (!bot.pathfinder) bot.loadPlugin(pathfinder);
     // On Mineflayer 1.21.1, 'spawn' can fire 1-2 ticks before the first update_health packet
@@ -93,7 +94,8 @@ export class MinecraftActions {
     // already live while bot.health is still undefined; treating non-numeric health as alive
     // prevents permanent not_ready lockouts (death/end/kicked still clear alive immediately).
     this.alive = Boolean(bot.entity && (typeof bot.health !== 'number' || bot.health > 0));
-    this.observations = new Observations(bot, 32, knowledgeScope);
+    this.observations = new Observations(bot, 32, typeof knowledgeScope === 'string' ? knowledgeScope : 'local',
+      typeof knowledgeScope === 'string' ? options : knowledgeScope);
     this.navigator = new Navigator(bot, 'terrain');
     this.combat = new CombatEngine(bot, this.navigator);
     this.dimension = bot.game?.dimension;
@@ -112,6 +114,7 @@ export class MinecraftActions {
   execute(action: unknown, options?: ExecuteOptions) { return this.executor.execute(action, options); }
   stop(reason?: string) { this.executor.stop(reason); }
   get busy() { return this.executor.busy; }
+  bindKnowledge(options: RuntimeKnowledgeOptions) { return this.observations.bindKnowledge(options); }
   get inCombat(): boolean { return this.combat.active; }
   query(input: unknown) {
     if (!this.alive || this.disposed) return { status:'not_ready' };

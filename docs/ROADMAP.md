@@ -2,6 +2,14 @@
 
 这是计划，不是已完成清单。当前进度以 [PROJECT_STATUS.md](../PROJECT_STATUS.md) 为准。
 
+## SIM V4 阶段验收更新与后续计划（2026-12-27）
+
+- **已完成首轮闭环（分支 `feat/sim-v4-mod-dag-tags`，详见 [PROJECT_STATUS.md](../PROJECT_STATUS.md)）**：`sim-v4-0` 四大支柱（通用命名空间/标签注册表、多工作站标签感知配方图谱、AND/OR 任务依赖树 DAG 与前沿投影、SIM-Bridge v1 协议与农夫乐事标杆插件）已完成实现、跨 Agent 独立评审（0 P0 / 0 P1）与 671/671 全量离线测试；独立隔离 1.21.1 原版服 + 真实 DeepSeek 双套件（[probe-v4-dag-tags-live.mjs](../scripts/probe-v4-dag-tags-live.mjs) 3/3 + [probe-v35-embodied-live.mjs](../scripts/probe-v35-embodied-live.mjs) 4/4）合计 7/7 全绿（0 协议告警）。
+- **仍待推进（计划项，尚未完成）**：
+  - 真实 Java 端 Fabric / NeoForge 1.21.1 `SIM-Bridge` 桥接模组工程实现与 WebSocket 实机联调；
+  - 真实装有农夫乐事（Farmer's Delight）与机械动力（Create）的模组服实机闭环验收；
+  - 扩展更多主流模组外挂知识包（Create / AE2 / Twilight Forest）与玩家现场带教自动沉淀实机评估。
+
 ## SIM V3.5 阶段验收更新与后续计划（2026-12-27）
 
 - **已完成首轮闭环（详见 [PROJECT_STATUS.md](../PROJECT_STATUS.md)）**：`sim-v3-2` 五大支柱（共享视线射线求交、Hi Robot 三通道与执行中轻纠偏、言行同帧 `speech` + 首轮直出 `firstStep`、人设统一社交流、执行间隙微共在）已完成实现、跨 Agent 独立评审与 P1/P2 修复；625/625 离线单测全绿；独立隔离 1.21.1 原版服 + 真实 DeepSeek 双套件（[probe-v35-embodied-live.mjs](../scripts/probe-v35-embodied-live.mjs) 4/4 + [probe-v3-cognitive-live.mjs](../scripts/probe-v3-cognitive-live.mjs) 5/5）合计 9/9 全绿（0 协议告警）。

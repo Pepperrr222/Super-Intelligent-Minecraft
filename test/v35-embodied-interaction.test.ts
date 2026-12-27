@@ -325,11 +325,11 @@ for (const [preset, tone] of [['jarvis', /先生.*跟着您/], ['knight', /阁�
   });
 }
 
-test('technical replies, strict legacy JSON, protected steering and compact sim-v3-2 prompts', () => {
+test('technical replies, strict legacy JSON, protected steering and compact sim-v4-0 prompts', () => {
   assert.equal(deterministicSocialReply('inventory_query', { inventory: { oak_log: 2 } }), '背包里有：oak_log×2。');
   assert.match(formatSteeringAck('constraint','慢点',persona('knight')), /阁下/);
   const manifest = brainPromptManifest();
-  assert.equal(manifest.version, 'sim-v3-2');
+  assert.equal(manifest.version, 'sim-v4-0');
   for (const { system } of manifest.prompts) {
     assert.ok(Buffer.byteLength(system) <= 13_000);
     assert.match(system, /playerContext.lookTarget/);

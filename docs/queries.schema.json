@@ -623,6 +623,43 @@
     {
       "type": "object",
       "properties": {
+        "target": {
+          "type": "string",
+          "maxLength": 100,
+          "pattern": "^#?(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$"
+        },
+        "count": {
+          "default": 1,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2304
+        },
+        "maxDepth": {
+          "default": 6,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "maxNodes": {
+          "default": 40,
+          "type": "integer",
+          "minimum": 4,
+          "maximum": 80
+        },
+        "type": {
+          "type": "string",
+          "const": "compile_task_dag"
+        }
+      },
+      "required": [
+        "target",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
         "goals": {
           "minItems": 1,
           "maxItems": 16,

@@ -172,6 +172,14 @@ function mentionedItem(clause: string, context: SpeechContext) {
   const item = clause.replace(context.player ?? '', '').match(/(?:minecraft:)?([a-z][a-z0-9_]+)/)?.[1];
   return context.item ?? item;
 }
+function mentionedCraftTarget(clause: string, match: RegExpExecArray, context: SpeechContext) {
+  const after = clause.slice(match.index + match[0].length);
+  const afterItem = mentionedItem(after, { ...context, item: undefined });
+  if (afterItem) return afterItem;
+  const beforeAndMatch = clause.slice(0, match.index + match[0].length)
+    .replace(/(?:用|在|借助|通过|利用)[^，,。；;！!\n]{0,12}(?:工作台|熔炉|高炉|烟熏炉|切石机|箱子)/g, '');
+  return mentionedItem(beforeAndMatch, context);
+}
 function hasItemEvidence(item: string, inventory: Counts, delta: Counts, crafted: Counts): boolean {
   if (item.startsWith('_')) {
     const match = (map: Counts) => Object.entries(map).some(([k, v]) => k.endsWith(item) && v > 0);
@@ -195,7 +203,9 @@ export function verifySpeechAgainstFacts(text: string, ledger: FactLedger, conte
   function flag(kind: SpeechViolation['kind'], detail: string) {
     if (!violations.some(v => v.kind === kind)) violations.push({ kind, detail });
   }
-  for (const clause of text.split(/[，,。；;！!\n]/)) {
+  for (const sentence of text.split(/[。；;！!\n]/)) {
+    const futureSentence = /(?:接下来|马上|这就|待会|准备|打算|要去|再去|先去|现在去)/.test(sentence);
+    for (const clause of sentence.split(/[，,]/)) {
     const item = mentionedItem(clause, context);
     if (context.narration && !/(?:没|未|还差|无法|不能|不确定).{0,10}(?:完成|完工|好|交|放|跟|做|挖|砍|合成|送)/.test(clause)) {
       // A successful sub-step or unrelated inventory is never a completion receipt.
@@ -206,9 +216,14 @@ export function verifySpeechAgainstFacts(text: string, ledger: FactLedger, conte
         && !(last?.status === 'ok' && /place|build/.test(last.operation ?? '') && (!item || last.item === item))) {
         flag('false_placement', '缺少本次放置成功回执');
       }
-      if (/(?:制作|合成|做)(?:好|完|出|成功|了)|已(?:经)?.{0,12}(?:制作|合成|做了)/.test(clause)
-        && !(item ? hasItemEvidence(item, {}, {}, crafted) : Object.values(crafted).some(n => n > 0))) {
-        flag('false_craft', '缺少本次合成回执');
+      const narrationCraft = /(?:制作|合成|做)(?:好|完|出|成功|了)|已(?:经)?.{0,12}(?:制作|合成|做了)/.exec(clause);
+      if (narrationCraft
+        && !futureSentence
+        && !/(?:做好|做完|合成|制作|完成)(?:之)?后/.test(clause)) {
+        const craftItem = mentionedCraftTarget(clause, narrationCraft, context);
+        if (!(craftItem ? hasItemEvidence(craftItem, {}, {}, crafted) : Object.values(crafted).some(n => n > 0))) {
+          flag('false_craft', '缺少本次合成回执');
+        }
       }
       if (/(?:已(?:经)?|都).{0,12}(?:交付|交给|送给|送达|递给)|(?:交付|交给|送给|递给)(?:了|成功|完成)|(?:交给|递给|送给|给|交到)您(?:手里|手上|了|啦)|您(?:已(?:经)?|刚刚)?(?:收到|拿到|捡到)(?:了|啦)/.test(clause)
         && !confirmedDeliveries.some(d => d.player === context.player && (!item || d.item === item))) {
@@ -232,9 +247,11 @@ export function verifySpeechAgainstFacts(text: string, ledger: FactLedger, conte
         flag('false_placement', '最近施工失败，缺少对应方块确认或背包减少证据');
       }
     }
-    if (/(?:做|制作|合成|造)(?:好|完|出|成功)了?|已(?:经)?.{0,10}(?:合成了?|制作了?|做好|做了)/.test(clause)
+    const craftMatch = /(?:做|制作|合成|造)(?:好|完|出|成功)了?|已(?:经)?.{0,10}(?:合成了?|制作了?|做好|做了)/.exec(clause);
+    if (craftMatch
       && !/建造|打造计划|准备|打算|马上|待会|做完后|做好后|(?:房子|小屋|木屋|屋子|庇护所|墙|桥|塔|蓝图|建筑).{0,4}造好/.test(clause)) {
-      if (item ? !hasItemEvidence(item, inventory, delta, crafted) : !hasAnyCraftOrSuccess) {
+      const craftItem = mentionedCraftTarget(clause, craftMatch, context);
+      if (craftItem ? !hasItemEvidence(craftItem, inventory, delta, crafted) : !hasAnyCraftOrSuccess) {
         flag('false_craft', '背包与制作回执都不能证明已做好该物品');
       }
     }
@@ -248,6 +265,7 @@ export function verifySpeechAgainstFacts(text: string, ledger: FactLedger, conte
       } else if (!confirmedDeliveries.some(matchesDelivery)) {
         flag('false_delivery', '没有交付或对方已拾取的证据');
       }
+    }
     }
   }
   return violations.length ? { ok: false, violations, correctionHint: violations.map(v => v.detail).join('。') } : { ok: true };

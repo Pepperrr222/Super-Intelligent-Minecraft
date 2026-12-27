@@ -1,5 +1,10 @@
 /** Query output paths are part of the model API, alongside the input schemas. */
 export const QUERY_CONTRACTS = {
+  compile_task_dag: {
+    input: 'target 物品或 #标签，count 默认 1，maxDepth 默认 6，maxNodes 默认 40。',
+    output: 'data.dag 与 data.frontier 是只读计划。模型仅看 frontier。箱子记忆须复查，计划不证明物品已获得。',
+    example: { type: 'compile_task_dag', target: 'iron_pickaxe' },
+  },
   register_position: {
     input: '整数方块坐标；用于把坐标目标登记为可导航 ref。不是移动动作。',
     output: 'data.target.ref 是下一步 navigate 的 targetRef；坐标返回在 data.target.position。ref 有有效期，不能编造或长期复用。',

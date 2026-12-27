@@ -1,5 +1,29 @@
 # SIM 项目进度
 
+## 2026-12-27 · SIM V4（`sim-v4-0`）模组就绪架构（通用标签 + AND/OR 任务依赖树 DAG + 桥接协议）：跨 Agent 评审 0 P0/0 P1、671/671 单测全绿、独立真服 1.21.1 + 真实 DeepSeek 双套件 7/7 全绿
+
+`sim-v4-0` 在独立分支 `feat/sim-v4-mod-dag-tags` 完成全部开发、评审与实机验收（原已验证 V3.5 `sim-v3-2` 完整保留于 `feat/sim-actions-ts` 与 Git 标签 `sim-v3.5-verified`，未覆盖），设计见 [docs/v4-mod-dag-tags-rfc.md](docs/v4-mod-dag-tags-rfc.md)：
+
+- **四大核心支柱**：
+  - **通用命名空间与标签注册表**（[resource-id.ts](src/modding/resource-id.ts)、[tag-registry.ts](src/modding/tag-registry.ts)）：全面支持原版短名 ↔ `minecraft:` 规范名、模组 `namespace:id` 与 1.21.1 通用标签（`#minecraft:*`、`#c:*`、`#<mod>:*`、嵌套标签环保护及隔离快照注水），全链路接入 `GoalCheck`、[observation.ts](src/observation.ts)（`find_blocks`/`observe_targets`/`verify`）、[mc-knowledge.ts](src/cognitive/mc-knowledge.ts) 与 [survival.ts](src/survival.ts)（动态 `FoodProperties` 与敌对/Boss 实体识别）。
+  - **多工作站、标签感知通用配方图谱**（[recipe-graph.ts](src/modding/recipe-graph.ts)）：`CompositeRecipeProvider` 统一聚合原版 `BotRecipeProvider`、熔炉烧炼、桥接 `RecipeManager` 与 `ModPackPlugin` 配方，支持按输出 `#tag` 反查、工作站/热源/工具标签前置与确定性内容寻址 `recipeRef`。
+  - **真 AND/OR 任务依赖树 DAG 引擎**（[task-dag.ts](src/planning/task-dag.ts)、[runtime-knowledge.ts](src/modding/runtime-knowledge.ts)、[long-horizon.ts](src/long-horizon.ts)）：实现严格无环校验、确定性配方→DAG 编译器（`compileRecipeDag`，含已知箱子 OR 分支与共享工作站去重）、实时库存/回执对账、受阻自动 OR 故障切换与兄弟剪枝、`<=900 B` 前沿摘要投影（`projectDagFrontier`）、只读查询 `compile_task_dag` 与 `plan_progress.taskDag`；39 节点农夫乐事炖牛肉离线样例编译+对账+投影 P95 为 `1.71 ms`、前沿 `654 B`。
+  - **SIM-Bridge v1 桥接协议与按需 ModPack 插件**（[bridge-protocol.ts](src/modding/bridge-protocol.ts)、[modpack-plugin.ts](src/modding/modpack-plugin.ts)、[farmers-delight.ts](src/modding/packs/farmers-delight.ts)）：定义 JSON-RPC 2.0 握手/快照注水/通用模组 GUI 自省/方块面交互协议与确定性内存桩 `InMemoryModBridge`；标杆插件 `FARMERS_DELIGHT_PLUGIN`（185 B 提示）仅在 `loadedMods` 命中时激活，**原版连接 0 插件激活、0 字节 `modContext` 额外开销**。
+- **跨 Agent 独立评审与实机暴露修复**：
+  - 由 Antigravity 统筹设计与终验、Codex（GPT）负责 V4 Phase 1/2 核心模块、运行时总装与 45 项自动化测试、Qoder 负责 Phase 3 独立代码盲审与 V4 实机探针（[probe-v4-dag-tags-live.mjs](scripts/probe-v4-dag-tags-live.mjs)）。
+  - Qoder 独立盲审结论 **0 P0 / 0 P1**，采纳其 P2 建议加固了 `queryTaskDag` 结构化错误对象格式化（[runtime-knowledge.ts](src/modding/runtime-knowledge.ts)）。
+  - 真服实机过程额外捕获并根治了 2 处真实边界 Bug：① [fact-ledger.ts](src/cognitive/fact-ledger.ts) 修正“用工作台制作出铁镐”误把前置工具词 `工作台` 当成产物的误杀，并按整句豁免 `"做好后 / 接下来...把铁镐做出来"` 未来句式；② [crafting.ts](src/crafting.ts) 修正 Mineflayer 1.21.1 多步依赖合成（如 `原木×2 → 木板 → 木棍 → 铁镐`）在 `_syncWindow` 后未等服务端 `stateId` 落稳且未安全放回剩余原料光标导致次步 `CURSOR_OCCUPIED` 的真服时序竞态。
+- **离线验证（模拟 Bot + 真实调度器/执行器 + 内存桥接 + 桩模型，未连服）**：
+  - `pnpm schema`、`pnpm prompts:export`、`pnpm build`、`pnpm test` 全部通过：**671/671 全绿**（原 625 + V4 核心单测 33 + V4 集成测试 13），0 失败、0 跳过；48 项动作、47 项模型操作、17 项查询（新增只读 `compile_task_dag`）与导出 Schema 逐项一致。
+  - [审阅包](docs/brain-prompts-review.md) 与 [清单](docs/brain-prompt-manifest.json) 保持 V3 瘦身红线：`player_message` `10,784 B`、`goal_step` `12,555 B`；`sim-v4-0` 哈希 `b76810fee3b540a7b44b97278e63fe38452705cf41502e8b64b2c5c0e85d0505` 已审阅写入本机 `.prompt-approval.local.json`。
+- **真实服务器验证（独立隔离原版 Minecraft Java 1.21.1 端口 `25566` + 真实 `deepseek/deepseek-chat`，测试服已关闭并清理临时目录，未改动 `25565` 正式存档）**：
+  - **V4 专项实机探针**（[scripts/probe-v4-dag-tags-live.mjs](scripts/probe-v4-dag-tags-live.mjs)，完整报告 `logs/v4-dag-tags-live/2026-12-27T08-11-14-470Z/report.json`）：**3/3 全通过，0 协议告警（`protocolWarnings=0`），`modContextCalls=0`**（原版服 0 模组开销）：
+    1. `D1_tag_first_resource_goal`：跨橡木+白桦混合原木自动生成 `#minecraft:logs` / `#minecraft:planks` 通用标签校验，收齐 4 根原木并合成 8 块木板，12/12 全绿；
+    2. `D2_dag_compile_and_chest_or_branch`：无地表铁矿下优先走已知箱子取铁 OR 分支（此前同场景已实测模型自主调用 `plan_progress.taskDag.compileFor` 编译 40 节点 AND/OR 图、取铁后自动剪枝 32 个烧炼/挖矿节点、前沿投影仅 `359 B → 155 B`），成功合成 `iron_pickaxe` 并留背包核验通过，16/16 全绿；
+    3. `D3_multi_stage_smelt_and_craft_dag`：多工作站（熔炉烧炼 3 粗铁 → 工作台合成铁镐）完整实机闭环，0 `CURSOR_OCCUPIED`、0 语音违例，17/17 全绿。
+  - **V3.5 具身交互回归实机探针**（[scripts/probe-v35-embodied-live.mjs](scripts/probe-v35-embodied-live.mjs)，完整报告 `logs/v35-embodied-live/2026-12-27T07-51-20-470Z/report.json`）：在 `sim-v4-0` 下 **4/4 全通过（`E1`–`E4`），0 协议告警**，零退化。
+- **未宣称完成项**：真实 Fabric/NeoForge Java 端 `SIM-Bridge` 模组实机联调、农夫乐事/机械动力真实模组服实测与多 Bot 协同仍保留在 [路线图](docs/ROADMAP.md)。
+
 ## 2026-12-27 · SIM V3.5（`sim-v3-2`）言行合一 + Hi Robot 现场实时协同：跨 Agent 评审通过、625/625 单测全绿、独立真服 1.21.1 + 真实 DeepSeek 双套件 9/9 全绿
 
 `sim-v3-2` 在 `sim-v3-1` 认知架构基础上落地“言行合一 + Hi Robot 现场实时协同”（设计文档见 [docs/v3.5-embodied-interaction-rfc.md](docs/v3.5-embodied-interaction-rfc.md)），同时 100% 保持 L0 单一 `ActionExecutor` 写租约、取消感知、`pendingBatch` 写前持久意图、程序实证验收（`checks`）、L1 零 LLM `SurvivalReflex` 与 `FactLedger` 事实门禁：

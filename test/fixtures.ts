@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
+import type { RuntimeKnowledgeOptions } from '../src/modding/runtime-knowledge.js';
 import { MinecraftActions } from '../src/actions.js';
 import type { Item } from '../src/observation.js';
 const require = createRequire(import.meta.url);
@@ -12,7 +13,7 @@ export const tick = () => new Promise<void>(r=>setImmediate(r));
 export function makeItem(name: string, count = 1, slot = 9): Item {
   const item = new ItemClass(registry.itemsByName[name].id,count); item.slot=slot; return item;
 }
-export function fixture(version = '1.21.6'): {bot:any; actions:MinecraftActions; slots:Array<Item|null>; window(type:string,start?:number):any} {
+export function fixture(version = '1.21.6', knowledge: RuntimeKnowledgeOptions = {}): {bot:any; actions:MinecraftActions; slots:Array<Item|null>; window(type:string,start?:number):any} {
   const slots: Array<Item | null> = Array(46).fill(null);
   const bot: any = Object.assign(new EventEmitter(), {
     registry:version==='1.21.6' ? registry : native('prismarine-registry')(version),version,health:20,food:20,experience:{level:35},oxygenLevel:20,
@@ -24,7 +25,7 @@ export function fixture(version = '1.21.6'): {bot:any; actions:MinecraftActions;
     findBlocks:()=>[],supportFeature:()=>true,chat:()=>{},
     closeWindow:async(w:any)=>w.close()
   });
-  const actions = new MinecraftActions(bot as Bot);
+  const actions = new MinecraftActions(bot as Bot, knowledge);
   function window(type: string, start = 3) {
     const w: any = Object.assign(new EventEmitter(), {type,inventoryStart:start,inventoryEnd:start+36,
       slots:Array(start+36).fill(null),closed:0});

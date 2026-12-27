@@ -1,3 +1,7 @@
+import { planFromObservation, runtimeKnowledge, type RuntimeKnowledgeOptions, type RuntimeKnowledge } from './modding/runtime-knowledge.js';
+import { DEFAULT_TAG_REGISTRY } from './modding/tag-registry.js';
+import { isTagSpec, isValidResourceOrTagSpec, shortResourceId } from './modding/resource-id.js';
+import { matchesBlockSpec, matchesItemSpec } from './goal-verification.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Bot } from 'mineflayer';
 import { Vec3 } from 'vec3';
@@ -297,11 +301,13 @@ export function computePlayerLookTarget(bot: Bot, player: Bot['entity'], maxDist
   }
 }
 
-export function isHostileEntity(entity: { type?: string; name?: string; isValid?: boolean; position?: { x: number; y: number; z: number } } | null | undefined): boolean {
+export function isHostileEntity(entity: { type?: string; name?: string; isValid?: boolean; position?: { x: number; y: number; z: number } } | null | undefined, tags = DEFAULT_TAG_REGISTRY): boolean {
   if (!entity || entity.isValid === false || !entity.position) return false;
   if (entity.type === 'player' || entity.type === 'object' || entity.type === 'orb') return false;
   if (entity.type === 'hostile') return true;
-  return typeof entity.name === 'string' && HOSTILE_MOB_NAMES.has(entity.name);
+  return typeof entity.name === 'string' && (HOSTILE_MOB_NAMES.has(entity.name)
+    || (isValidResourceOrTagSpec(entity.name) && !isTagSpec(entity.name)
+      && (tags.isHostileEntity(entity.name) || tags.isBossEntity(entity.name))));
 }
 
 const LAVA_OR_FIRE_BLOCKS = new Set(['lava', 'flowing_lava', 'fire', 'soul_fire']);
@@ -515,7 +521,7 @@ export function computeNearestSafeWater(bot: Bot, radius = 10): NearestWaterTarg
  * >=2-block cliffs, walls, unloaded chunks, and hazardous blocks. Returns null when
  * no threat/hazard/low-health trigger applies or when every heading is unsafe.
  */
-export function computeSafeEscape(bot: Bot): SafeEscapeSuggestion | null {
+export function computeSafeEscape(bot: Bot, tags = DEFAULT_TAG_REGISTRY): SafeEscapeSuggestion | null {
   const entity = bot.entity as (typeof bot.entity & { isInWater?: boolean; isInLava?: boolean }) | undefined;
   const pos = entity?.position;
   if (!pos || typeof bot.blockAt !== 'function') return null;
@@ -538,7 +544,7 @@ export function computeSafeEscape(bot: Bot): SafeEscapeSuggestion | null {
   const trapped = ['powder_snow', 'sweet_berry_bush', 'wither_rose', 'cactus'].includes(feetNow?.name ?? '')
     || isSuffocatingHeadBlock(headNow?.name);
   const hostiles = Object.values(bot.entities ?? {})
-    .filter(e => e !== bot.entity && isHostileEntity(e))
+    .filter(e => e !== bot.entity && isHostileEntity(e, tags))
     .map(e => {
       const dx = e.position.x - pos.x;
       const dy = e.position.y - pos.y;
@@ -683,7 +689,7 @@ export function computeSafeEscape(bot: Bot): SafeEscapeSuggestion | null {
  * Summarize nearby hostile threats for bounded self-defense vs flee arbitration.
  * Nearby counts exclude distant ranged attackers and projectiles.
  */
-export function computeCombatThreat(bot: Bot, targets: TargetRegistry): CombatThreatInfo | null {
+export function computeCombatThreat(bot: Bot, targets: TargetRegistry, tags = DEFAULT_TAG_REGISTRY): CombatThreatInfo | null {
   const pos = bot.entity?.position;
   if (!pos) return null;
   const eyeHeight = typeof bot.entity?.height === 'number' && Number.isFinite(bot.entity.height) && bot.entity.height > 0
@@ -712,7 +718,7 @@ export function computeCombatThreat(bot: Bot, targets: TargetRegistry): CombatTh
   }
 
   const allHostiles = entities
-    .filter(isHostileEntity)
+    .filter(e => isHostileEntity(e, tags))
     .map(e => {
       const dist = pos.distanceTo(e.position);
       const eyeDist = eye.distanceTo(e.position);
@@ -727,7 +733,7 @@ export function computeCombatThreat(bot: Bot, targets: TargetRegistry): CombatTh
 
   let rangedThreat: CombatThreatInfo['rangedThreat'] = null;
   const rangedCandidate = allHostiles.find(
-    h => typeof h.entity.name === 'string' && RANGED_THREAT_MOBS.has(h.entity.name) && h.dist > 3.0,
+    h => typeof h.entity.name === 'string' && (RANGED_THREAT_MOBS.has(h.entity.name) || tags.getEntityMeta(h.entity.name)?.ranged) && h.dist > 3.0,
   );
   if (rangedCandidate) {
     try {
@@ -740,10 +746,11 @@ export function computeCombatThreat(bot: Bot, targets: TargetRegistry): CombatTh
 
   if (!hostiles.length && !rangedThreat && !incomingProjectile) return null;
 
-  const hasExplosiveOrBoss = hostiles.some(h => typeof h.entity.name === 'string' && EXPLOSIVE_OR_BOSS_MOBS.has(h.entity.name));
+  const dangerous = (name: string) => EXPLOSIVE_OR_BOSS_MOBS.has(name) || tags.isBossEntity(name);
+  const hasExplosiveOrBoss = hostiles.some(h => typeof h.entity.name === 'string' && dangerous(h.entity.name));
   const creeperClose = hostiles.some(h => h.entity.name === 'creeper' && h.dist <= 5);
   const bossClose = hostiles.some(({ entity: { name }, dist }) =>
-    !!name && name !== 'creeper' && EXPLOSIVE_OR_BOSS_MOBS.has(name)
+    !!name && name !== 'creeper' && dangerous(name)
     && dist <= (name === 'ghast' || name === 'blaze' ? 5 : 7));
   const swarmClose = hostiles.length >= 3 && hostiles.some(h => h.dist <= 4.5);
 
@@ -755,7 +762,7 @@ export function computeCombatThreat(bot: Bot, targets: TargetRegistry): CombatTh
     // Melee candidates are sorted by eye distance. Protection uses distance from the bot.
     for (const { entity, dist } of [...hostiles].sort((a, b) => a.dist - b.dist)) {
       const name = entity.name ?? '';
-      if (!ENGAGE_DEFENSE_MOBS.has(name) || EXPLOSIVE_OR_BOSS_MOBS.has(name)) continue;
+      if (!ENGAGE_DEFENSE_MOBS.has(name) || dangerous(name)) continue;
       const player = players.find(p => p.position.distanceTo(entity.position) <= 3.8);
       if (!player) continue;
       try {
@@ -841,15 +848,18 @@ for (const ore of ['coal', 'iron', 'copper', 'gold', 'redstone', 'emerald', 'lap
   blockTags.set('#' + ore + '_ores', [ore + '_ore', 'deepslate_' + ore + '_ore', ...(ore === 'gold' ? ['nether_gold_ore'] : [])]);
 }
 
-function expandBlockNames(names: string[], registry: Bot['registry']) {
+function expandBlockNames(names: string[], registry: Bot['registry'], tags = DEFAULT_TAG_REGISTRY) {
   const expanded = new Set<string>();
   const unknown: string[] = [];
   const exists = (name: string) => Object.hasOwn(registry.blocksByName, name) && !!registry.blocksByName[name];
   for (const name of names) {
-    const group = blockTags.get(name);
-    if (group) {
-      for (const member of group) if (exists(member)) expanded.add(member);
-    } else if (!name.startsWith('#') && exists(name)) expanded.add(name);
+    if (!isValidResourceOrTagSpec(name)) { unknown.push(name); continue; }
+    if (isTagSpec(name)) {
+      const members = tags.expandSpec('block', name);
+      const legacy = blockTags.get('#' + shortResourceId(name.slice(1)));
+      if (!members.length && !legacy) unknown.push(name);
+      for (const member of [...members, ...legacy ?? []]) if (exists(member)) expanded.add(member);
+    } else if (exists(shortResourceId(name))) expanded.add(shortResourceId(name));
     else unknown.push(name);
   }
   return { names: [...expanded], unknown };
@@ -871,8 +881,19 @@ export class Observations {
   private surroundingsCache?: { key: string; at: number; data: SurroundingsSummary | null };
   private lastContainerScan?: { at: number; x: number; y: number; z: number };
   private onTick = () => { this.tick++; };
-  constructor(private bot: Bot, readonly radius = 32, scope = 'local') {
+  private connection: RuntimeKnowledge;
+  get knowledge(): RuntimeKnowledge { return this.connection; }
+
+  // Configuration is bound synchronously at loop construction, before scheduling.
+  bindKnowledge(options: RuntimeKnowledgeOptions): RuntimeKnowledge {
+    if (options.tagRegistry || options.recipeProvider || options.loadedMods || options.modPackRegistry) {
+      this.connection = runtimeKnowledge(options, typeof this.bot.recipesAll === 'function' ? this.recipes : undefined);
+    }
+    return this.connection;
+  }
+  constructor(private bot: Bot, readonly radius = 32, scope = 'local', options: RuntimeKnowledgeOptions = {}) {
     this.recipes = new BotRecipeProvider(bot); this.containers = new ContainerMemory(bot, scope);
+    this.connection = runtimeKnowledge(options, typeof bot.recipesAll === 'function' ? this.recipes : undefined);
     this.targets = new TargetRegistry(bot); this.operationReferences = new OperationReferences(bot, itemFingerprint);
     bot.on('physicsTick', this.onTick);
     bot.on('blockUpdate', this.onBlockUpdate);
@@ -1012,8 +1033,8 @@ export class Observations {
     const nearestWater = (onFire === true || inLava === true || Boolean(feetBlock && LAVA_OR_FIRE_BLOCKS.has(feetBlock)))
       ? computeNearestSafeWater(b) : null;
     const safeRetreatDirections = computeSafeRetreatDirections(b);
-    const safeEscape = computeSafeEscape(b);
-    const combatThreat = computeCombatThreat(b, this.targets);
+    const safeEscape = computeSafeEscape(b, this.knowledge.tagRegistry);
+    const combatThreat = computeCombatThreat(b, this.targets, this.knowledge.tagRegistry);
     if (radius >= 12 && b.entity?.position) {
       const now = Date.now();
       const pos = b.entity.position;
@@ -1052,7 +1073,9 @@ export class Observations {
       vehicle:b.vehicle ? { id:b.vehicle.id, name:b.vehicle.name } : null,
       inventory:inventory.map(({item,slot}) => {
         const food = this.bot.registry.foodsByName?.[item.name];
-        return { ...itemDetails(item, this.bot.registry), slot, fingerprint:itemFingerprint(item), ...inventoryFlags(item.name, this.bot.registry), ...(food ? { food:true, foodPoints:food.foodPoints } : {}) };
+        const meta = isValidResourceOrTagSpec(item.name) && !isTagSpec(item.name)
+          ? this.knowledge.tagRegistry.getFoodProperty(item.name) : undefined;
+        return { ...itemDetails(item, this.bot.registry), slot, fingerprint:itemFingerprint(item), ...inventoryFlags(item.name, this.bot.registry), ...(food || meta ? { food:true, foodPoints:food?.foodPoints ?? meta?.nutrition } : {}) };
       }),
       heldItem: itemDetails(b.heldItem, this.bot.registry),
       equipment: [5,6,7,8,45].map(slot => ({ slot, item:itemDetails(b.inventory?.slots[slot], this.bot.registry) })),
@@ -1094,13 +1117,13 @@ export class Observations {
     switch (condition.kind) {
       case 'inventory_at_least': {
         const w = b.currentWindow, items = w ? w.slots.slice(w.inventoryStart,w.inventoryEnd) : b.inventory.items();
-        const observed = items.filter(i => i?.name===condition.item).reduce((n,i)=>n+(i?.count ?? 0),0);
+        const observed = items.filter(i => i && matchesItemSpec(i.name, condition.item, this.knowledge.tagRegistry)).reduce((n,i)=>n+(i?.count ?? 0),0);
         return { value:observed>=condition.count, evidence:'client_inventory_count', observed };
       }
       case 'block_is': {
         const block = this.inspectBlock(condition.position);
         if (!block.known) return unknown(block.reason);
-        if (block.name !== condition.name) return { value:false, evidence:'client_block', observed:block };
+        if (!matchesBlockSpec(block.name, condition.name, this.knowledge.tagRegistry)) return { value:false, evidence:'client_block', observed:block };
         for (const [key,value] of Object.entries(condition.properties ?? {})) {
           if (!block.properties || !(key in block.properties)) return unknown('UNDECODED_PROPERTY');
           if (block.properties[key] !== value) return { value:false, evidence:'client_block_property', observed:block };
@@ -1123,6 +1146,20 @@ export class Observations {
     if (!this.bot.entity) return { status:'not_ready' };
     const q = parsed.data, b = this.bot;
     switch (q.type) {
+      case 'compile_task_dag': {
+        const names = this.knowledge.recipeProvider.stationBlocks().filter(n => Object.hasOwn(b.registry.blocksByName, n));
+        const stations = new Set<string>();
+        if (names.length && typeof b.findBlocks === 'function') {
+          const positions = b.findBlocks({ matching: names.map(n => b.registry.blocksByName[n].id), maxDistance: 8, count: 64 });
+          for (const p of positions) {
+            const block = b.blockAt(p);
+            if (block && this.inRange(p, 8) && names.includes(block.name)) stations.add(block.name);
+          }
+        }
+        const data = planFromObservation(q, this.knowledge, planningInventory(b), b.game?.dimension,
+          this.containers.query([], 32).containers, [...stations]);
+        return { status: 'succeeded', data };
+      }
       case 'container_memory': return {status:'succeeded',data:this.containers.query(q.items,q.limit)};
       case 'crafting_options': {
         const raw = this.snapshot().inventory;
@@ -1139,9 +1176,15 @@ export class Observations {
       case 'observe_inventory': return { status: 'succeeded', data: this.operationReferences.observe(q.offset, q.limit) };
       case 'operation_schema': return { status: 'succeeded', data: { schemas: operationSchemas(q.types) } };
       case 'observe_targets': {
-        const { names: blockNames, unknown } = expandBlockNames([...q.names, ...q.blockNames], b.registry);
+        const { names: blockNames, unknown } = expandBlockNames([...q.names, ...q.blockNames], b.registry, this.knowledge.tagRegistry);
         if (unknown.length) throw new ActionError('UNKNOWN_BLOCK', '未知方块: ' + unknown.join(', '));
-        return { status: 'succeeded', data: this.targets.observe({ ...q, names: [], blockNames }) };
+        const expand = (domain: 'entity' | 'item', inputs: string[]) => [...new Set(inputs.flatMap(name =>
+          isValidResourceOrTagSpec(name) ? this.knowledge.tagRegistry.expandSpec(domain, name) : [name]))];
+        const entityNames = expand('entity', q.entityNames), itemNames = expand('item', q.itemNames);
+        // Empty expansions must never broaden a restrictive filter to all entities.
+        const empty = (q.entityNames.length && !entityNames.length) || (q.itemNames.length && !itemNames.length);
+        return { status: 'succeeded', data: this.targets.observe({ ...q, names: [], blockNames,
+          entityNames, itemNames, ...(empty ? { entities: false, entityNames: [], itemNames: [], entityKinds: [] } : {}) }) };
       }
       case 'recipe_lookup': {
         const provider = this.recipes;
@@ -1194,7 +1237,7 @@ export class Observations {
       case 'inspect_block': return { status:'succeeded', data:this.inspectBlock(q.position) };
       case 'verify': return { status:'succeeded', data:this.verify(q.condition) };
       case 'find_blocks': {
-        const { names, unknown } = expandBlockNames(q.names, b.registry);
+        const { names, unknown } = expandBlockNames(q.names, b.registry, this.knowledge.tagRegistry);
         if (unknown.length) return { status:'invalid', error:'UNKNOWN_BLOCK: ' + unknown.join(', ') };
         if (!names.length) return { status:'succeeded', data:{ scope:'loaded_client_chunks', completeWorldSearch:false, blocks:[] } };
         const exposedAir = new Set(['air', 'cave_air', 'void_air', 'short_grass', 'tall_grass', 'grass', 'snow', 'fern']);

@@ -1,3 +1,4 @@
+import { taskDagSchema } from './planning/task-dag.js';
 import { z } from 'zod';
 import { basicOperationSchema, querySchema } from './schema.js';
 import { resourceMemorySchema } from './resource-memory.js';
@@ -137,6 +138,7 @@ export const goalSchema = z.object({
   stage:stageStateSchema.optional(),
   horizon: goalHorizonSchema.optional(),
   milestones: z.array(milestoneSchema).max(16).optional(),
+  taskDag: taskDagSchema.optional(),
   notebook: goalNotebookSchema.optional(),
   longHorizon: longHorizonMetaSchema.optional(),
 }).strict();

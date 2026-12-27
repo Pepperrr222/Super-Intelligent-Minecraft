@@ -121,9 +121,9 @@ export class TargetRegistry {
     }
     if (query.entities || query.entityNames.length || query.itemNames.length || query.entityKinds.length) for (const entity of Object.values(b.entities).filter(entity => entity !== b.entity
       && entity.isValid !== false && this.inRange(entity.position, query.radius))
-      .filter(entity => (!query.entityNames.length || query.entityNames.includes(entity.username ?? entity.name ?? ''))
+      .filter(entity => (!query.entityNames.length || query.entityNames.includes(entity.username ?? entity.name?.replace(/^minecraft:/u, '') ?? ''))
         && (!query.entityKinds.length || query.entityKinds.includes(entityKind(entity)))
-        && (!query.itemNames.length || query.itemNames.includes(droppedItem(entity)?.name ?? '')))
+        && (!query.itemNames.length || query.itemNames.includes(droppedItem(entity)?.name?.replace(/^minecraft:/u, '') ?? '')))
       .sort((a, c) => a.position.distanceTo(b.entity.position) - c.position.distanceTo(b.entity.position))) {
       if (targets.length >= query.limit) break;
       targets.push(this.observeEntity(entity));

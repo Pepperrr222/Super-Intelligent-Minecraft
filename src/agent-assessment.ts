@@ -1,5 +1,6 @@
 import type { AgentEvent, AgentGoal, Assessment } from './agent-contract.js';
 import type { ActionPort, TaskSnapshot } from './task.js';
+import type { TagRegistry } from './modding/tag-registry.js';
 import { verifyGoalCheck } from './goal-verification.js';
 import { collectionFromTask, mergeCollectionTotals } from './collection-ledger.js';
 import { goalReceiptsFromEvents } from './goal-receipts.js';
@@ -95,7 +96,7 @@ export type AssessmentEvaluation =
   };
 
 const NON_FACTUAL_QUERIES = new Set([
-  'recipe_lookup', 'recipe_evaluate', 'requirements_expand', 'operation_schema', 'crafting_options', 'container_memory',
+  'compile_task_dag', 'recipe_lookup', 'recipe_evaluate', 'requirements_expand', 'operation_schema', 'crafting_options', 'container_memory',
 ]);
 
 const REPORTING_CLAUSE_RE = /(?:告诉|汇报|告知|回话|回复|反馈|通知|转告|报(?:一下|个?数|坐标|位置|进度|结果|给)|说明(?:用了|剩余|结果|情况|数量|一下|材料)|回我|喊我|叫我)/u;
@@ -122,6 +123,7 @@ export function evaluateGoalAssessment(input: {
   result: Assessment;
   actions: Pick<ActionPort, 'query'>;
   controllerBusy: boolean;
+  tagRegistry?: TagRegistry;
   dialogueMode?: 'natural' | 'technical';
 }): AssessmentEvaluation {
   const { goal, events, result, actions, controllerBusy } = input;
@@ -154,7 +156,7 @@ export function evaluateGoalAssessment(input: {
   const receipts = goalReceiptsFromEvents(events, goal.id);
   const verification = protocolAccepted ? goal.criteria.map(criterion => ({
     criterionId: criterion.id,
-    checks: (criterion.checks ?? []).map(check => ({ check, ...verifyGoalCheck(check, actions, collected, receipts) })),
+    checks: (criterion.checks ?? []).map(check => ({ check, ...verifyGoalCheck(check, actions, collected, receipts, input.tagRegistry) })),
   })) : [];
   const checkableCriteria = verification.filter(entry => entry.checks.length > 0);
   const allProgrammaticChecksPassed = protocolAccepted

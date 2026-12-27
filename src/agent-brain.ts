@@ -31,7 +31,7 @@ export function brainPromptManifest() {
     social: { systemTemplate: SYSTEM_TEMPLATE, suffix: 'personaText(persona)', maxTokens: 160, temperature: 0.5, maxSystemBytes: SOCIAL_SYSTEM_MAX_BYTES, maxUserBytes: SOCIAL_USER_MAX_BYTES },
     normal: 'JSON.stringify(packCognitiveContext(payload, maxContextBytes))',
     correction: '{"input": <compressed original payload>, "correction": <schema error, max 1800 chars>}',
-    fields: ['promptVersion', 'factLedger', 'affordances', 'failureDigest', 'bannedStrategies', 'worldBrief', 'playerContext', 'goal', 'activeAction', 'longHorizonStatus', 'goalBacklog', 'goalHistory', 'persona', 'companionMemory', 'learnedSkills', 'survivalAlert', 'pendingRequest', 'recent', 'craftingKnowledge', 'containerMemory',
+    fields: ['promptVersion', 'factLedger', 'affordances', 'failureDigest', 'bannedStrategies', 'worldBrief', 'playerContext', 'goal', 'activeAction', 'longHorizonStatus', 'modContext', 'goalBacklog', 'goalHistory', 'persona', 'companionMemory', 'learnedSkills', 'survivalAlert', 'pendingRequest', 'recent', 'craftingKnowledge', 'containerMemory',
       'evidence', 'evidenceIndex', 'lastEvents', 'lastTool', 'lastFailure', 'failureScene', 'catalog', 'skills', 'expandedSkillParams', 'queryContracts', 'freshEvidenceId'],
     triggers: {player_message: ['message'], goal_step: ['goal']},
     queryContracts: QUERY_CONTRACTS,
