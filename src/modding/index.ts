@@ -10,3 +10,4 @@ export * from './ws-bridge-transport.js';
 export * from './skills/farmers-delight-params.js';
 export * from './skills/farmers-delight-skills.js';
 export * from './neoforge-handshake.js';
+export * from './hydrate-mineflayer.js';

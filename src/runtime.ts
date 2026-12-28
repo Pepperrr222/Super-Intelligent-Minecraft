@@ -1,5 +1,6 @@
 import { ModBridgeClient } from './modding/bridge-protocol.js';
 import { WebSocketModBridgeTransport } from './modding/ws-bridge-transport.js';
+import { hydrateMineflayerRegistry } from './modding/hydrate-mineflayer.js';
 import { registerFarmersDelightSkills } from './modding/skills/farmers-delight-skills.js';
 import type { SkillRegistry } from './skill-runtime.js';
 import type { RuntimeKnowledgeOptions } from './modding/runtime-knowledge.js';
@@ -279,8 +280,12 @@ export class CompanionRuntime {
     // Update the same objects held by Observations, AgentLoop and SurvivalReflex.
     for (const plugin of active) knowledge.tagRegistry.hydrateFromSnapshot(plugin, true);
     knowledge.tagRegistry.hydrateFromSnapshot(snapshot);
+    const hydrated = hydrateMineflayerRegistry(bot, snapshot);
     knowledge.recipeProvider.addRecipes([...snapshot.recipes, ...active.flatMap(p => p.recipes)]);
     knowledge.loadedMods = loadedMods;
+    if (hydrated.addedItems > 0 || hydrated.addedBlocks > 0 || hydrated.rehydratedSlots > 0) {
+      this.diagnostics.emit('runtime', 'ok', '已注入模组物品与方块注册表', hydrated);
+    }
     registerFarmersDelightSkills(registry, {
       ...knowledge, modBridge: bridge,
       currentPotWindowId: () => bot.currentWindow?.type === 'farmersdelight:cooking_pot' ? bot.currentWindow.id : undefined,

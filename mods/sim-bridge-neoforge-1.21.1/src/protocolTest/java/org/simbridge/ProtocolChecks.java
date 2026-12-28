@@ -87,7 +87,9 @@ public final class ProtocolChecks {
         else if (data.length <= 65535) { out.writeByte(254); out.writeShort(data.length); }
         else { out.writeByte(255); out.writeLong(data.length); }
         out.writeInt(0x01020304);
-        for (int i = 0; i < data.length; i++) out.writeByte(data[i] ^ ((i % 4) + 1));
+        byte[] masked = data.clone();
+        for (int i = 0; i < masked.length; i++) masked[i] ^= (byte)((i & 3) + 1);
+        out.write(masked);
         out.flush();
     }
 
@@ -184,33 +186,96 @@ public final class ProtocolChecks {
             send(s, 129, new byte[]{(byte)255});
             check(ByteBuffer.wrap(read(s, 8)).getShort() == 1007);
         }
+    }
+
+    private static void largeMessages(int port) throws IOException {
+        final int limit = 4 * 1024 * 1024;
+        String request = request("registry.snapshot", "{}");
+        byte[] expected = RPC.reply(request).getBytes(UTF_8);
+        byte[] requestBytes = request.getBytes(UTF_8);
+        byte[] exact = Arrays.copyOf(requestBytes, limit);
+        Arrays.fill(exact, requestBytes.length, limit, (byte)' ');
         try (Socket s = connect(port, false)) {
-            s.getOutputStream().write(ByteBuffer.allocate(10).put((byte)129).put((byte)255).putLong(300000).array());
-            check(ByteBuffer.wrap(read(s, 8)).getShort() == 1009);
+            send(s, 129, exact);
+            check(Arrays.equals(read(s, 1), expected));
+            send(s, 1, Arrays.copyOf(exact, limit / 2));
+            send(s, 128, Arrays.copyOfRange(exact, limit / 2, limit));
+            check(Arrays.equals(read(s, 1), expected));
+        }
+        // An oversized header must be rejected before waiting for its mask and payload.
+        for (int prefix : new int[]{0, limit / 2}) {
+            try (Socket s = connect(port, false)) {
+                if (prefix > 0) send(s, 1, Arrays.copyOf(exact, prefix));
+                int first = prefix == 0 ? 129 : 128;
+                s.getOutputStream().write(ByteBuffer.allocate(10).put((byte)first).put((byte)255)
+                        .putLong(limit - prefix + 1L).array());
+                check(ByteBuffer.wrap(read(s, 8)).getShort() == 1009);
+            }
+        }
+
+        // Outbound registry snapshots have no inbound message cap. Check UTF-8 bytes end to end.
+        JsonObject snapshot = JsonParser.parseString("""
+                {"loadedMods":["farmersdelight"],"tags":{},"blocks":{},"entities":{},"recipes":[],
+                 "items":{"farmersdelight:onion":{"numericId":3100,"stackSize":64}}}
+                """).getAsJsonObject();
+        JsonObject items = snapshot.getAsJsonObject("items");
+        for (int i = 0; i < 60000; i++) {
+            JsonObject item = new JsonObject();
+            item.addProperty("numericId", 4000 + i);
+            item.addProperty("stackSize", 64);
+            item.addProperty("displayName", "测试物品");
+            items.add("sim:fixture_" + i, item);
+        }
+        BridgeRpc large = new BridgeRpc((method, params) -> snapshot);
+        byte[] reply = large.reply(request).getBytes(UTF_8);
+        check(reply.length > limit);
+        try (var server = new SimBridgeWebSocketServer(HOST, 0, large::reply);
+             Socket s = connect(server.port(), false)) {
+            send(s, 129, requestBytes);
+            check(Arrays.equals(read(s, 1), reply));
+            send(s, 137, new byte[]{42});
+            check(Arrays.equals(read(s, 10), new byte[]{42}));
+        }
+        System.out.println("4 MiB input boundary and " + reply.length + "-byte snapshot passed");
+    }
+
+    private static void verifyRebind(int port) throws IOException, InterruptedException {
+        // Windows may briefly retain the local endpoint even after the peer observes EOF.
+        long deadline = System.nanoTime() + 2_000_000_000L;
+        while (true) {
+            try (var rebound = new ServerSocket(port, 1, InetAddress.getByName(HOST))) {
+                check(rebound.isBound());
+                return;
+            } catch (BindException busy) {
+                if (System.nanoTime() >= deadline) throw busy;
+                Thread.sleep(10);
+            }
         }
     }
 
-    public static void main(String[] args) throws IOException {
+    public static void main(String[] args) throws IOException, InterruptedException {
         routing();
         connectionLimit();
         try (var server = new SimBridgeWebSocketServer(HOST, 0, RPC::reply)) {
             frames(server.port());
+            largeMessages(server.port());
         }
         // Exercise both an already-blocked reader and a stop racing completion of HTTP upgrade.
         for (int i = 0; i < 20; i++) {
+            int port;
             try (var server = new SimBridgeWebSocketServer(HOST, 0, RPC::reply);
                  Socket s = connect(server.port(), false)) {
-                int port = server.port();
+                port = server.port();
                 if ((i & 1) == 0) {
                     send(s, 137, new byte[0]);
                     check(read(s, 10).length == 0);
                 }
                 server.close();
                 check(ByteBuffer.wrap(read(s, 8)).getShort() == 1001);
-                try (var rebound = new ServerSocket(port, 1, InetAddress.getByName(HOST))) {
-                    check(rebound.isBound());
-                }
+                // The Close frame precedes TCP teardown. Wait for EOF before rebinding on Windows.
+                check(s.getInputStream().read() == -1);
             }
+            verifyRebind(port);
         }
         System.out.println("SIM-Bridge protocol and loopback WebSocket checks passed");
     }

@@ -19,6 +19,8 @@ export const universalOutputSchema = z.strictObject({
 });
 const contentSchema = z.strictObject({
   recipeId: resourceIdSchema.optional(), cookingtime: z.int().positive().optional(),
+  gridWidth: z.int().min(1).max(3).optional(), gridHeight: z.int().min(1).max(3).optional(),
+  gridSlots: z.array(resourceSpecSchema.nullable()).optional(),
   recipeType: resourceIdSchema.refine(s => s.includes(':')),
   station: universalStationRequirementSchema,
   ingredients: z.array(universalIngredientSchema),
@@ -72,6 +74,9 @@ export class CompositeRecipeProvider {
   private readonly byItem = new Map<string, UniversalRecipe[]>();
   private readonly native = new Map<string, UniversalRecipe[]>();
   private revision = '';
+  private mutations = 0;
+
+  get mutationVersion(): number { return this.mutations; }
 
   constructor(options: CompositeRecipeOptions = {}) {
     this.tagRegistry = options.tagRegistry ?? TagRegistry.createDefault();
@@ -88,8 +93,10 @@ export class CompositeRecipeProvider {
     }
     const managed = new Set([...additions.values(), ...this.byRef.values()]
       .filter(r => r.source === 'mod_bridge_recipe_manager' && r.recipeId).map(r => r.recipeId));
+    let added = 0;
     for (const recipe of additions.values()) {
       if (recipe.source === 'modpack_plugin' && recipe.recipeId && managed.has(recipe.recipeId)) continue;
+      if (!this.byRef.has(recipe.recipeRef)) added++;
       this.byRef.set(recipe.recipeRef, recipe);
       for (const output of recipe.outputs) {
         const key = shortResourceId(output.item);
@@ -98,6 +105,7 @@ export class CompositeRecipeProvider {
         this.byItem.set(key, entries);
       }
     }
+    if (added > 0) this.mutations++;
   }
 
   private refresh() {
@@ -122,6 +130,17 @@ export class CompositeRecipeProvider {
         }
       }
       for (const recipe of [...this.byItem.get(item) ?? [], ...this.native.get(item) ?? []]) {
+        result.set(recipe.recipeRef, recipe);
+      }
+    }
+    return structuredClone([...result.values()]);
+  }
+
+  /** Lookup only explicitly added non-native recipes (bridge/plugin), avoiding re-entry into vanilla providers. */
+  lookupNonNative(targetSpec: string): readonly UniversalRecipe[] {
+    const result = new Map<string, UniversalRecipe>();
+    for (const item of this.tagRegistry.expandSpec('item', targetSpec)) {
+      for (const recipe of this.byItem.get(item) ?? []) {
         result.set(recipe.recipeRef, recipe);
       }
     }

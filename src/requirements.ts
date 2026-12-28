@@ -1,4 +1,6 @@
 import { RecipeKnowledgeError, type RecipeIngredient, type RecipeProvider, type RecipeRecord } from './recipes.js';
+import { isTagSpec } from './modding/resource-id.js';
+import type { TagRegistry } from './modding/tag-registry.js';
 
 export type RequirementsInput = {
   goals: RecipeIngredient[];
@@ -22,13 +24,57 @@ export function expandRequirements(
   inventory: readonly RecipeIngredient[],
   check: () => void = () => {},
   protectedInventory: readonly RecipeIngredient[] = [],
+  tagRegistry?: TagRegistry,
 ) {
   const stock = new Map<string, number>();
   for (const item of inventory) stock.set(item.item, (stock.get(item.item) ?? 0) + item.count);
+  const availableFor = (spec: string, map: Map<string, number>): number => {
+    if (tagRegistry && isTagSpec(spec)) {
+      let total = 0;
+      for (const [k, qty] of map.entries()) if (qty > 0 && tagRegistry.matchesItem(k, spec)) total += qty;
+      return total;
+    }
+    return map.get(spec) ?? 0;
+  };
+  const takeFromStock = (spec: string, count: number, map: Map<string, number>): number => {
+    if (tagRegistry && isTagSpec(spec)) {
+      let taken = 0;
+      const matching = [...map.entries()]
+        .filter(([k, qty]) => qty > 0 && tagRegistry.matchesItem(k, spec))
+        .sort(([a], [b]) => a.localeCompare(b));
+      for (const [k, qty] of matching) {
+        if (taken >= count) break;
+        const delta = Math.min(qty, count - taken);
+        map.set(k, qty - delta);
+        taken += delta;
+      }
+      return taken;
+    }
+    const taken = Math.min(map.get(spec) ?? 0, count);
+    map.set(spec, (map.get(spec) ?? 0) - taken);
+    return taken;
+  };
   const recipes = new Map<string, readonly RecipeRecord[]>();
   const lookup = (item: string) => {
     check();
-    if (!recipes.has(item)) recipes.set(item, provider.lookup(item));
+    if (!recipes.has(item)) {
+      if (tagRegistry && isTagSpec(item)) {
+        const merged: RecipeRecord[] = [];
+        const seen = new Set<string>();
+        for (const member of tagRegistry.expandSpec('item', item)) {
+          try {
+            for (const rec of provider.lookup(member)) {
+              if (!seen.has(rec.recipeRef)) { seen.add(rec.recipeRef); merged.push(rec); }
+            }
+          } catch (err) {
+            if (!(err instanceof RecipeKnowledgeError && err.code === 'UNKNOWN_ITEM')) throw err;
+          }
+        }
+        recipes.set(item, merged);
+      } else {
+        recipes.set(item, provider.lookup(item));
+      }
+    }
     return recipes.get(item)!;
   };
   const goals = new Map<string, number>();
@@ -49,7 +95,7 @@ export function expandRequirements(
   const reachable = new Map<string, number>();
   const distance = (item: string, path: Set<string>, depth: number): number => {
     check();
-    if ((stock.get(item) ?? 0) > 0) return 0;
+    if (availableFor(item, stock) > 0) return 0;
     if (path.has(item) || depth > 5) return 100;
     const key = `${item}:${depth}`;
     if (reachable.has(key)) return reachable.get(key)!;
@@ -69,8 +115,7 @@ export function expandRequirements(
     if (!Number.isSafeInteger(count) || count < 1 || count > 1_000_000) {
       throw new RecipeKnowledgeError('REQUIREMENT_QUANTITY_LIMIT', '递归数量超过安全计算上限，请缩小目标');
     }
-    const taken = Math.min(s.stock.get(item) ?? 0, count);
-    s.stock.set(item, (s.stock.get(item) ?? 0) - taken);
+    const taken = takeFromStock(item, count, s.stock);
     const needed = count - taken;
     if (needed <= 0) return;
     const reason = path.has(item) ? 'cycle' : depth > input.maxDepth ? 'depth_limit'
@@ -88,7 +133,7 @@ export function expandRequirements(
       selectedRefs.add(item);
     }
     const ranked = candidates.map(recipe => ({ recipe, rank: recipe.ingredients.reduce((sum, ingredient) =>
-        sum + Math.max(0, ingredient.count * Math.ceil(needed / recipe.result.count) - (s.stock.get(ingredient.item) ?? 0))
+        sum + Math.max(0, ingredient.count * Math.ceil(needed / recipe.result.count) - availableFor(ingredient.item, s.stock))
           * distance(ingredient.item, new Set(), 0), 0) }));
     ranked.sort((a, b) => a.rank - b.rank || a.recipe.recipeRef.localeCompare(b.recipe.recipeRef));
     candidates = ranked.map(entry => entry.recipe);
@@ -106,9 +151,10 @@ export function expandRequirements(
         trial.facilities.add('crafting_table');
       }
       for (const ingredient of recipe.ingredients) acquire(ingredient.item, ingredient.count * batches, trial, next, depth + 1);
-      trial.operations.push({ kind: 'craft', item, recipeRef: recipe.recipeRef, batches,
+      const producedItem = recipe.result.item;
+      trial.operations.push({ kind: 'craft', item: producedItem, recipeRef: recipe.recipeRef, batches,
         outputCount: batches * recipe.result.count, facility: recipe.facility });
-      trial.stock.set(item, (trial.stock.get(item) ?? 0) + batches * recipe.result.count - needed);
+      trial.stock.set(producedItem, (trial.stock.get(producedItem) ?? 0) + batches * recipe.result.count - needed);
       if (!best || score(trial) < score(best)
         || score(trial) === score(best) && trial.operations.length < best.operations.length) best = trial;
       if (best.missing.length === s.missing.length) break;

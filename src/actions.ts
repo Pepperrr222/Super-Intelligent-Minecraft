@@ -394,7 +394,7 @@ export class MinecraftActions {
       case 'craft': {
         const table = a.table ? this.block(a.table) : undefined;
         if (table) requireCondition(table.name==='crafting_table','NOT_CRAFTING_TABLE','目标不是工作台');
-        return craftWithEvidence(b, c, a, table);
+        return craftWithEvidence(b, c, a, table, this.observations.knowledge);
       }
       case 'toss': {
         const before = this.amount(a.item);

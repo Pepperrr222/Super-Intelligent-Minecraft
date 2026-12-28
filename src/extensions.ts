@@ -160,7 +160,7 @@ export async function runExtension(a: Action, c: Context, h: Host): Promise<unkn
     case 'craft_output': {
       const table = a.table ? h.block(a.table) : null;
       if (table) need(table.name==='crafting_table','NOT_CRAFTING_TABLE','目标不是工作台');
-      return craftWithEvidence(b, c, a, table ?? undefined);
+      return craftWithEvidence(b, c, a, table ?? undefined, h.observations.knowledge);
     }
     case 'container_inspect': return withWindow(b,c,()=>b.openContainer(h.block(a.position)),async w=> {
       h.observations.containers.capture(a.position,w,itemDetails);

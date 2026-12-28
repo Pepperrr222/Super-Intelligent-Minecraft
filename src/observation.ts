@@ -892,7 +892,7 @@ export class Observations {
     return this.connection;
   }
   constructor(private bot: Bot, readonly radius = 32, scope = 'local', options: RuntimeKnowledgeOptions = {}) {
-    this.recipes = new BotRecipeProvider(bot); this.containers = new ContainerMemory(bot, scope);
+    this.recipes = new BotRecipeProvider(bot, () => this.connection); this.containers = new ContainerMemory(bot, scope);
     this.connection = runtimeKnowledge(options, typeof bot.recipesAll === 'function' ? this.recipes : undefined);
     this.targets = new TargetRegistry(bot); this.operationReferences = new OperationReferences(bot, itemFingerprint);
     bot.on('physicsTick', this.onTick);
@@ -948,17 +948,18 @@ export class Observations {
   }
   validateCrafts(operations:BasicOperation[]):string | undefined {
     let stock = planningInventory(this.bot), known = true;
+    const tagRegistry = this.knowledge.tagRegistry;
     for (const op of operations) {
       if (op.type==='craft' || op.type==='craft_output') {
         const record = resolveRecipeHandle(this.recipes,op.item,op.recipeRef);
         const count = op.type==='craft_output' ? op.outputCount : op.count ?? op.repetitions! * record.result.count;
         if (record.facility==='crafting_table' && !op.tableRef) return `${op.item} 需要明确的工作台 tableRef`;
         if (known) {
-          const evaluation = evaluateRecipe(record,count,stock,op.tableRef?['crafting_table']:[]);
+          const evaluation = evaluateRecipe(record,count,stock,op.tableRef?['crafting_table']:[],tagRegistry);
           if (!evaluation.craftable) return `材料不足：${JSON.stringify(evaluation.ingredients.filter(i=>i.missing>0))}；先完成取材或前置合成`;
           for (const i of evaluation.ingredients) {
             let remaining=i.required;
-            for (const s of stock) if(s.item===i.item) {const taken=Math.min(s.count,remaining);s.count-=taken;remaining-=taken;}
+            for (const s of stock) if(tagRegistry.matchesItem(s.item, i.item)) {const taken=Math.min(s.count,remaining);s.count-=taken;remaining-=taken;}
           }
           stock.push({item:record.result.item,count:evaluation.outputCount});
         }
@@ -1165,10 +1166,14 @@ export class Observations {
         const raw = this.snapshot().inventory;
         const protectedItems = raw.filter(specialMaterial);
         const inventory = raw.filter(i => !protectedItems.includes(i) && i.name && i.count).map(i => ({item:i.name!,count:i.count!}));
-        const data = craftingOptions(this.recipes,q,inventory,protectedItems.filter(i=>i.name && i.count).map(i=>({item:i.name!,count:i.count!})));
+        const tags = this.knowledge.tagRegistry;
+        const data = craftingOptions(this.recipes,q,inventory,protectedItems.filter(i=>i.name && i.count).map(i=>({item:i.name!,count:i.count!})),tags);
         const relevant = new Set<string>();
-        for (const goal of q.goals) for (const recipe of this.recipes.lookup(goal.item)) for (const i of recipe.ingredients) relevant.add(i.item);
-        for (const i of data.dependencies?.missing ?? []) relevant.add(i.item);
+        const addRelevant = (spec: string) => {
+          for (const member of isTagSpec(spec) ? tags.expandSpec('item', spec) : [shortResourceId(spec)]) relevant.add(member);
+        };
+        for (const goal of q.goals) for (const recipe of this.recipes.lookup(goal.item)) for (const i of recipe.ingredients) addRelevant(i.item);
+        for (const i of data.dependencies?.missing ?? []) addRelevant(i.item);
         return {status:'succeeded', data:{...data, excludedSpecialItems:protectedItems.map(i=>({item:i.name,count:i.count})),
           containerHints:this.containers.query([...relevant],8)}};
       }
@@ -1200,13 +1205,13 @@ export class Observations {
         const { record } = this.recipes.resolve(q.item, q.recipeRef);
         const inventory = planningInventory(b);
         return { status: 'succeeded', data: {
-          ...evaluateRecipe(record, q.count, inventory, q.facilities),
+          ...evaluateRecipe(record, q.count, inventory, q.facilities, this.knowledge.tagRegistry),
           assumedFacilities: q.facilities, facilityObserved: false, serverRulesVerified: false,
         } };
       }
       case 'requirements_expand': {
         const inventory = planningInventory(b);
-        return { status: 'succeeded', data: expandRequirements(this.recipes, q, inventory) };
+        return { status: 'succeeded', data: expandRequirements(this.recipes, q, inventory, undefined, [], this.knowledge.tagRegistry) };
       }
       case 'snapshot': return { status:'succeeded', data:this.snapshot(q.radius) };
       case 'scan_surroundings': {

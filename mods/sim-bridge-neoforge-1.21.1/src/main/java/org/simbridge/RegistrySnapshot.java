@@ -65,6 +65,9 @@ final class RegistrySnapshot {
         for (Item item : ITEM) {
             var stack = item.getDefaultInstance();
             var meta = new JsonObject();
+            meta.addProperty("numericId", ITEM.getId(item));
+            int stackSize = item.getDefaultMaxStackSize();
+            meta.addProperty("stackSize", stackSize > 0 ? stackSize : 64);
             var food = stack.get(DataComponents.FOOD);
             if (food != null && food.nutrition() >= 0 && Float.isFinite(food.saturation()) && food.saturation() >= 0) {
                 JsonObject values = new JsonObject();
@@ -89,6 +92,8 @@ final class RegistrySnapshot {
         for (Block block : BLOCK) {
             String id = BLOCK.getKey(block).toString();
             var meta = new JsonObject();
+            meta.addProperty("numericId", BLOCK.getId(block));
+            addStateMetadata(block, meta);
             float hardness = block.defaultDestroyTime();
             if (Float.isFinite(hardness)) meta.addProperty("hardness", hardness);
             boolean container = block instanceof AbstractChestBlock<?> || block instanceof BarrelBlock
@@ -105,6 +110,29 @@ final class RegistrySnapshot {
             result.add(id, meta);
         }
         return result;
+    }
+
+    @SuppressWarnings("deprecation") // Protocol solid follows 1.21.1 BlockState.blocksMotion().
+    private static void addStateMetadata(Block block, JsonObject meta) {
+        var state = block.defaultBlockState();
+        meta.addProperty("defaultStateId", Block.BLOCK_STATE_REGISTRY.getId(state));
+        meta.addProperty("solid", state.blocksMotion());
+
+        // A block's registry ID and its global state IDs belong to different ID spaces.
+        var states = block.getStateDefinition().getPossibleStates();
+        int min = Integer.MAX_VALUE, max = Integer.MIN_VALUE;
+        for (var possible : states) {
+            int id = Block.BLOCK_STATE_REGISTRY.getId(possible);
+            min = Math.min(min, id);
+            max = Math.max(max, id);
+        }
+        meta.addProperty("minStateId", min);
+        meta.addProperty("maxStateId", max);
+        if ((long)max - min + 1 != states.size()) {
+            JsonArray ids = new JsonArray(states.size());
+            for (var possible : states) ids.add(Block.BLOCK_STATE_REGISTRY.getId(possible));
+            meta.add("stateIds", ids);
+        }
     }
 
     private static JsonObject entities(MinecraftServer server) {

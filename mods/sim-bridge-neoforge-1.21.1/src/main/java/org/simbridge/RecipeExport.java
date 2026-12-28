@@ -80,6 +80,7 @@ final class RecipeExport {
         if (station == null) return null;
 
         Map<Input, Integer> needed = new LinkedHashMap<>();
+        JsonArray gridSlots = recipe instanceof ShapedRecipe ? new JsonArray() : null;
         if (recipe instanceof SmithingTransformRecipe) {
             var ops = server.registryAccess().createSerializationContext(JsonOps.INSTANCE);
             var json = Recipe.CODEC.encodeStart(ops, recipe).getOrThrow().getAsJsonObject();
@@ -88,7 +89,14 @@ final class RecipeExport {
             }
         } else {
             for (Ingredient ingredient : recipe.getIngredients()) {
-                if (!ingredient.isEmpty()) needed.merge(input(ingredient), 1, Integer::sum);
+                if (ingredient.isEmpty()) {
+                    if (gridSlots != null) gridSlots.add(JsonNull.INSTANCE);
+                    continue;
+                }
+                Input input = input(ingredient);
+                needed.merge(input, 1, Integer::sum);
+                // getIngredients() is row-major. A single grid spec must also honor exclusions.
+                if (gridSlots != null) gridSlots.add(input.exclude() == null ? input.id() : spec(ingredient));
             }
         }
         if (needed.isEmpty()) return null;
@@ -129,6 +137,14 @@ final class RecipeExport {
         int ticks = recipe instanceof AbstractCookingRecipe cooking ? cooking.getCookingTime()
                 : type.equals("farmersdelight:cooking") ? (int)call(recipe, "getCookTime") : 0;
         if (ticks > 0) content.addProperty("cookingtime", ticks);
+        if (recipe instanceof ShapedRecipe shaped) {
+            int width = shaped.getWidth(), height = shaped.getHeight();
+            if (width <= 0 || height <= 0 || gridSlots.size() != (long)width * height)
+                throw new IllegalArgumentException("Invalid shaped recipe dimensions");
+            content.addProperty("gridWidth", width);
+            content.addProperty("gridHeight", height);
+            content.add("gridSlots", gridSlots);
+        }
         content.addProperty("recipeType", type);
         content.add("station", station);
         content.add("ingredients", ingredients);
@@ -213,7 +229,7 @@ final class RecipeExport {
                 "#minecraft:axes", "#minecraft:pickaxes", "#minecraft:shovels", "#minecraft:hoes")) {
             if (members.equals(itemTags.get(tag))) return tag;
         }
-        String tag = "#simbridge:alternatives/" + hash(members.toString());
+        String tag = "#sim:alt/" + hash(members.toString());
         itemTags.add(tag, members);
         return tag;
     }

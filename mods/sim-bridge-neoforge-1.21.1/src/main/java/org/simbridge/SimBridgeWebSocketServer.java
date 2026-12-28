@@ -14,7 +14,8 @@ import static java.nio.charset.StandardCharsets.*;
 
 final class SimBridgeWebSocketServer implements AutoCloseable {
     static final int MAX_CLIENTS = 8;
-    private static final int MAX_MESSAGE = 256 * 1024;
+    // Applies to the whole inbound text message, including all continuation frames.
+    private static final int MAX_MESSAGE = 4 * 1024 * 1024;
     private static final String GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     private final ServerSocket listener;
     private final Map<Socket, Session> clients = new ConcurrentHashMap<>();

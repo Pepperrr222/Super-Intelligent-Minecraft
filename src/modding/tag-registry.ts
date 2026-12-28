@@ -8,11 +8,27 @@ export const foodPropertySchema = z.strictObject({
 const base = { displayName: z.string().min(1).optional(), tags: z.array(tagIdSchema).optional() };
 const flag = z.boolean().optional();
 export const itemMetaSchema = z.strictObject({
-  ...base, aliases: z.array(z.string().min(1)).optional(), food: foodPropertySchema.optional(), isTool: flag, nonStashable: flag,
+  ...base,
+  aliases: z.array(z.string().min(1)).optional(),
+  food: foodPropertySchema.optional(),
+  isTool: flag,
+  nonStashable: flag,
+  numericId: z.int().nonnegative().optional(),
+  stackSize: z.int().positive().optional(),
 });
 export const blockMetaSchema = z.strictObject({
-  ...base, hardness: z.number().optional(), mineableTag: tagIdSchema.optional(),
-  isContainer: flag, isStation: flag, isHeatSource: flag,
+  ...base,
+  hardness: z.number().optional(),
+  mineableTag: tagIdSchema.optional(),
+  isContainer: flag,
+  isStation: flag,
+  isHeatSource: flag,
+  numericId: z.int().nonnegative().optional(),
+  defaultStateId: z.int().nonnegative().optional(),
+  minStateId: z.int().nonnegative().optional(),
+  maxStateId: z.int().nonnegative().optional(),
+  stateIds: z.array(z.int().nonnegative()).optional(),
+  solid: flag,
 });
 export const entityMetaSchema = z.strictObject({
   ...base, hostile: flag, boss: flag, passive: flag, ranged: flag,
