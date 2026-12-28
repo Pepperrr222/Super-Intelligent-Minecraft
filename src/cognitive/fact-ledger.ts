@@ -70,7 +70,13 @@ function outcome(batch: FactLedgerInput['lastBatch']): Outcome | undefined {
 type ConfirmedDelivery = { player: string; item: string; count: number };
 const fullEvidence = new WeakMap<FactLedger, {
   tagRegistry?: TagRegistry;
-  inventory: Counts; delta: Counts; crafted: Counts; deliveries: Delivery[]; confirmedDeliveries: ConfirmedDelivery[];
+  inventory: Counts;
+  delta: Counts;
+  crafted: Counts;
+  smelted: Counts;
+  deposited: Counts;
+  deliveries: Delivery[];
+  confirmedDeliveries: ConfirmedDelivery[];
 }>();
 
 export function buildFactLedger(input: FactLedgerInput): FactLedger {
@@ -105,6 +111,8 @@ export function buildFactLedger(input: FactLedgerInput): FactLedger {
       tossedOnly: true, playerPickupConfirmed: false });
   }
   const crafted = counts(receipts?.crafts?.map(c => ({ name: c.item, count: c.count })));
+  const smelted = counts(receipts?.smelts?.map(s => ({ name: s.item, count: s.count })));
+  const deposited = counts(receipts?.deposits?.map(d => ({ name: d.item, count: d.count })));
   const ledger: FactLedger = {
     position: snapshot.position && positionOf(snapshot.position),
     dimension: textField(snapshot.dimension), health: snapshot.health, food: snapshot.food,
@@ -113,7 +121,7 @@ export function buildFactLedger(input: FactLedgerInput): FactLedger {
     lastActionOutcome: outcome(input.lastBatch),
     recentUnconfirmedDeliveries: [], crafted: {}, containers: [],
   };
-  fullEvidence.set(ledger, { tagRegistry: input.tagRegistry, inventory, delta, crafted, deliveries, confirmedDeliveries });
+  fullEvidence.set(ledger, { tagRegistry: input.tagRegistry, inventory, delta, crafted, smelted, deposited, deliveries, confirmedDeliveries });
   function append<T>(values: T[], value: T) {
     values.push(value);
     if (size(ledger) > 1175) { values.pop(); ledger.truncated = true; }
@@ -164,7 +172,11 @@ const aliases: Record<string, string> = {
   石镐: 'stone_pickaxe', 铁镐: 'iron_pickaxe', 钻石镐: 'diamond_pickaxe', 木斧: 'wooden_axe',
   石斧: 'stone_axe', 铁斧: 'iron_axe', 木剑: 'wooden_sword', 石剑: 'stone_sword', 铁剑: 'iron_sword',
   木锹: 'wooden_shovel', 木铲: 'wooden_shovel', 木棍: 'stick', 木棒: 'stick', 面包: 'bread',
+  烤鸡: 'cooked_chicken', 熟鸡肉: 'cooked_chicken', 生鸡肉: 'chicken', 鸡肉: 'chicken',
+  牛排: 'cooked_beef', 熟牛肉: 'cooked_beef', 生牛肉: 'beef', 熟猪排: 'cooked_porkchop',
+  熟羊肉: 'cooked_mutton', 烤土豆: 'baked_potato', 熟鲑鱼: 'cooked_salmon', 熟鳕鱼: 'cooked_cod',
   橡木木板: 'oak_planks', 云杉木板: 'spruce_planks', 白桦木板: 'birch_planks', 丛林木板: 'jungle_planks',
+  金合欢木板: 'acacia_planks', 金合欢原木: 'acacia_log',
   橡木原木: 'oak_log', 云杉原木: 'spruce_log', 白桦原木: 'birch_log', 圆石: 'cobblestone',
   石头: 'cobblestone', 泥土: 'dirt', 铁锭: 'iron_ingot', 煤炭: 'coal', 木炭: 'charcoal',
   木板: '_planks', 原木: '_log', 木头: '_log', 木门: '_door', 床: '_bed',
@@ -199,10 +211,21 @@ export function verifySpeechAgainstFacts(text: string, ledger: FactLedger, conte
   const inventory = facts?.inventory ?? ledger.inventory;
   const delta = facts?.delta ?? ledger.inventoryDeltaSinceGoal;
   const crafted = facts?.crafted ?? ledger.crafted;
+  const smelted = facts?.smelted ?? {};
+  const deposited = facts?.deposited ?? {};
   const deliveries = facts?.deliveries ?? ledger.recentUnconfirmedDeliveries;
   const confirmedDeliveries = facts?.confirmedDeliveries ?? [];
+  // Unified production & transfer evidence: items smelted, delivered, or deposited during the
+  // goal prove the bot produced/obtained them even after they leave the bot's inventory.
+  const produced: Counts = { ...crafted };
+  for (const map of [smelted, deposited]) {
+    for (const [k, v] of Object.entries(map)) produced[k] = (produced[k] ?? 0) + v;
+  }
+  for (const d of [...deliveries, ...confirmedDeliveries]) {
+    produced[d.item] = (produced[d.item] ?? 0) + d.count;
+  }
   const last = ledger.lastActionOutcome;
-  const hasAnyCraftOrSuccess = Object.values(crafted).some(v => v > 0)
+  const hasAnyCraftOrSuccess = Object.values(produced).some(v => v > 0)
     || Object.values(delta).some(v => v > 0)
     || last?.status === 'ok';
   const violations: SpeechViolation[] = [];
@@ -223,13 +246,13 @@ export function verifySpeechAgainstFacts(text: string, ledger: FactLedger, conte
         && !(last?.status === 'ok' && /place|build/.test(last.operation ?? '') && (!item || last.item === item))) {
         flag('false_placement', '缺少本次放置成功回执');
       }
-      const narrationCraft = /(?:制作|合成|做)(?:好|完|出|成功|了)|已(?:经)?.{0,12}(?:制作|合成|做了)/.exec(clause);
+      const narrationCraft = /(?:制作|合成|做|烤|烧|煮)(?:好|完|出|熟|成功|了)|已(?:经)?.{0,12}(?:制作|合成|做了|烤好|烧好|煮好)/.exec(clause);
       if (narrationCraft
         && !futureSentence
-        && !/(?:做好|做完|合成|制作|完成)(?:之)?后/.test(clause)) {
+        && !/(?:做好|做完|烤好|烧好|煮好|合成|制作|完成)(?:之)?后/.test(clause)) {
         const craftItem = mentionedCraftTarget(clause, narrationCraft, context);
-        if (!(craftItem ? hasItemEvidence(craftItem, {}, {}, crafted) : Object.values(crafted).some(n => n > 0))) {
-          flag('false_craft', '缺少本次合成回执');
+        if (!(craftItem ? hasItemEvidence(craftItem, {}, {}, produced) : Object.values(produced).some(n => n > 0))) {
+          flag('false_craft', '缺少本次制作或烧炼回执');
         }
       }
       if (!futureClause
@@ -263,21 +286,21 @@ export function verifySpeechAgainstFacts(text: string, ledger: FactLedger, conte
         flag('false_placement', '最近施工失败，缺少对应方块确认或背包减少证据');
       }
     }
-    const craftMatch = /(?:做|制作|合成|造|煮|切)(?:好|完|出|成功)了?|已(?:经)?.{0,10}(?:合成了?|制作了?|做好|做了)/.exec(clause);
+    const craftMatch = /(?:做|制作|合成|造|煮|切|烤|烧)(?:好|完|出|熟|成功)了?|已(?:经)?.{0,10}(?:合成了?|制作了?|做好|做了|烤好了?|烧好了?|煮好了?)/.exec(clause);
     if (craftMatch
       && !futureClause
-      && !/建造|打造计划|准备|打算|马上|待会|做完后|做好后|(?:房子|小屋|木屋|屋子|庇护所|墙|桥|塔|蓝图|建筑).{0,4}造好/.test(clause)) {
+      && !/建造|打造计划|准备|打算|马上|待会|做完后|做好后|烤好后|烧好后|煮好后|(?:房子|小屋|木屋|屋子|庇护所|墙|桥|塔|蓝图|建筑).{0,4}造好/.test(clause)) {
       const craftItem = mentionedCraftTarget(clause, craftMatch, context);
       const products = clause.slice(craftMatch.index + craftMatch[0].length).split(/[、和及]/)
         .map(label => mentionedItem(label, { ...context, item: undefined })).filter(i => i?.includes(':'));
-      if (products.some(id => id && !hasItemEvidence(id, inventory, delta, crafted))
-        || (craftItem ? !hasItemEvidence(craftItem, inventory, delta, crafted) : !hasAnyCraftOrSuccess)) {
-        flag('false_craft', '背包与制作回执都不能证明已做好该物品');
+      if (products.some(id => id && !hasItemEvidence(id, inventory, delta, produced))
+        || (craftItem ? !hasItemEvidence(craftItem, inventory, delta, produced) : !hasAnyCraftOrSuccess)) {
+        flag('false_craft', '背包与制作/烧炼回执都不能证明已做好该物品');
       }
     }
     if (!futureClause
       && /(?:交|递|送|给)到(?:了)?[你您](?:的)?手(?:里|上)|[你您](?:已(?:经)?|都|刚刚)?(?:收到|拿到|捡到)(?:了|啦)?|(?:已(?:经)?|刚刚)?(?:交付给|交给|递给|送给)[你您](?:了|啦)?|(?:已(?:经)?|把.{1,10}|都)?给[你您](?:了|啦)/.test(clause)
-      && !/(?:丢|扔)给[你您]|给[你您]看|给[你您]讲|给[你您]说|给[你您]问|给[你您]报/.test(clause)
+      && !/(?:丢|扔|放)(?:给|到|在|向)[你您]|(?:脚边|地上|面前)|给[你您]看|给[你您]讲|给[你您]说|给[你您]问|给[你您]报/.test(clause)
       && !context.playerPickupConfirmed) {
       const matchesDelivery = (d: { player: string; item: string }) => (!context.player || d.player === context.player)
         && (!item || d.item === item || (item.startsWith('_') && d.item.endsWith(item)));

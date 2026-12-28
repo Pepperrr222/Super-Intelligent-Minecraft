@@ -43,7 +43,7 @@ import {
   stateSignature,
   updatePositionProgress,
 } from './agent-progress.js';
-import { evaluateGoalAssessment, evaluateReconciliation, recordBatchCollection } from './agent-assessment.js';
+import { areAllGoalCriteriaProgrammaticallyMet, evaluateGoalAssessment, evaluateReconciliation, recordBatchCollection } from './agent-assessment.js';
 import {
   activeAndRetainedGoalIds,
   clearGoalBacklog,
@@ -167,11 +167,18 @@ export class AgentLoop {
     lastReceiptCount?: number;
     lastCollectedTotal?: number;
     consecutivePlanProgress: number;
+    consecutiveModelErrors: number;
     auditsUsed: number;
   }>();
   private forGoal(goal: AgentGoal) {
     if (!this.cognition.has(goal)) {
-      this.cognition.set(goal, { guard: new StrategyGuard(), progress: new ThreeTierProgress(), consecutivePlanProgress: 0, auditsUsed: 0 });
+      this.cognition.set(goal, {
+        guard: new StrategyGuard(),
+        progress: new ThreeTierProgress(),
+        consecutivePlanProgress: 0,
+        consecutiveModelErrors: 0,
+        auditsUsed: 0,
+      });
     }
     return this.cognition.get(goal)!;
   }
@@ -798,11 +805,24 @@ export class AgentLoop {
         if (this.closed) return;
         if (error instanceof Error && error.message === 'STALE_AGENT_TURN') continue;
         if (this.storageFailed) { this.direct(this.state.goal?.owner ?? this.inbox[0]?.message.player ?? '', '任务记录写入失败，已停止新增操作。', 'storage_error'); return; }
-        this.record('error', { message: error instanceof Error ? error.message : String(error) });
-        if (isOpenGoal(this.state.goal)) this.pause(error instanceof Error && error.message.includes('CORE_CONTEXT_LIMIT')
-          ? '当前要求或单份证据过大，压缩后仍无法处理；进度已保留，需要进一步缩小查询范围。'
-          : '本轮处理失败，目标与进度已保留；可以继续后重试。');
-        else if (this.inbox.length === 0) return;
+        const message = error instanceof Error ? error.message : String(error);
+        this.record('error', { message });
+        const openGoal = this.state.goal;
+        if (isOpenGoal(openGoal)) {
+          // If every programmatic check is already proven met (for example right after delivering
+          // the finished item), settle cleanly instead of falsely telling the player we got stuck.
+          if (this.tryAutoSettleGoal(openGoal, 'post_error_recovery')) continue;
+          const fatal = message.includes('CORE_CONTEXT_LIMIT') || message.includes('BRAIN_PROMPTS_NOT_REVIEWED');
+          const cog = this.forGoal(openGoal);
+          cog.consecutiveModelErrors += 1;
+          if (!fatal && cog.consecutiveModelErrors < 2 && openGoal.budget.calls >= 3 && Date.now() < openGoal.deadline) {
+            this.save();
+            continue;
+          }
+          this.pause(message.includes('CORE_CONTEXT_LIMIT')
+            ? '当前要求或单份证据过大，压缩后仍无法处理；进度已保留，需要进一步缩小查询范围。'
+            : '本轮处理失败，目标与进度已保留；可以继续后重试。');
+        } else if (this.inbox.length === 0) return;
       }
     }
   }
@@ -1577,8 +1597,21 @@ export class AgentLoop {
     const consumedAlertId = this.state.survivalAlert?.id;
     const context = this.context({ trigger: 'goal_step' });
     const decision = await this.call('decision', context, epoch, value => {
-      const speech = value.kind === 'respond' ? value.text : value.kind === 'finish' ? value.assessment.summary
-        : value.kind === 'plan_progress' ? value.report : value.kind === 'remember' ? value.reply : undefined;
+      // Programmatic-first finish gate: if every checkable criterion is already verified true,
+      // never reject `finish` with a prose regex (applyAssessment will ground/soften the final reply).
+      // If programmatic criteria are still unmet (e.g. a failed build claiming it succeeded),
+      // keep strict FactLedger semantic correction active.
+      const finishAlreadyMet = value.kind === 'finish' && areAllGoalCriteriaProgrammaticallyMet({
+        goal,
+        events: this.state.events,
+        actions: this.actions,
+        controllerBusy: this.controller.busy,
+        tagRegistry: this.knowledge.tagRegistry,
+      }).met;
+      const speech = value.kind === 'respond' ? value.text
+        : value.kind === 'finish' ? (finishAlreadyMet ? undefined : value.assessment.summary)
+          : value.kind === 'plan_progress' ? value.report
+            : value.kind === 'remember' ? value.reply : undefined;
       if (speech) {
         const hint = this.speechProblem(speech, context.factLedger as FactLedger, goal.owner);
         if (hint) return hint;
@@ -1593,6 +1626,7 @@ export class AgentLoop {
       return undefined;
     });
     const cog = this.forGoal(goal);
+    cog.consecutiveModelErrors = 0;
     cog.consecutivePlanProgress = decision.kind === 'plan_progress' ? cog.consecutivePlanProgress + 1 : 0;
     if (this.glancing) {
       this.options.onWorkStart?.();
@@ -1658,7 +1692,7 @@ export class AgentLoop {
       });
       return;
     }
-    if (decision.kind === 'finish') { this.applyAssessment(decision.assessment); return; }
+    if (decision.kind === 'finish') { this.applyAssessment(decision.assessment, context.factLedger as FactLedger); return; }
     if (decision.kind === 'control') {
       if (decision.action === 'resume' && (goal.status === 'active' || goal.status === 'reconciling')) {
         this.record('memory', { reason: 'redundant_resume_ignored', status: goal.status });
@@ -2108,7 +2142,90 @@ export class AgentLoop {
     this.save();
     this.options.diagnostics?.emit('feedback', 'info', 'V2 批次结果（不是总目标完成）', event);
   }
-  private applyAssessment(result: Assessment) {
+  /** Grounded persona summary fallback when a verified goal completes or its draft prose conflicts with pickup receipts. */
+  private groundedCompletionMessage(goal: AgentGoal, draft: string, ledger?: FactLedger): string {
+    const clean = draft.trim();
+    const check = ledger ? this.speechProblem(clean, ledger, goal.owner) : undefined;
+    if (clean && !check) return clean;
+    const persona = this.options.persona;
+    const adapted = persona ? buildPersonaContext(persona, this.state.companionMemory, [], goal.owner) : undefined;
+    const lead = adapted?.playerAddress ? `${adapted.playerAddress}，` : '';
+    const receipts = goalReceiptsFromEvents(this.state.events, goal.id);
+    const deliveries = receipts.deliveries ?? [];
+    if (deliveries.length) {
+      const latest = deliveries.at(-1)!;
+      const itemName = this.knowledge.tagRegistry.getDisplayName('item', latest.item) ?? latest.item;
+      return `${lead}${itemName}（×${latest.count}）已经准备好并丢到您脚边了，请看一下捡到了没。`;
+    }
+    if (receipts.smelts?.length) {
+      const latest = receipts.smelts.at(-1)!;
+      const itemName = this.knowledge.tagRegistry.getDisplayName('item', latest.item) ?? latest.item;
+      return `${lead}${itemName}（×${latest.count}）已经烧好了。`;
+    }
+    if (receipts.crafts?.length) {
+      const latest = receipts.crafts.at(-1)!;
+      const itemName = this.knowledge.tagRegistry.getDisplayName('item', latest.item) ?? latest.item;
+      return `${lead}${itemName}（×${latest.count}）已经做好了。`;
+    }
+    return `${lead}这件事已经办妥了，您核实一下。`;
+  }
+
+  /**
+   * Programmatic auto-settlement: when every checkable criterion on a goal is already verified true
+   * (with conservation credit for transfers) and a transient model/schema error hits, complete cleanly
+   * instead of falsely pausing the finished task.
+   */
+  private tryAutoSettleGoal(goal: AgentGoal, reason: string): boolean {
+    const check = areAllGoalCriteriaProgrammaticallyMet({
+      goal,
+      events: this.state.events,
+      actions: this.actions,
+      controllerBusy: this.controller.busy,
+      tagRegistry: this.knowledge.tagRegistry,
+    });
+    if (!check.met) return false;
+    const freshObs = [...this.state.events].reverse().find(e => e.goalId === goal.id && e.kind === 'observation' && (e.data as any)?.status === 'succeeded');
+    const summary = this.groundedCompletionMessage(goal, '');
+    const assessment: Assessment = {
+      verdicts: goal.criteria.map(c => ({
+        criterionId: c.id,
+        verdict: 'met',
+        evidenceIds: freshObs ? [freshObs.id] : [],
+        explanation: `程序实证验收全部通过（${reason}）`,
+      })),
+      omittedRequirements: [],
+      summary,
+    };
+    goal.assessment = assessment;
+    goal.remaining = [];
+    goal.status = 'completed';
+    this.lastFailureScene = undefined;
+    this.record('assessment', {
+      ...assessment,
+      verification: check.verification,
+      protocolAccepted: true,
+      passed: true,
+      autoSettled: reason,
+    });
+    this.recordGoalHistory(goal, 'completed', summary);
+    this.save();
+    this.say(goal.owner, summary);
+    this.state.survivalAlert = undefined;
+    const promoted = promoteNextGoal(this.state);
+    if (promoted) {
+      this.record('memory', {
+        reason: promoted.source === 'stack' ? 'preempt_resumed' : 'queue_started',
+        previousGoalId: goal.id,
+        completedObjective: goal.objective,
+        completedSummary: summary,
+        goalId: promoted.goal.id,
+      });
+      this.save();
+    }
+    return true;
+  }
+
+  private applyAssessment(result: Assessment, ledger?: FactLedger) {
     const goal = this.state.goal!;
     const evaluation = evaluateGoalAssessment({
       tagRegistry: this.knowledge.tagRegistry,
@@ -2119,6 +2236,11 @@ export class AgentLoop {
       this.record('error', { code: evaluation.code, reason: evaluation.reason });
       return;
     }
+    const finalMessage = evaluation.playerMessage
+      ? (evaluation.nextStatus === 'completed'
+        ? this.groundedCompletionMessage(goal, evaluation.playerMessage, ledger)
+        : evaluation.playerMessage)
+      : undefined;
     goal.assessment = evaluation.assessment;
     goal.remaining = evaluation.remaining;
     this.record('assessment', {
@@ -2131,7 +2253,7 @@ export class AgentLoop {
     goal.status = evaluation.nextStatus;
     if (evaluation.nextStatus === 'completed') {
       this.lastFailureScene = undefined;
-      this.recordGoalHistory(goal, 'completed', evaluation.assessment.summary);
+      this.recordGoalHistory(goal, 'completed', finalMessage ?? evaluation.assessment.summary);
       const latestObs = [...this.state.events].reverse().find(e => e.goalId === goal.id && e.kind === 'observation');
       const pos = (latestObs?.data as any)?.data?.position;
       const dim = (latestObs?.data as any)?.data?.dimension;
@@ -2139,7 +2261,7 @@ export class AgentLoop {
         ? { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z), dimension: dim }
         : undefined;
       recordAutoEpisode(this.state, {
-        summary: `完成目标「${goal.objective.slice(0, 80)}」：${evaluation.assessment.summary.slice(0, 120)}`,
+        summary: `完成目标「${goal.objective.slice(0, 80)}」：${(finalMessage ?? evaluation.assessment.summary).slice(0, 120)}`,
         outcome: 'completed',
         ...(loc ? { location: loc } : {}),
         tags: ['goal_completed', ...(goal.horizon ? [goal.horizon] : [])],
@@ -2147,7 +2269,7 @@ export class AgentLoop {
       });
     }
     this.save();
-    if (evaluation.playerMessage) this.say(goal.owner, evaluation.playerMessage, evaluation.nextStatus === 'waiting_player' ? 'assessment_unverifiable' : undefined);
+    if (finalMessage) this.say(goal.owner, finalMessage, evaluation.nextStatus === 'waiting_player' ? 'assessment_unverifiable' : undefined);
     if (evaluation.nextStatus === 'completed') {
       this.state.survivalAlert = undefined;
       const promoted = promoteNextGoal(this.state);

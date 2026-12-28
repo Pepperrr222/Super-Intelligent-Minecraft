@@ -1,9 +1,10 @@
 import type { AgentEvent, AgentGoal, Assessment } from './agent-contract.js';
 import type { ActionPort, TaskSnapshot } from './task.js';
 import type { TagRegistry } from './modding/tag-registry.js';
-import { verifyGoalCheck } from './goal-verification.js';
+import { matchesItemSpec, verifyGoalCheck, type GoalCheck } from './goal-verification.js';
+import { DEFAULT_TAG_REGISTRY } from './modding/tag-registry.js';
 import { collectionFromTask, mergeCollectionTotals } from './collection-ledger.js';
-import { goalReceiptsFromEvents } from './goal-receipts.js';
+import { goalReceiptsFromEvents, type GoalReceipts } from './goal-receipts.js';
 
 export function syncCollectionLedger(
   goal: AgentGoal,
@@ -116,6 +117,96 @@ function isPureReportingCriterion(criterion: AgentGoal['criteria'][number]): boo
   return !UNVERIFIED_PHYSICAL_ACTION_RE.test(stripped);
 }
 
+/**
+ * Evaluate a single check with conservation-of-mass credit:
+ * When the SAME goal requires both obtaining (`inventory_at_least(X, n)`) AND transferring
+ * (`delivered_to_player(X)` or `container_deposited_at_least(X)`), delivering/depositing X
+ * removes it from the bot's inventory. Crediting verified transfer receipts from this goal
+ * prevents a completed delivery from contradicting the "obtain X" criterion.
+ */
+function verifyGoalCheckForGoal(
+  check: GoalCheck,
+  goal: AgentGoal,
+  actions: Pick<ActionPort, 'query'>,
+  collected: Record<string, number>,
+  receipts: GoalReceipts,
+  tagRegistry?: TagRegistry,
+) {
+  const base = verifyGoalCheck(check, actions, collected, receipts, tagRegistry);
+  if (check.kind !== 'inventory_at_least' || base.value === true) return base;
+  const registry = tagRegistry ?? DEFAULT_TAG_REGISTRY;
+  const allChecks = goal.criteria.flatMap(c => c.checks ?? []);
+  const hasTransferForItem = allChecks.some(other =>
+    (other.kind === 'delivered_to_player' || other.kind === 'container_deposited_at_least')
+    && (other.item === check.item
+      || matchesItemSpec(other.item, check.item, registry)
+      || matchesItemSpec(check.item, other.item, registry)),
+  );
+  if (!hasTransferForItem) return base;
+
+  const transferred = [
+    ...(receipts.deliveries ?? []).map(d => ({ item: d.item, count: d.count })),
+    ...receipts.deposits.map(d => ({ item: d.item, count: d.count })),
+  ]
+    .filter(entry => matchesItemSpec(entry.item, check.item, registry))
+    .reduce((sum, entry) => sum + entry.count, 0);
+  if (transferred <= 0) return base;
+
+  const snap = actions.query({ type: 'snapshot' });
+  const inv = snap.status === 'succeeded' && Array.isArray((snap.data as any)?.inventory)
+    ? ((snap.data as any).inventory as Array<{ name?: string; count?: number }>)
+    : [];
+  const inBag = inv
+    .filter(slot => typeof slot?.name === 'string' && matchesItemSpec(slot.name, check.item, registry))
+    .reduce((sum, slot) => sum + (typeof slot.count === 'number' && slot.count > 0 ? slot.count : 0), 0);
+  const total = inBag + transferred;
+  if (total >= check.count) {
+    return {
+      ...base,
+      value: true as const,
+      observed: { inventory: inBag, transferred, total },
+      reason: 'CONSERVED_BY_GOAL_TRANSFER',
+    };
+  }
+  return base;
+}
+
+/**
+ * Pure programmatic verification check: returns true when the goal has at least one checkable
+ * criterion, no pending batch, every checkable criterion passes (with transfer conservation),
+ * and any remaining criteria are pure reporting clauses.
+ */
+export function areAllGoalCriteriaProgrammaticallyMet(input: {
+  goal: AgentGoal;
+  events: readonly AgentEvent[];
+  actions: Pick<ActionPort, 'query'>;
+  controllerBusy: boolean;
+  tagRegistry?: TagRegistry;
+}): {
+  met: boolean;
+  verification: Array<{ criterionId: string; checks: Array<{ check: unknown; value: boolean | 'unknown'; observed?: unknown; reason?: string }> }>;
+  receipts: GoalReceipts;
+} {
+  const { goal, events, actions, controllerBusy, tagRegistry } = input;
+  const receipts = goalReceiptsFromEvents(events, goal.id);
+  if (goal.pendingBatch || controllerBusy || !goal.criteria.length) {
+    return { met: false, verification: [], receipts };
+  }
+  const collected = collectedTotalsForGoal(goal, events);
+  const verification = goal.criteria.map(criterion => ({
+    criterionId: criterion.id,
+    checks: (criterion.checks ?? []).map(check => ({
+      check,
+      ...verifyGoalCheckForGoal(check, goal, actions, collected, receipts, tagRegistry),
+    })),
+  }));
+  const checkable = verification.filter(entry => entry.checks.length > 0);
+  if (!checkable.length) return { met: false, verification, receipts };
+  const allChecksPass = checkable.every(entry => entry.checks.every(c => c.value === true));
+  const noUnverifiablePhysical = goal.criteria.every(c => Boolean(c.checks?.length) || isPureReportingCriterion(c));
+  return { met: allChecksPass && noUnverifiablePhysical, verification, receipts };
+}
+
 /** Programmatic verification gate for a model finish assessment. Model met never overrides failed/missing checks. */
 export function evaluateGoalAssessment(input: {
   goal: AgentGoal;
@@ -156,7 +247,7 @@ export function evaluateGoalAssessment(input: {
   const receipts = goalReceiptsFromEvents(events, goal.id);
   const verification = protocolAccepted ? goal.criteria.map(criterion => ({
     criterionId: criterion.id,
-    checks: (criterion.checks ?? []).map(check => ({ check, ...verifyGoalCheck(check, actions, collected, receipts, input.tagRegistry) })),
+    checks: (criterion.checks ?? []).map(check => ({ check, ...verifyGoalCheckForGoal(check, goal, actions, collected, receipts, input.tagRegistry) })),
   })) : [];
   const checkableCriteria = verification.filter(entry => entry.checks.length > 0);
   const allProgrammaticChecksPassed = protocolAccepted
