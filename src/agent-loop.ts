@@ -2,7 +2,7 @@ import { queryTaskDag, runtimeKnowledge, type RuntimeKnowledgeOptions, type Runt
 import { applyPersonaCommand, buildPersonaContext, formatCompanionNotice, defaultTechnicalPersona, sanitizePlayerSpeech,
   type CompanionPersona, type NoticeKind } from './companion-persona.js';
 import { randomUUID } from 'node:crypto';
-import type { LlmClient } from './llm.js';
+import { boundedComplete, parseJsonObject, type LlmClient } from './llm.js';
 import type { BasicOperation } from './schema.js';
 import { availableOperations } from './basic-operations.js';
 import { handPrerequisite, stableFacts } from './agent-preflight.js';
@@ -123,6 +123,10 @@ export type AgentLoopOptions = RuntimeKnowledgeOptions & {
   simpleModel?: LlmClient | false; simpleTimeoutMs?: number; simpleRoute?: (payload: unknown) => boolean;
   store?: AgentStore; diagnostics?: DiagnosticBus; capabilities?: readonly string[];
   maxCalls?: number; maxOperations?: number; activeMs?: number; lifetimeMs?: number; maxAutoRenewals?: number;
+  /** Enable bounded LLM task-continuation audit before pausing on budget exhaustion or no-progress limits. */
+  continuationAudit?: boolean;
+  /** Hard cap on how many times the continuation auditor can grant extra execution windows per goal. */
+  maxContinuationAudits?: number;
   callTimeoutMs?: number; maxContextBytes?: number;
   requirePromptApproval?: boolean; approvedPromptHash?: string;
   socialStream?: boolean;
@@ -154,11 +158,19 @@ export class AgentLoop {
   private readonly social = new SocialResponder();
   private readonly socialAbort = new AbortController();
   private readonly cognition = new WeakMap<AgentGoal, {
-    guard: StrategyGuard; progress: ThreeTierProgress; discovery?: string; effectiveStrategy?: string;
+    guard: StrategyGuard;
+    progress: ThreeTierProgress;
+    discovery?: string;
+    effectiveStrategy?: string;
+    prevInventory?: Record<string, number>;
+    lastDoneDagNodes?: number;
+    lastReceiptCount?: number;
+    lastCollectedTotal?: number;
+    auditsUsed: number;
   }>();
   private forGoal(goal: AgentGoal) {
     if (!this.cognition.has(goal)) {
-      this.cognition.set(goal, { guard: new StrategyGuard(), progress: new ThreeTierProgress() });
+      this.cognition.set(goal, { guard: new StrategyGuard(), progress: new ThreeTierProgress(), auditsUsed: 0 });
     }
     return this.cognition.get(goal)!;
   }
@@ -756,7 +768,10 @@ export class AgentLoop {
         }
         if (goal.budget.activeMs <= 0 || goal.budget.calls <= 0 || goal.budget.operations <= 0) {
           if (this.tryAutoRenewLongHorizon(goal, 'window_exhausted')) continue;
-          this.pause('本轮执行额度已用完，进度已保留；发送 !继续（或 !resume）可开启下一轮并先核对状态。未完成事项：' + goal.remaining.join('；'), 'paused_budget'); return;
+          const budgetReason = '本轮执行额度已用完，进度已保留；发送 !继续（或 !resume）可开启下一轮并先核对状态。未完成事项：' + goal.remaining.join('；');
+          const audit = await this.auditContinuation(goal, 'budget_exhausted', budgetReason, this.epoch);
+          if (audit.continued) continue;
+          this.pause(budgetReason, 'paused_budget', audit.humanMessage); return;
         }
         if (this.controller.busy) { await delay(25); goal.budget.activeMs = Math.max(0, goal.budget.activeMs - 25); continue; }
         this.tryGlance();
@@ -990,14 +1005,149 @@ export class AgentLoop {
     }
     return codes.map(code => reasons[code] ? `${reasons[code]}（${code}）` : code);
   }
-  private pause(reason: string, kind: NoticeKind = 'paused_no_progress') {
+  private pause(reason: string, kind: NoticeKind = 'paused_no_progress', customHumanMessage?: string) {
     if (!this.state.goal) return;
     this.state.goal.status = 'paused';
     this.recordGoalHistory(this.state.goal, 'paused', reason);
     this.record('control', { reason });
+    if (customHumanMessage && this.options.persona?.dialogueMode === 'natural') {
+      this.say(this.state.goal.owner, sanitizePlayerSpeech(customHumanMessage, this.options.persona));
+      return;
+    }
     const pos = this.latestSnapshot()?.position;
     const posHint = pos ? `；位置=(${Math.floor(pos.x)}, ${Math.floor(pos.y)}, ${Math.floor(pos.z)})` : '';
     this.say(this.state.goal.owner, `${reason}${posHint}`, kind);
+  }
+
+  /**
+   * Bounded LLM progress auditor: before halting a multi-step task on budget exhaustion or
+   * no-progress limits, ask the reasoning model whether genuine intermediate progress is underway
+   * and whether to grant another bounded execution window, or produce a human pause explanation.
+   */
+  private async auditContinuation(
+    goal: AgentGoal,
+    trigger: 'budget_exhausted' | 'no_progress',
+    reason: string,
+    epoch: number,
+  ): Promise<{ continued: boolean; humanMessage?: string }> {
+    if (!this.options.continuationAudit) return { continued: false };
+    const client = this.options.model ?? this.options.director;
+    if (!client) return { continued: false };
+    const memory = this.forGoal(goal);
+    const maxAudits = Math.max(0, Math.min(12, this.options.maxContinuationAudits ?? 5));
+    const canGrant = memory.auditsUsed < maxAudits;
+
+    const snapshot = this.latestSnapshot();
+    const pos = snapshot?.position ? { x: Math.floor(snapshot.position.x), y: Math.floor(snapshot.position.y), z: Math.floor(snapshot.position.z) } : undefined;
+    const inv = this.inventoryCounts(snapshot) ?? {};
+    const recentBatches = this.state.events
+      .filter(e => e.goalId === goal.id && (e.kind === 'batch' || e.kind === 'error'))
+      .slice(-6)
+      .map(e => {
+        const d = e.data as any;
+        if (e.kind === 'error') return { kind: 'error', code: d?.code, reason: String(d?.reason ?? d?.message ?? '').slice(0, 120) };
+        return {
+          kind: 'batch',
+          state: d?.state,
+          skill: d?.lastResult?.stepId === 'skill-0' ? (d?.steps?.[0]?.skill?.id ?? 'skill') : undefined,
+          effects: (d?.lastResult?.partialEffects ?? []).slice(-3).map((fx: any) => ({
+            op: fx?.data?.operation ?? fx?.type,
+            status: fx?.status,
+            err: fx?.error?.code,
+          })),
+        };
+      });
+    const dagNodes = goal.taskDag?.nodes ?? [];
+    const dagSummary = dagNodes.length ? {
+      total: dagNodes.length,
+      done: dagNodes.filter(n => n.status === 'done').length,
+      ready: dagNodes.filter(n => n.status === 'ready').slice(0, 4).map(n => n.title),
+      blocked: dagNodes.filter(n => n.status === 'blocked').slice(0, 3).map(n => n.title),
+    } : undefined;
+    const persona = this.options.persona;
+    const adapted = persona ? buildPersonaContext(persona, this.state.companionMemory, [], goal.owner) : undefined;
+
+    const system = [
+      '你是 Minecraft AI 伙伴的任务进度审验官。',
+      '根据当前目标、背包、坐标、DAG/阶段进度与最近执行记录，判断任务是否在朝着玩家目标真实推进（例如为做烤鸡去砍树做木镐、挖圆石做熔炉属于正常多步推进，应放行；若连续多次原地失败或重复同一报错、缺乏必要前置条件需玩家协助，则应暂停）。',
+      canGrant
+        ? '只输出严格 JSON：{"decision":"continue"|"pause","grantCalls":10到60的整数,"grantOperations":24到200的整数,"reason":"简短审验理由","humanMessage":"仅当 decision=pause 时填写：用符合人设的真人自然口吻，告诉玩家你现在停在什么坐标、卡在什么问题、希望玩家帮什么（≤80字，禁止出现任何英文错误码或系统术语）"}'
+        : '本任务自动续窗次数已达上限，本次必须输出 decision="pause"，只输出严格 JSON：{"decision":"pause","grantCalls":0,"grantOperations":0,"reason":"已达续窗上限","humanMessage":"用符合人设的真人自然口吻，告诉玩家目前完成了什么、停在什么坐标、还差什么，方便玩家决定是否继续（≤80字，禁止英文错误码）"}',
+    ].join('\n');
+
+    const user = JSON.stringify({
+      trigger,
+      reason,
+      canGrant,
+      auditsUsed: memory.auditsUsed,
+      maxAudits,
+      goal: {
+        objective: goal.objective,
+        remaining: goal.remaining,
+        noProgress: goal.noProgress,
+        budget: goal.budget,
+      },
+      position: pos,
+      inventory: inv,
+      dag: dagSummary,
+      recentBatches,
+      recentFailures: this.recentFailureCodes(goal),
+      persona: adapted ? { name: adapted.name, playerAddress: adapted.playerAddress, preset: adapted.preset } : undefined,
+    });
+
+    const abort = new AbortController();
+    this.callAbort = abort;
+    try {
+      const raw = await boundedComplete(
+        client,
+        { system, user, maxTokens: 260, temperature: 0.1, signal: abort.signal },
+        8000,
+      );
+      this.check(epoch);
+      const parsed = parseJsonObject(raw) as Record<string, unknown> | undefined;
+      if (!parsed || typeof parsed !== 'object') return { continued: false };
+      const verdict = parsed.decision;
+      const auditReason = typeof parsed.reason === 'string' ? parsed.reason.slice(0, 200) : '';
+      const humanMessage = typeof parsed.humanMessage === 'string' && parsed.humanMessage.trim()
+        ? parsed.humanMessage.trim().slice(0, 200)
+        : undefined;
+
+      if (verdict === 'continue' && canGrant) {
+        const grantCalls = Math.max(10, Math.min(60, Math.floor(Number(parsed.grantCalls) || 35)));
+        const grantOperations = Math.max(24, Math.min(200, Math.floor(Number(parsed.grantOperations) || 100)));
+        memory.auditsUsed += 1;
+        goal.budget.calls += grantCalls;
+        goal.budget.operations += grantOperations;
+        goal.budget.activeMs = Math.max(goal.budget.activeMs, 300_000);
+        goal.noProgress = 0;
+        goal.readOnlySteps = 0;
+        this.record('memory', {
+          reason: 'continuation_audit_approved',
+          trigger,
+          auditsUsed: memory.auditsUsed,
+          maxAudits,
+          grantCalls,
+          grantOperations,
+          auditReason,
+        });
+        this.save();
+        return { continued: true };
+      }
+
+      this.record('memory', {
+        reason: 'continuation_audit_paused',
+        trigger,
+        auditsUsed: memory.auditsUsed,
+        maxAudits,
+        auditReason,
+      });
+      return { continued: false, humanMessage };
+    } catch (error) {
+      if (error instanceof Error && error.message === 'STALE_AGENT_TURN') throw error;
+      return { continued: false };
+    } finally {
+      if (this.callAbort === abort) this.callAbort = undefined;
+    }
   }
   private check(epoch: number) { if (this.closed || this.storageFailed || epoch !== this.epoch) throw new Error('STALE_AGENT_TURN'); }
   private async call<R extends BrainRole>(
@@ -1123,7 +1273,34 @@ export class AgentLoop {
     memory.progress.observe({ verifiedChecks, targetItems, doneBlocks: goal.longHorizon?.projectCheckpoint?.doneBlocks ?? 0,
       discovery: memory.discovery, effectiveStrategy: memory.effectiveStrategy });
     memory.discovery = memory.effectiveStrategy = undefined;
-    if (memory.progress.taskProgress > before) goal.noProgress = 0;
+
+    // Count real intermediate sub-goal progress (DAG nodes completed, newly acquired/crafted items,
+    // collection totals, and crafting/smelting receipts) so multi-step chains like
+    // chicken -> wood -> pickaxe -> cobblestone -> furnace -> cooked_chicken never false-trigger noProgress.
+    const doneDagNodes = (goal.taskDag?.nodes ?? []).filter(n => n.status === 'done').length;
+    const receiptCount = (receipts.crafts?.length ?? 0) + (receipts.smelts?.length ?? 0) + (receipts.deliveries?.length ?? 0) + receipts.deposits.length;
+    const collectedTotal = Object.values(goal.collectionTotals ?? {}).reduce(
+      (sum, val) => sum + (typeof val === 'number' && Number.isFinite(val) && val > 0 ? val : 0),
+      0,
+    );
+    let intermediateAdvanced = false;
+    if (memory.lastDoneDagNodes !== undefined && doneDagNodes > memory.lastDoneDagNodes) intermediateAdvanced = true;
+    if (memory.lastReceiptCount !== undefined && receiptCount > memory.lastReceiptCount) intermediateAdvanced = true;
+    if (memory.lastCollectedTotal !== undefined && collectedTotal > memory.lastCollectedTotal) intermediateAdvanced = true;
+    if (memory.prevInventory) {
+      for (const [item, count] of Object.entries(inventory)) {
+        if (count > (memory.prevInventory[item] ?? 0)) {
+          intermediateAdvanced = true;
+          break;
+        }
+      }
+    }
+    memory.lastDoneDagNodes = doneDagNodes;
+    memory.lastReceiptCount = receiptCount;
+    memory.lastCollectedTotal = collectedTotal;
+    if (snapshot) memory.prevInventory = { ...inventory };
+
+    if (memory.progress.taskProgress > before || intermediateAdvanced) goal.noProgress = 0;
   }
 
   private strategyContext(goal: AgentGoal, decision: AgentDecision, snapshot = this.latestSnapshot()): StrategyContext {
@@ -1386,8 +1563,12 @@ export class AgentLoop {
     const readOnly = (goal.readOnlySteps ?? 0) > 0 && !this.forGoal(goal).guard.getPromptDigest(1).recentFailures.length;
     if (goal.noProgress >= 6 && !positionMovementStalled(goal) && !(readOnly && goal.noProgress <= 8)) {
       const failed = this.recentFailureCodes(goal);
-      this.pause('连续尝试未产生有效进展，已暂停' + (failed.length ? '；最近失败：' + failed.join('、') : '') + '；剩余：' + goal.remaining.join('；'));
-      return;
+      const stallReason = '连续尝试未产生有效进展，已暂停' + (failed.length ? '；最近失败：' + failed.join('、') : '') + '；剩余：' + goal.remaining.join('；');
+      const audit = await this.auditContinuation(goal, 'no_progress', stallReason, epoch);
+      if (!audit.continued) {
+        this.pause(stallReason, 'paused_no_progress', audit.humanMessage);
+        return;
+      }
     }
     const consumedAlertId = this.state.survivalAlert?.id;
     const context = this.context({ trigger: 'goal_step' });

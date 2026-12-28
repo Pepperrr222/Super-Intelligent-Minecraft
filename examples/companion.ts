@@ -83,6 +83,8 @@ const supervisor = startCompanionSupervisor({
       maxCalls: parseOptionalInt(process.env.SIM_MAX_CALLS) ?? 150,
       maxOperations: parseOptionalInt(process.env.SIM_MAX_OPERATIONS) ?? 600,
       activeMs: parseOptionalInt(process.env.SIM_ACTIVE_MS) ?? 1_800_000,
+      continuationAudit: true,
+      maxContinuationAudits: parseOptionalInt(process.env.SIM_MAX_CONTINUATION_AUDITS) ?? 5,
     },
   }),
   onSpawn: ({ runtime, attempt }) => {
