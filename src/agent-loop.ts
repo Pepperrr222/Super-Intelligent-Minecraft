@@ -166,11 +166,12 @@ export class AgentLoop {
     lastDoneDagNodes?: number;
     lastReceiptCount?: number;
     lastCollectedTotal?: number;
+    consecutivePlanProgress: number;
     auditsUsed: number;
   }>();
   private forGoal(goal: AgentGoal) {
     if (!this.cognition.has(goal)) {
-      this.cognition.set(goal, { guard: new StrategyGuard(), progress: new ThreeTierProgress(), auditsUsed: 0 });
+      this.cognition.set(goal, { guard: new StrategyGuard(), progress: new ThreeTierProgress(), consecutivePlanProgress: 0, auditsUsed: 0 });
     }
     return this.cognition.get(goal)!;
   }
@@ -998,7 +999,10 @@ export class AgentLoop {
     for (let i = this.state.events.length - 1; i >= 0 && codes.length < 3; i--) {
       const event = this.state.events[i];
       if (event.goalId !== goal.id) continue;
+      if (event.revision !== undefined && event.revision < goal.revision) break;
       const data = event.data as any;
+      // Stop collecting stale errors from before the most recent completed write batch.
+      if (event.kind === 'batch' && data?.state === 'completed') break;
       if (event.kind === 'error') add(data?.code ?? data?.reason);
       if (event.kind === 'batch' && data?.state === 'failed')
         for (const effect of data?.lastResult?.partialEffects ?? []) add(effect?.error?.code ?? effect?.error?.message);
@@ -1583,8 +1587,13 @@ export class AgentLoop {
       if (value.kind === 'control' && value.action === 'resume' && (goal.status === 'active' || goal.status === 'reconciling')) {
         return `当前目标已处于 ${goal.status} 状态，无需再输出 control(resume)；请直接输出下一步执行动作（propose/skill/plan/query）或结束/询问玩家。`;
       }
+      if (value.kind === 'plan_progress' && this.forGoal(goal).consecutivePlanProgress >= 2) {
+        return '已连续两轮更新 plan_progress，请不要继续空转改计划；请直接输出下一步实际执行动作（skill / propose / query）推进任务。';
+      }
       return undefined;
     });
+    const cog = this.forGoal(goal);
+    cog.consecutivePlanProgress = decision.kind === 'plan_progress' ? cog.consecutivePlanProgress + 1 : 0;
     if (this.glancing) {
       this.options.onWorkStart?.();
       // An aborted look can return while Mineflayer still holds the native lease.

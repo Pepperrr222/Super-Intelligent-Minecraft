@@ -693,13 +693,41 @@ async function findOrPlaceCraftingTable(
 
   // If carrying a crafting table, place it on a validated nearby supported air cell.
   if (countItem(observeWorld(ctx, before), 'crafting_table') < 1) return undefined;
-  const observed = ctx.query<{ targets?: Array<{ kind?: string; ref?: string; position?: Point }> }>({
+  let observed = ctx.query<{ targets?: Array<{ kind?: string; ref?: string; position?: Point }> }>({
     type: 'observe_targets', placements: true, radius: 4, limit: 12,
   });
-  const latest = observeWorld(ctx, before);
-  const placements = (observed.targets ?? [])
+  let latest = observeWorld(ctx, before);
+  let placements = (observed.targets ?? [])
     .filter(t => t.kind === 'placement' && t.ref && t.position)
     .sort((a, b) => distance(latest.position, a.position!) - distance(latest.position, b.position!));
+
+  // If standing in water or on an uneven ledge with no immediate dry placement within 4 blocks,
+  // step toward the nearest valid placement spot within 10 blocks first, then re-observe locally.
+  if (!placements.length) {
+    const wider = ctx.query<{ targets?: Array<{ kind?: string; ref?: string; position?: Point }> }>({
+      type: 'observe_targets', placements: true, radius: Math.max(10, searchRadius), limit: 16,
+    });
+    const farPlacements = (wider.targets ?? [])
+      .filter(t => t.kind === 'placement' && t.ref && t.position)
+      .sort((a, b) => distance(latest.position, a.position!) - distance(latest.position, b.position!));
+    for (const spot of farPlacements.slice(0, 3)) {
+      ctx.check();
+      try {
+        ctx.report('移动到附近干燥平地放置熔炉', { position: spot.position });
+        await ctx.execute({ type: 'operate', operation: { type: 'navigate', targetRef: spot.ref!, range: 2 } }, { timeoutMs: 12_000 });
+        observed = ctx.query<{ targets?: Array<{ kind?: string; ref?: string; position?: Point }> }>({
+          type: 'observe_targets', placements: true, radius: 4, limit: 12,
+        });
+        latest = observeWorld(ctx, before);
+        placements = (observed.targets ?? [])
+          .filter(t => t.kind === 'placement' && t.ref && t.position)
+          .sort((a, b) => distance(latest.position, a.position!) - distance(latest.position, b.position!));
+        if (placements.length) break;
+      } catch (error) {
+        if (isHardControlFailure(error)) throw error;
+      }
+    }
+  }
   if (!placements.length) return undefined;
 
   for (const candidate of placements.slice(0, 4)) {
@@ -1135,13 +1163,41 @@ async function findOrBuildFurnace(
     crafted = true;
   }
 
-  const observed = ctx.query<{ targets?: Array<{ kind?: string; ref?: string; position?: Point }> }>({
+  let observed = ctx.query<{ targets?: Array<{ kind?: string; ref?: string; position?: Point }> }>({
     type: 'observe_targets', placements: true, radius: 4, limit: 12,
   });
-  const latest = observeWorld(ctx, before);
-  const placements = (observed.targets ?? [])
+  let latest = observeWorld(ctx, before);
+  let placements = (observed.targets ?? [])
     .filter(t => t.kind === 'placement' && t.ref && t.position)
     .sort((a, b) => distance(latest.position, a.position!) - distance(latest.position, b.position!));
+
+  // If standing in water or on an uneven ledge with no immediate dry placement within 4 blocks,
+  // step toward the nearest valid placement spot within 10 blocks first, then re-observe locally.
+  if (!placements.length) {
+    const wider = ctx.query<{ targets?: Array<{ kind?: string; ref?: string; position?: Point }> }>({
+      type: 'observe_targets', placements: true, radius: Math.max(10, searchRadius), limit: 16,
+    });
+    const farPlacements = (wider.targets ?? [])
+      .filter(t => t.kind === 'placement' && t.ref && t.position)
+      .sort((a, b) => distance(latest.position, a.position!) - distance(latest.position, b.position!));
+    for (const spot of farPlacements.slice(0, 3)) {
+      ctx.check();
+      try {
+        ctx.report('移动到附近干燥平地放置熔炉', { position: spot.position });
+        await ctx.execute({ type: 'operate', operation: { type: 'navigate', targetRef: spot.ref!, range: 2 } }, { timeoutMs: 12_000 });
+        observed = ctx.query<{ targets?: Array<{ kind?: string; ref?: string; position?: Point }> }>({
+          type: 'observe_targets', placements: true, radius: 4, limit: 12,
+        });
+        latest = observeWorld(ctx, before);
+        placements = (observed.targets ?? [])
+          .filter(t => t.kind === 'placement' && t.ref && t.position)
+          .sort((a, b) => distance(latest.position, a.position!) - distance(latest.position, b.position!));
+        if (placements.length) break;
+      } catch (error) {
+        if (isHardControlFailure(error)) throw error;
+      }
+    }
+  }
   if (!placements.length) return undefined;
 
   for (const candidate of placements.slice(0, 4)) {
