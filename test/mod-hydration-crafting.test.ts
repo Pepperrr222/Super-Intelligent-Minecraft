@@ -412,3 +412,61 @@ test('shapeless modded crafting + multi-member tag resolution + fail-closed safe
   }, [{ item: 'oak_planks', count: 1 }, { item: 'birch_planks', count: 1 }], [], tagRegistry);
   assert.equal(options.materialsReady, true);
 });
+
+test('recipes query exposes modded recipes and ContainerMemory.invalidateUnknown clears stale pre-hydration chests', () => {
+  const bot = makeMockBot([]);
+  hydrateMineflayerRegistry(bot, {
+    items: {
+      'farmersdelight:onion': { numericId: 1424, stackSize: 64 },
+      'farmersdelight:roast_chicken_block': { numericId: 1504, stackSize: 1 },
+    },
+    blocks: {},
+  });
+  const tagRegistry = TagRegistry.createDefault();
+  tagRegistry.hydrateFromSnapshot({
+    tags: { item: { '#c:crops/onion': ['farmersdelight:onion'], '#c:eggs': ['minecraft:egg'] } },
+    items: { 'farmersdelight:roast_chicken_block': { displayName: '烤鸡', numericId: 1504, stackSize: 1 } },
+    blocks: {},
+    entities: {},
+  });
+  const roastRecipe = defineRecipe({
+    recipeId: 'farmersdelight:roast_chicken_block',
+    recipeType: 'minecraft:crafting',
+    station: { kind: 'block_gui', blockSpec: 'minecraft:crafting_table' },
+    ingredients: [
+      { spec: '#c:crops/onion', count: 1 },
+      { spec: '#c:eggs', count: 1 },
+      { spec: 'minecraft:cooked_chicken', count: 1 },
+    ],
+    outputs: [{ item: 'farmersdelight:roast_chicken_block', count: 1 }],
+    source: 'mod_bridge_recipe_manager',
+  });
+  const recipeProvider = new CompositeRecipeProvider({ tagRegistry, recipes: [roastRecipe] });
+  const obs = new Observations(bot, 32, 'test', { tagRegistry, recipeProvider, loadedMods: ['farmersdelight'] });
+
+  const recipesQuery = obs.query({ type: 'recipes', item: 'farmersdelight:roast_chicken_block' });
+  assert.equal(recipesQuery.status, 'succeeded');
+  const rows = recipesQuery.data as any[];
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].station, 'crafting_table');
+  assert.equal(rows[0].requiresTable, true);
+  assert.equal(rows[0].ingredients.some((i: any) => i.item === 'farmersdelight:onion'), true);
+
+  obs.containers.restore({
+    containers: [{
+      id: 'test:overworld:-27,66,148',
+      scope: 'test',
+      dimension: 'overworld',
+      positions: [{ x: -27, y: 66, z: 148 }],
+      block: 'chest',
+      observedAt: 1,
+      status: 'historical',
+      slots: [{ slot: 0, name: 'unknown', count: 5, special: false }],
+    }],
+  });
+  assert.equal(obs.containers.invalidateUnknown(), 1);
+  const mem = obs.containers.query([], 8);
+  assert.equal(mem.containers[0]!.status, 'invalidated');
+  assert.equal(mem.containers[0]!.slots.length, 0);
+  obs.dispose();
+});

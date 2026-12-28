@@ -1,4 +1,5 @@
 import { DEFAULT_MOD_PACKS, type RuntimeKnowledgeOptions } from './modding/runtime-knowledge.js';
+import { isTagSpec, isValidResourceOrTagSpec, shortResourceId } from './modding/resource-id.js';
 import { buildPersonaContext, type CompanionPersona } from './companion-persona.js';
 import { operationCatalog } from './basic-operations.js';
 import { publicEvidence, type AgentEvent, type AgentGoal, type AgentState } from './agent-contract.js';
@@ -181,9 +182,61 @@ export function buildDecisionContext(input: RuntimeKnowledgeOptions & {
   if (taskDag && 'milestones' in projectedGoal) delete projectedGoal.milestones;
   const promptHints = input.loadedMods?.length
     ? (input.modPackRegistry ?? DEFAULT_MOD_PACKS).hints(input.loadedMods) : '';
+  const modRecipes: string[] = [];
+  if (input.loadedMods?.length && input.recipeProvider && input.tagRegistry) {
+    const tags = input.tagRegistry;
+    const corpusParts: string[] = [];
+    if (goal?.objective) corpusParts.push(goal.objective);
+    for (const c of goal?.criteria ?? []) {
+      if (c.text) corpusParts.push(c.text);
+      for (const ch of c.checks ?? []) {
+        if ('item' in ch && typeof ch.item === 'string') corpusParts.push(ch.item);
+      }
+    }
+    const lastPlayer = [...state.recent].reverse().find(m => m.player);
+    if (lastPlayer?.text) corpusParts.push(lastPlayer.text);
+    const corpus = corpusParts.join('\n');
+    const matchedIds = new Set<string>();
+    for (const m of corpus.matchAll(/\b([a-z0-9_.-]+:[a-z0-9_./-]+)\b/gu)) {
+      const id = m[1]!;
+      if (!id.startsWith('minecraft:') && isValidResourceOrTagSpec(id) && !isTagSpec(id)) matchedIds.add(id);
+    }
+    if (matchedIds.size < 2 && corpus.length > 0) {
+      const aliasEntries = Object.entries(tags.itemAliases())
+        .filter(([alias, id]) => alias.length >= 2 && id.includes(':') && isValidResourceOrTagSpec(id) && !isTagSpec(id))
+        .sort(([a], [b]) => b.length - a.length);
+      for (const [alias, id] of aliasEntries) {
+        if (matchedIds.size >= 2) break;
+        if (corpus.includes(alias)) matchedIds.add(id);
+      }
+    }
+    for (const itemId of [...matchedIds].slice(0, 2)) {
+      const found = input.recipeProvider.lookupNonNative(itemId).slice(0, 1);
+      if (!found.length) continue;
+      const r = found[0]!;
+      const label = tags.getDisplayName('item', itemId);
+      const station = isTagSpec(r.station.blockSpec) ? r.station.blockSpec : shortResourceId(r.station.blockSpec);
+      const skill = r.recipeType === 'farmersdelight:cooking' ? 'fd_cook_pot'
+        : r.recipeType === 'farmersdelight:cutting' ? 'fd_cut_board'
+          : (r.recipeType === 'minecraft:crafting' || r.recipeType === 'minecraft:crafting_shaped'
+            || r.recipeType === 'minecraft:crafting_shapeless' || station === 'crafting_table'
+            || r.station.kind === 'inventory') ? 'craft_item'
+            : station;
+      const ings = r.ingredients.map(i => {
+        const spec = isTagSpec(i.spec)
+          ? (() => { const m = tags.expandSpec('item', i.spec); return m.length === 1 ? m[0]! : i.spec; })()
+          : shortResourceId(i.spec);
+        return `${spec}×${i.count}${i.role ? `(${i.role})` : ''}`;
+      }).join(',');
+      const heat = r.station.requiresHeatSource ? ` [heat:${r.station.requiresHeatSource}]` : '';
+      const tool = r.station.toolSpec ? ` [tool:${r.station.toolSpec}]` : '';
+      modRecipes.push(`${itemId}${label ? `(${label})` : ''}: ${skill}@${station}${heat}${tool} <- ${ings}`);
+    }
+  }
   return {
     promptVersion: AGENT_PROMPT_VERSION,
     ...(promptHints ? { modContext: { promptHints } } : {}),
+    ...(modRecipes.length ? { modRecipes } : {}),
     goal: modelGoal ? projectedGoal : null,
     factLedger,
     ...(affordances.needs.length || affordances.immediateOptions.length ? { affordances } : {}),

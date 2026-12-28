@@ -1,4 +1,5 @@
 import { queryTaskDag, runtimeKnowledge, type RuntimeKnowledgeOptions, type RuntimeKnowledge } from './modding/runtime-knowledge.js';
+import { isTagSpec, shortResourceId } from './modding/resource-id.js';
 import { applyPersonaCommand, buildPersonaContext, formatCompanionNotice, defaultTechnicalPersona, sanitizePlayerSpeech,
   type CompanionPersona, type NoticeKind } from './companion-persona.js';
 import { randomUUID } from 'node:crypto';
@@ -1749,7 +1750,22 @@ export class AgentLoop {
     if (query.type !== 'compile_task_dag') return publicEvidence(this.actions.query(query)) as ReturnType<ActionPort['query']>;
     try {
       const { frontier } = queryTaskDag(this.actions, query, this.knowledge);
-      return { status: 'succeeded', data: { frontier } };
+      const tags = this.knowledge.tagRegistry;
+      const recipes = this.knowledge.recipeProvider.lookup(query.target).slice(0, 4).map(r => ({
+        recipeType: r.recipeType,
+        station: isTagSpec(r.station.blockSpec) ? r.station.blockSpec : shortResourceId(r.station.blockSpec),
+        ...(r.station.requiresHeatSource ? { requiresHeatSource: r.station.requiresHeatSource } : {}),
+        ...(r.station.toolSpec ? { toolSpec: r.station.toolSpec } : {}),
+        ingredients: r.ingredients.map(i => {
+          const spec = isTagSpec(i.spec)
+            ? (() => { const m = tags.expandSpec('item', i.spec); return m.length === 1 ? m[0]! : i.spec; })()
+            : shortResourceId(i.spec);
+          return { spec, count: i.count, ...(i.role ? { role: i.role } : {}) };
+        }),
+        outputs: r.outputs.map(o => ({ item: shortResourceId(o.item), count: o.count })),
+        recipeRef: r.recipeRef,
+      }));
+      return { status: 'succeeded', data: { frontier, ...(recipes.length ? { recipes } : {}) } };
     } catch (error) {
       return { status: 'failed', error: String(error).slice(0, 600) };
     }

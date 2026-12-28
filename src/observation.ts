@@ -1262,17 +1262,39 @@ export class Observations {
         return { status:'succeeded', data:{ scope:'loaded_client_chunks', completeWorldSearch:false, blocks:filtered.filter(p=>this.inRange(p,q.radius)).map(p=>this.inspectBlock(p)) } };
       }
       case 'recipes': {
-        const item = b.registry.itemsByName[q.item];
-        if (!item) return { status:'invalid', error:'UNKNOWN_ITEM' };
+        const shortItem = shortResourceId(q.item);
+        const item = b.registry.itemsByName[shortItem];
+        const modRecipes = this.knowledge.recipeProvider.lookupNonNative(shortItem);
+        if (!item && !modRecipes.length) return { status:'invalid', error:'UNKNOWN_ITEM' };
         if (q.table && !this.inRange(q.table)) return { status:'invalid', error:'OUTSIDE_PERCEPTION' };
         const table = q.table ? b.blockAt(new Vec3(q.table.x,q.table.y,q.table.z)) : null;
         if (q.table && table?.name!=='crafting_table') return { status:'invalid', error:'NO_OBSERVED_CRAFTING_TABLE' };
         const itemName = (id: number) => b.registry.items[id]?.name ?? null;
-        return { status:'succeeded', data:plain(b.recipesFor(item.id,null,1,table).map(r=>({
+        const nativeList = item ? b.recipesFor(item.id,null,1,table).map(r=>({
           result: { ...r.result, name: itemName(r.result.id) },
           delta: r.delta.map(entry => ({ ...entry, name: itemName(entry.id) })),
           requiresTable: r.requiresTable,
-        }))) };
+        })) : [];
+        const tags = this.knowledge.tagRegistry;
+        const modList = modRecipes.map(r => {
+          const station = isTagSpec(r.station.blockSpec) ? r.station.blockSpec : shortResourceId(r.station.blockSpec);
+          return {
+            recipeType: r.recipeType,
+            station,
+            requiresTable: station === 'crafting_table',
+            ...(r.station.requiresHeatSource ? { requiresHeatSource: r.station.requiresHeatSource } : {}),
+            ...(r.station.toolSpec ? { toolSpec: r.station.toolSpec } : {}),
+            result: { name: shortResourceId(r.outputs[0]!.item), count: r.outputs[0]!.count },
+            ingredients: r.ingredients.map(i => {
+              const itemSpec = isTagSpec(i.spec)
+                ? (() => { const m = tags.expandSpec('item', i.spec); return m.length === 1 ? m[0]! : i.spec; })()
+                : shortResourceId(i.spec);
+              return { item: itemSpec, count: i.count, ...(i.role ? { role: i.role } : {}) };
+            }),
+            recipeRef: r.recipeRef,
+          };
+        });
+        return { status:'succeeded', data:plain([...nativeList, ...modList]) };
       }
     }
   }

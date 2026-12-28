@@ -281,6 +281,7 @@ export class CompanionRuntime {
     for (const plugin of active) knowledge.tagRegistry.hydrateFromSnapshot(plugin, true);
     knowledge.tagRegistry.hydrateFromSnapshot(snapshot);
     const hydrated = hydrateMineflayerRegistry(bot, snapshot);
+    this.actions.observations.containers.invalidateUnknown();
     knowledge.recipeProvider.addRecipes([...snapshot.recipes, ...active.flatMap(p => p.recipes)]);
     knowledge.loadedMods = loadedMods;
     if (hydrated.addedItems > 0 || hydrated.addedBlocks > 0 || hydrated.rehydratedSlots > 0) {

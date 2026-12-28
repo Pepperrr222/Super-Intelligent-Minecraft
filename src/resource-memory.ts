@@ -241,6 +241,20 @@ export class ContainerMemory implements MemoryPort {
     if (changed) this.changed();
   }
 
+  /** Invalidate cached historical container records containing pre-hydration `unknown` items so they are re-inspected. */
+  invalidateUnknown(): number {
+    let invalidated = 0;
+    for (const record of this.records) {
+      if (record.status === 'historical' && record.slots.some(s => !s.name || s.name === 'unknown')) {
+        record.status = 'invalidated';
+        record.slots = [];
+        invalidated++;
+      }
+    }
+    if (invalidated > 0) this.changed();
+    return invalidated;
+  }
+
   query(items: string[] = [], limit = 16) {
     const botPos = this.bot.entity?.position;
     const distOf = (r: ResourceMemory['containers'][number]): number | undefined => {

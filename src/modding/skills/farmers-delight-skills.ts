@@ -4,7 +4,7 @@ import type { SkillContext, SkillRegistry, SkillRunResult } from '../../skill-ru
 import type { GenericWindowState, ModBridgeClient } from '../bridge-protocol.js';
 import type { CompositeRecipeProvider, UniversalRecipe } from '../recipe-graph.js';
 import { allocateIngredients, matchingTool } from '../recipe-matching.js';
-import { shortResourceId } from '../resource-id.js';
+import { isTagSpec, shortResourceId } from '../resource-id.js';
 import { fdCookPotParams, fdCutBoardParams } from './farmers-delight-params.js';
 
 const board = 'farmersdelight:cutting_board', pot = 'farmersdelight:cooking_pot';
@@ -156,7 +156,25 @@ async function cookPot(p: z.infer<typeof fdCookPotParams>, ctx: SkillContext, po
   const { recipeProvider: graph, modBridge: bridge } = port;
   const recipe = graph.lookup(p.output).find(r => r.recipeType === cook
     && graph.tagRegistry.matchesItem(r.outputs[0].item, p.output));
-  if (!recipe) return blocked('NO_COOKING_RECIPE', '没有匹配的厨锅配方');
+  if (!recipe) {
+    const alt = graph.lookup(p.output)[0];
+    if (alt) {
+      const station = isTagSpec(alt.station.blockSpec) ? alt.station.blockSpec : shortResourceId(alt.station.blockSpec);
+      const hint = alt.recipeType === 'minecraft:crafting' || station === 'crafting_table' || alt.station.kind === 'inventory'
+        ? '请改用 craft_item 在工作台合成'
+        : alt.recipeType === cut
+          ? '请改用 fd_cut_board 在切菜板加工'
+          : `请在 ${station} 制作`;
+      const ings = alt.ingredients.map(i => {
+        const spec = isTagSpec(i.spec)
+          ? (() => { const m = graph.tagRegistry.expandSpec('item', i.spec); return m.length === 1 ? m[0]! : i.spec; })()
+          : shortResourceId(i.spec);
+        return `${spec}×${i.count}`;
+      }).join('、');
+      return blocked('NO_COOKING_RECIPE', `${p.output} 不是厨锅配方；${hint}，所需原料：${ings}`);
+    }
+    return blocked('NO_COOKING_RECIPE', '没有匹配的厨锅配方');
+  }
   const position = locate(ctx, pot, p.searchRadius, p.potPosition);
   if (!position) return blocked('COOKING_POT_REQUIRED', '未观测到厨锅');
   const heat = recipe.station.requiresHeatSource ?? '#farmersdelight:heat_sources';
