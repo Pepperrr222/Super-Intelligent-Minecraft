@@ -1,5 +1,5 @@
 import type { Action, ActionResult } from './schema.js';
-import { abortReason } from './executor.js';
+import { abortReason, type Context } from './executor.js';
 import type { ActionPort, ControllerProgress, ControllerStatus } from './task.js';
 
 export type SkillStatus = 'succeeded' | 'failed' | 'blocked' | 'cancelled' | 'partial';
@@ -56,6 +56,7 @@ export type SkillContext = {
   check(): void;
   query<T = unknown>(input: unknown): T;
   execute(action: Action, options?: { timeoutMs?: number }): Promise<ActionResult>;
+  executeBridge?(id: string, work: (lease: Context) => Promise<unknown>): Promise<ActionResult>;
   report(message: string, data?: unknown): void;
 };
 
@@ -280,6 +281,21 @@ export function createSkillContext(
         );
       }
       return result;
+    },
+    async executeBridge(id, work) {
+      check();
+      const executor = port.executor;
+      if (!executor) throw new SkillRunError('NO_EXECUTOR', '桥接写操作需要当前 Bot 的 ActionExecutor');
+      const policy = options.operationPolicy;
+      if (policy && (!policy.allowed.includes(id) || actionsUsed >= policy.maxActions)) {
+        throw new SkillRunError('SKILL_OPERATION_FORBIDDEN', '当前任务未授权该桥接技能');
+      }
+      actionsUsed++;
+      const timeoutMs = Math.max(1, Math.min(300_000, (options.deadline ?? Date.now() + 120_000) - Date.now()));
+      const action = await executor.executeBridge(id, work, { signal: options.signal, timeoutMs });
+      evidence.push({ kind: 'action', action });
+      check();
+      return action;
     },
     report(message: string, data?: unknown): void {
       progress.push({ at: Date.now(), message, ...(data !== undefined ? { data } : {}) });

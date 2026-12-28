@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto';
-import { z } from 'zod';
 import { boundedComplete, parseJsonObject, type LlmClient, type LlmRequest } from './llm.js';
 import { buildCompactSchemaGuide, packCognitiveContext, type ContextTrigger } from './cognitive/context-projector.js';
 import { SYSTEM_TEMPLATE, SOCIAL_SYSTEM_MAX_BYTES, SOCIAL_USER_MAX_BYTES } from './cognitive/social-stream.js';
 import { inputJsonSchema } from './schema.js';
-import { agentDecisionSchema } from './agent-contract.js';
+import { agentDecisionSchema, farmersDecisionSchema, type AgentDecision } from './agent-contract.js';
 import { AGENT_PROMPT_VERSION, AGENT_DECISION_PROMPT } from './agent-prompts.js';
 import { QUERY_CONTRACTS } from './tool-contracts.js';
 
@@ -13,7 +12,7 @@ const roles = {
   decision: { prompt: AGENT_DECISION_PROMPT, schema: agentDecisionSchema },
 } as const;
 export type BrainRole = keyof typeof roles;
-export type BrainResult<R extends BrainRole> = z.infer<(typeof roles)[R]['schema']>;
+export type BrainResult<R extends BrainRole> = R extends 'decision' ? AgentDecision : never;
 
 export function brainSystemPrompt(role: BrainRole, trigger: ContextTrigger = 'goal_step'): string {
   return `SIM_AGENT_ROLE=${role}\n${roles[role].prompt}\n${buildCompactSchemaGuide(trigger)}`;
@@ -82,6 +81,7 @@ export function isSimpleDecisionPayload(payload: unknown): boolean {
 }
 
 export type AgentBrainOptions = {
+  skills?: import('./skill-runtime.js').SkillRegistry;
   model?: LlmClient;
   /** Backward-compatible configuration alias for model. */
   director?: LlmClient;
@@ -156,7 +156,9 @@ export class AgentBrain {
 
     if (signal.aborted) throw new Error('LLM_CANCELLED');
     const candidate = parseJsonObject(raw);
-    let parsed = roles[role].schema.safeParse(candidate);
+    const schema = this.options.skills?.get('fd_cook_pot') && this.options.skills.get('fd_cut_board')
+      ? farmersDecisionSchema : roles[role].schema;
+    let parsed = schema.safeParse(candidate);
     if (!parsed.success && correction && candidate && typeof candidate === 'object' && !Array.isArray(candidate)
       && (candidate as Record<string, unknown>).kind === 'goal'
       && Object.hasOwn(candidate, 'firstStep')

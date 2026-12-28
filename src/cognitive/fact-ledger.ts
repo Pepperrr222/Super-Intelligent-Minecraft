@@ -1,3 +1,4 @@
+import { DEFAULT_TAG_REGISTRY, type TagRegistry } from '../modding/tag-registry.js';
 import type { GridPoint } from '../building/placement.js';
 import type { GoalReceipts } from '../goal-receipts.js';
 import type { TaskSnapshot } from '../task.js';
@@ -18,6 +19,7 @@ export interface FactLedger {
   truncated?: boolean;
 }
 export interface FactLedgerInput {
+  tagRegistry?: TagRegistry;
   snapshot: { position?: GridPoint; dimension?: string; health?: number; food?: number; inventory?: Inventory;
     entities?: readonly { username?: string; position?: GridPoint }[] };
   baselineInventory?: Inventory;
@@ -67,6 +69,7 @@ function outcome(batch: FactLedgerInput['lastBatch']): Outcome | undefined {
 // items when available, without serializing large inventories in the model prompt.
 type ConfirmedDelivery = { player: string; item: string; count: number };
 const fullEvidence = new WeakMap<FactLedger, {
+  tagRegistry?: TagRegistry;
   inventory: Counts; delta: Counts; crafted: Counts; deliveries: Delivery[]; confirmedDeliveries: ConfirmedDelivery[];
 }>();
 
@@ -110,7 +113,7 @@ export function buildFactLedger(input: FactLedgerInput): FactLedger {
     lastActionOutcome: outcome(input.lastBatch),
     recentUnconfirmedDeliveries: [], crafted: {}, containers: [],
   };
-  fullEvidence.set(ledger, { inventory, delta, crafted, deliveries, confirmedDeliveries });
+  fullEvidence.set(ledger, { tagRegistry: input.tagRegistry, inventory, delta, crafted, deliveries, confirmedDeliveries });
   function append<T>(values: T[], value: T) {
     values.push(value);
     if (size(ledger) > 1175) { values.pop(); ledger.truncated = true; }
@@ -145,12 +148,13 @@ export interface SpeechContext {
   narration?: boolean;
   player?: string;
   item?: string;
+  tagRegistry?: TagRegistry;
   itemAliases?: Record<string, string>;
   confirmedBlocks?: readonly string[];
   playerPickupConfirmed?: boolean;
 }
 export type SpeechViolation = {
-  kind: 'false_completion' | 'false_follow' | 'false_placement' | 'false_craft' | 'false_delivery';
+  kind: 'false_completion' | 'false_follow' | 'false_placement' | 'false_inventory' | 'false_craft' | 'false_delivery';
   detail: string;
 };
 export type SpeechCheck = { ok: true } | { ok: false; violations: SpeechViolation[]; correctionHint: string };
@@ -169,7 +173,7 @@ function mentionedItem(clause: string, context: SpeechContext) {
   const names = { ...aliases, ...context.itemAliases };
   const label = Object.keys(names).sort((a,b) => b.length - a.length).find(key => clause.includes(key));
   if (label) return names[label];
-  const item = clause.replace(context.player ?? '', '').match(/(?:minecraft:)?([a-z][a-z0-9_]+)/)?.[1];
+  const item = clause.replace(context.player ?? '', '').match(/(?:minecraft:)?((?:[a-z][a-z0-9_.-]*:)?[a-z][a-z0-9_]+)/)?.[1];
   return context.item ?? item;
 }
 function mentionedCraftTarget(clause: string, match: RegExpExecArray, context: SpeechContext) {
@@ -190,6 +194,8 @@ function hasItemEvidence(item: string, inventory: Counts, delta: Counts, crafted
 
 export function verifySpeechAgainstFacts(text: string, ledger: FactLedger, context: SpeechContext = {}): SpeechCheck {
   const facts = fullEvidence.get(ledger);
+  const registry = context.tagRegistry ?? facts?.tagRegistry ?? DEFAULT_TAG_REGISTRY;
+  context = { ...context, itemAliases: { ...registry.itemAliases(), ...context.itemAliases } };
   const inventory = facts?.inventory ?? ledger.inventory;
   const delta = facts?.delta ?? ledger.inventoryDeltaSinceGoal;
   const crafted = facts?.crafted ?? ledger.crafted;
@@ -236,6 +242,14 @@ export function verifySpeechAgainstFacts(text: string, ledger: FactLedger, conte
     if (/[？?]|[吗嘛]$|^(?:如果|要是|等我|等你|等到|请|能否|准备|我准备|我要|我会|我打算)/.test(clause)) continue;
     const denied = /(?:没[有能]?|未|无法|不能|不确定|不在|不是|不保证|不代表|不等于|不知道).{0,10}(?:跟|放|搭|建|做|合成|制作|交|收|拿|捡)/.test(clause);
     if (denied) continue;
+    if (item?.includes(':') && !/(?:没有|没带|并无|不持有)/.test(clause) && /(?:我(?:身上|手里|背包里?)?|背包里?|身上)(?:现在|还|已经)?(?:有|带着|拿着|持有)/.test(clause)) {
+      for (const part of clause.split(/[、和及]/)) {
+        const target = mentionedItem(part, context);
+        if (!target?.includes(':')) continue;
+        const amount = Number(part.match(/(?:×|有|带着|拿着|^)\s*(\d+)/)?.[1] ?? 1);
+        if ((inventory[target] ?? 0) < amount) flag('false_inventory', '当前背包不能证明持有该物品或数量');
+      }
+    }
     if (/(?:正在|一直|还在|正|已经在)(?:紧紧|紧)?跟(?:着|随|紧)/.test(clause)
       && (!ledger.activeAction.running || !ledger.activeAction.isFollowing)) {
       flag('false_follow', '当前没有运行中的跟随动作');
@@ -247,11 +261,14 @@ export function verifySpeechAgainstFacts(text: string, ledger: FactLedger, conte
         flag('false_placement', '最近施工失败，缺少对应方块确认或背包减少证据');
       }
     }
-    const craftMatch = /(?:做|制作|合成|造)(?:好|完|出|成功)了?|已(?:经)?.{0,10}(?:合成了?|制作了?|做好|做了)/.exec(clause);
+    const craftMatch = /(?:做|制作|合成|造|煮|切)(?:好|完|出|成功)了?|已(?:经)?.{0,10}(?:合成了?|制作了?|做好|做了)/.exec(clause);
     if (craftMatch
       && !/建造|打造计划|准备|打算|马上|待会|做完后|做好后|(?:房子|小屋|木屋|屋子|庇护所|墙|桥|塔|蓝图|建筑).{0,4}造好/.test(clause)) {
       const craftItem = mentionedCraftTarget(clause, craftMatch, context);
-      if (craftItem ? !hasItemEvidence(craftItem, inventory, delta, crafted) : !hasAnyCraftOrSuccess) {
+      const products = clause.slice(craftMatch.index + craftMatch[0].length).split(/[、和及]/)
+        .map(label => mentionedItem(label, { ...context, item: undefined })).filter(i => i?.includes(':'));
+      if (products.some(id => id && !hasItemEvidence(id, inventory, delta, crafted))
+        || (craftItem ? !hasItemEvidence(craftItem, inventory, delta, crafted) : !hasAnyCraftOrSuccess)) {
         flag('false_craft', '背包与制作回执都不能证明已做好该物品');
       }
     }

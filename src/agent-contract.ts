@@ -4,7 +4,8 @@ import { basicOperationSchema, querySchema } from './schema.js';
 import { resourceMemorySchema } from './resource-memory.js';
 import { stagePlanSchema,stageStateSchema } from './stage-plan.js';
 import { goalCheckSchema } from './goal-verification.js';
-import { companionSkillSchema } from './companion-skills.js';
+import { farmersSkillSchema } from './modding/skills/farmers-delight-params.js';
+import { companionSkillSchema, sessionSkillSchema } from './companion-skills.js';
 import { companionMemoryOpSchema, companionMemorySchema } from './companion-memory.js';
 import {
   goalHorizonSchema,
@@ -109,7 +110,16 @@ export const agentDecisionSchema = z.discriminatedUnion('kind', [
   z.object({kind:z.literal('finish'),assessment:assessmentSchema}).strict().safeExtend(cognitiveFields),
   skillStep.safeExtend({ ...cognitiveFields, speech }),
 ]);
-export type AgentDecision = z.infer<typeof agentDecisionSchema>;
+// The reviewed vanilla contract is unchanged. Only bridge-enabled sessions parse this extension.
+const farmersStep = skillStep.extend({ invocation: farmersSkillSchema });
+export const farmersDecisionSchema = z.union([
+  agentDecisionSchema,
+  farmersStep.safeExtend({ ...cognitiveFields, speech }),
+  routeSchema.options[0].extend({ firstStep: farmersStep.extend(shortPurpose) }).safeExtend(cognitiveFields),
+]);
+type SessionDecision = z.infer<typeof farmersDecisionSchema>;
+export type AgentDecision = Exclude<SessionDecision, { kind: 'skill' }>
+  | (Omit<Extract<SessionDecision, { kind: 'skill' }>, 'invocation'> & { invocation: z.infer<typeof sessionSkillSchema> });
 
 export const goalSchema = z.object({
   activeConstraints: z.array(z.string().min(1).max(120)).max(6).optional(),
@@ -132,7 +142,7 @@ export const goalSchema = z.object({
   collectionBatches: z.array(text).max(2048).optional(),
   reconciliationFailures: z.number().int().nonnegative().optional(),
   pendingBatch: z.object({ id: text, revision: z.number().int(), operations: z.array(basicOperationSchema),
-    skill: companionSkillSchema.optional(), reservedActions: z.number().int().min(1).max(64).optional(),
+    skill: sessionSkillSchema.optional(), reservedActions: z.number().int().min(1).max(64).optional(),
   }).optional(),
   assessment: assessmentSchema.optional(),
   stage:stageStateSchema.optional(),

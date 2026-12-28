@@ -230,19 +230,19 @@ test('V4 炖牛肉默认预算展开厨锅、热源、工具和材料，确定�
   assert.deepEqual(compile(), g);
   assert(g.nodes.length >= 30 && g.nodes.length <= 40);
   const cook = find(g, stew, 'process');
-  for (const key of [pot, heat, '#c:foods/raw_meat', '#c:crops/tomato', 'bowl']) {
+  for (const key of [pot, heat, '#c:foods/raw_beef', '#c:crops/carrot', '#c:crops/potato', 'bowl']) {
     assert(deps(g, cook).some(n => n.resourceSpec === key), key);
   }
   assert.equal(find(g, heat).combinator, 'or');
   assert.equal(find(g, pot, 'station').checks![0].kind, 'block_nearby');
-  assert(deps(g, find(g, pot, 'craft')).some(n => n.resourceSpec === 'iron_ingot' && n.targetCount === 6));
-  assert.equal(find(g, 'raw_iron').targetCount, 6);
+  assert(deps(g, find(g, pot, 'craft')).some(n => n.resourceSpec === '#c:ingots/iron' && n.targetCount === 5));
+  assert.equal(find(g, 'raw_iron').targetCount, 5);
   assert.equal(g.nodes.filter(n => n.resourceSpec === 'furnace').length, 1);
   assert(find(g, '#c:tools/knives'));
   const near = compile({ nearbyStations: [pot, 'minecraft:campfire'] });
   assert.equal(find(near, pot).status, 'done');
   assert.equal(find(near, heat).status, 'done');
-  assert(!near.nodes.some(n => n.resourceSpec === 'iron_ingot'));
+  assert(!near.nodes.some(n => n.resourceSpec === '#c:ingots/iron'));
 });
 
 test('V4 标签目标跨库存栈扣减、容器标签匹配，手持厨锅不证明已放置', () => {
@@ -412,7 +412,8 @@ test('V4 厨锅右键拆分与炖牛肉配方实装模拟', async () => {
   const picked = await client.clickWindow({ windowId: 1, slot: 9, button: 'right' });
   assert.equal(picked.cursor?.count, 1);
   assert.equal(picked.slots[9].item?.count, 1);
-  await client.clickWindow({ windowId: 1, slot: 0 });
+  // The actual stew recipe has no tomato. Return the split stack to the player.
+  await client.clickWindow({ windowId: 1, slot: 9 });
   for (const slot of [10, 11, 12, 13]) await client.clickWindow({ windowId: 1, slot, shift: true });
   const after = await client.inspectWindow();
   assert.deepEqual(after.slots[8].item, { item: stew, count: 1 });
@@ -515,9 +516,11 @@ test('V4 营火和工作台的大量原版变体不会挤掉厨锅、箱子与�
   assert(g.nodes.length <= 40);
   assert.equal(deps(g, find(g, heat)).length, 3);
   assert(find(g, pot, 'craft'));
-  const [chest, smelt] = deps(g, find(g, 'iron_ingot'));
+  const branches = deps(g, find(g, '#c:ingots/iron'));
+  const chest = branches.find(n => n.container)!;
+  const smelt = branches.find(n => n.kind === 'process')!;
   assert.equal(chest.targetCount, 3);
-  assert.equal(deps(g, chest)[0].targetCount, 3);
+  assert.equal(deps(g, chest)[0].targetCount, 2);
   assert.equal(smelt.kind, 'process');
   assert(deps(g, smelt).some(n => n.resourceSpec === 'raw_iron'));
 });

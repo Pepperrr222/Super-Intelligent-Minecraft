@@ -132,6 +132,8 @@ export type QueryOutcome = {
 
 /** The small surface the controller needs from MinecraftActions. */
 export interface ActionPort {
+  /** Present only for ports bound to the owning Bot's native executor. */
+  readonly executor?: Pick<import('./executor.js').ActionExecutor, 'executeBridge'>;
   execute(action: unknown, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<ActionResult>;
   query(input: unknown): QueryOutcome;
   stop(reason?: string): void;

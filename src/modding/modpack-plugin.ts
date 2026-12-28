@@ -19,6 +19,10 @@ export class ModPackRegistry {
     if (new Set(plugins.map(p => p.modId)).size !== plugins.length) throw new Error('Duplicate modId');
   }
 
+  activePlugins(loadedMods: readonly string[]) {
+    return this.plugins.filter(p => loadedMods.includes(p.modId));
+  }
+
   hints(loadedMods: readonly string[]) {
     let text = '';
     for (const plugin of this.plugins) {
@@ -31,7 +35,7 @@ export class ModPackRegistry {
 
   // Each connection gets independent state. Server metadata wins over plugin defaults.
   activate(loadedMods: readonly string[], env: ModPackEnvironment = {}) {
-    const active = this.plugins.filter(p => loadedMods.includes(p.modId));
+    const active = this.activePlugins(loadedMods);
     const tagRegistry = env.tagRegistry?.clone() ?? TagRegistry.createDefault();
     const promptHints = this.hints(loadedMods);
     for (const plugin of active) tagRegistry.hydrateFromSnapshot(plugin, !!env.tagRegistry);

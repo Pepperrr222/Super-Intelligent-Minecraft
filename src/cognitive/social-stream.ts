@@ -1,3 +1,4 @@
+import { DEFAULT_TAG_REGISTRY, type TagRegistry } from '../modding/tag-registry.js';
 import type { CompanionPersona } from '../companion-persona.js';
 import type { LlmClient } from '../llm.js';
 
@@ -181,6 +182,7 @@ export type SocialChatEntry =
   };
 
 export type SocialResponderDeps = {
+  tagRegistry?: TagRegistry;
   fastLlm?: LlmClient;
   primaryLlm?: LlmClient;
   persona?: CompanionPersona | string | Record<string, unknown>;
@@ -617,6 +619,7 @@ export function formatSteeringAck(mode: SteeringMode, constraintText: string, pe
 
 function deterministicReply(
   category: SocialCategory, factLedger: unknown, message?: string, persona?: SocialResponderDeps['persona'],
+  tagRegistry: Pick<TagRegistry, 'getDisplayName'> = DEFAULT_TAG_REGISTRY,
 ): string | undefined {
   const encouragement = message && /^加油[！!。]*$/u.test(message.trim());
   const natural = isNaturalPersona(persona);
@@ -658,7 +661,7 @@ function deterministicReply(
         const known = lookupFact(factLedger, ['inventory', 'inventoryCounts', 'items']);
         if (!known.found) return natural ? '我还没看清包里有什么。' : '我这边暂时没有确切的背包数据。';
         if (inventory.length === 0) return '背包目前是空的。';
-        const summary = inventory.slice(0, 6).map(item => `${formatSocialItem(item.name, natural)}×${item.count}`).join('、');
+        const summary = inventory.slice(0, 6).map(item => `${tagRegistry.getDisplayName('item', item.name) ?? formatSocialItem(item.name, natural)}×${item.count}`).join('、');
         return (natural ? choose('背包里有', '背包里目前有', '背包里有', '包里有') : '背包里有：') + summary + '。';
       }
       case 'position_query': {
@@ -690,8 +693,9 @@ export function deterministicSocialReply(
   factLedger: unknown,
   messageText?: string,
   persona?: SocialResponderDeps['persona'],
+  tagRegistry?: TagRegistry,
 ): string {
-  return deterministicReply(category, factLedger, messageText, persona) ?? '嗯，我在听，你说。';
+  return deterministicReply(category, factLedger, messageText, persona, tagRegistry) ?? '嗯，我在听，你说。';
 }
 
 function raceWithTimeout<T>(promise: Promise<T>, timeoutMs: number, controller: AbortController, external?: AbortSignal): Promise<T> {
@@ -804,8 +808,8 @@ export class SocialResponder {
     const promptBytes = { system: utf8Bytes(prompt.system), user: utf8Bytes(prompt.user) };
     const client = deps.fastLlm ?? deps.primaryLlm;
 
-    if (!client) {
-      const fallback = deterministicReply(classification.category, factLedger, text, persona);
+    if (!client || (classification.category === 'inventory_query' && deps.tagRegistry && inventoryFromFacts(factLedger).some(i => i.name.includes(':')))) {
+      const fallback = deterministicReply(classification.category, factLedger, text, persona, deps.tagRegistry);
       return fallback
         ? { handled: true, reply: fallback, text: fallback, source: 'deterministic', classification, promptBytes }
         : { handled: false, reason: 'NO_SOCIAL_LLM', classification };
@@ -824,7 +828,7 @@ export class SocialResponder {
       }), timeoutMs, controller, deps.signal);
     } catch (error) {
       if (deps.signal?.aborted) return { handled: false, reason: 'SOCIAL_ABORTED', classification };
-      const fallback = deterministicReply(classification.category, factLedger, text, persona);
+      const fallback = deterministicReply(classification.category, factLedger, text, persona, deps.tagRegistry);
       if (fallback) {
         return { handled: true, reply: fallback, text: fallback, source: 'deterministic', classification, promptBytes };
       }
@@ -839,7 +843,7 @@ export class SocialResponder {
 
     const reply = cleanLlmReply(raw, deps.maxReplyChars ?? 240);
     if (!reply) {
-      const fallback = deterministicReply(classification.category, factLedger, text, persona);
+      const fallback = deterministicReply(classification.category, factLedger, text, persona, deps.tagRegistry);
       return fallback
         ? { handled: true, reply: fallback, text: fallback, source: 'deterministic', classification, promptBytes }
         : { handled: false, reason: 'EMPTY_SOCIAL_REPLY', classification };

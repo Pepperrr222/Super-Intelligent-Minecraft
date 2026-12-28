@@ -6,3 +6,6 @@ export * from './packs/farmers-delight.js';
 export * from './bridge-protocol.js';
 export * from '../planning/task-dag.js';
 export * from './runtime-knowledge.js';
+export * from './ws-bridge-transport.js';
+export * from './skills/farmers-delight-params.js';
+export * from './skills/farmers-delight-skills.js';

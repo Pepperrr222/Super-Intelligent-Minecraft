@@ -1,0 +1,167 @@
+package org.simbridge;
+
+import com.google.gson.*;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
+
+import java.io.IOException;
+import java.io.StringReader;
+import java.math.BigDecimal;
+import java.util.Arrays;
+import java.util.Set;
+import java.util.concurrent.CompletionException;
+import java.util.function.BiFunction;
+import java.util.regex.Pattern;
+
+/** Protocol v1 is a strict subset of JSON-RPC: one request with an ID, no batches. */
+final class BridgeRpc {
+    private static final Pattern RESOURCE = Pattern.compile("(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+");
+    private static final Set<String> FACES = Set.of("up", "down", "north", "south", "west", "east");
+    private static final BigDecimal MAX_ID = BigDecimal.valueOf(9007199254740991L);
+    private final BiFunction<String, JsonObject, JsonObject> dispatch;
+
+    BridgeRpc(BiFunction<String, JsonObject, JsonObject> dispatch) {
+        this.dispatch = dispatch;
+    }
+
+    static final class Failure extends RuntimeException {
+        final int code;
+        Failure(String message) { this(-32000, message); }
+        Failure(int code, String message) { super(message); this.code = code; }
+    }
+
+    String reply(String message) {
+        JsonObject response = new JsonObject();
+        response.addProperty("jsonrpc", "2.0");
+        response.add("id", JsonNull.INSTANCE);
+        try {
+            JsonElement root;
+            try (JsonReader reader = new JsonReader(new StringReader(message))) {
+                root = parse(reader, 0);
+                if (reader.peek() != JsonToken.END_DOCUMENT) throw new IOException();
+            } catch (IOException | IllegalStateException | NumberFormatException e) {
+                throw new Failure(-32700, "Parse error");
+            }
+            if (!root.isJsonObject()) throw invalid();
+            JsonObject request = root.getAsJsonObject();
+            JsonElement id = request.get("id");
+            if (!string(id) && !integer(id)) throw invalid();
+            response.add("id", id);
+            if (!request.keySet().equals(Set.of("id", "jsonrpc", "method", "params"))
+                    || !new JsonPrimitive("2.0").equals(request.get("jsonrpc"))
+                    || !string(request.get("method"))) throw invalid();
+            String method = request.get("method").getAsString();
+            require(request.get("params").isJsonObject());
+            JsonObject params = request.getAsJsonObject("params");
+            validate(method, params);
+            response.add("result", dispatch.apply(method, params));
+        } catch (RuntimeException e) {
+            Throwable cause = e instanceof CompletionException ? e.getCause() : e;
+            Failure failure = cause instanceof Failure f ? f : new Failure(-32603, "Internal error");
+            JsonObject error = new JsonObject();
+            error.addProperty("code", failure.code);
+            error.addProperty("message", failure.getMessage());
+            response.add("error", error);
+        }
+        return response.toString();
+    }
+
+    // Gson 2.10 JsonParser enables lenient parsing. Keep the reader strict and bound nesting.
+    private static JsonElement parse(JsonReader reader, int depth) throws IOException {
+        if (depth > 12) throw new IOException();
+        return switch (reader.peek()) {
+            case BEGIN_OBJECT -> {
+                reader.beginObject();
+                JsonObject object = new JsonObject();
+                while (reader.hasNext()) {
+                    String key = reader.nextName();
+                    if (object.has(key)) throw new IOException();
+                    object.add(key, parse(reader, depth + 1));
+                }
+                reader.endObject();
+                yield object;
+            }
+            case BEGIN_ARRAY -> {
+                reader.beginArray();
+                while (reader.hasNext()) parse(reader, depth + 1);
+                reader.endArray();
+                yield new JsonArray(); // no valid v1 parameter accepts an array
+            }
+            case STRING -> new JsonPrimitive(reader.nextString());
+            case NUMBER -> new JsonPrimitive(new BigDecimal(reader.nextString()));
+            case BOOLEAN -> new JsonPrimitive(reader.nextBoolean());
+            case NULL -> { reader.nextNull(); yield JsonNull.INSTANCE; }
+            default -> throw new IOException();
+        };
+    }
+
+    private static Failure invalid() { return new Failure(-32600, "Invalid request"); }
+    private static void require(boolean ok) {
+        if (!ok) throw new Failure(-32602, "Invalid params");
+    }
+
+    private static boolean string(JsonElement v) {
+        return v instanceof JsonPrimitive p && p.isString();
+    }
+
+    private static boolean integer(JsonElement v) {
+        if (!(v instanceof JsonPrimitive p) || !p.isNumber()) return false;
+        BigDecimal n = p.getAsBigDecimal();
+        return n.abs().compareTo(MAX_ID) <= 0 && n.stripTrailingZeros().scale() <= 0;
+    }
+
+    private static void index(JsonElement v) {
+        require(integer(v) && v.getAsLong() >= 0 && v.getAsLong() <= Integer.MAX_VALUE);
+    }
+
+    private static void fields(JsonObject o, String... names) {
+        require(Arrays.asList(names).containsAll(o.keySet()));
+    }
+
+    private static void flag(JsonObject o, String key) {
+        require(!o.has(key) || (o.get(key) instanceof JsonPrimitive p && p.isBoolean()));
+    }
+
+    private static void resource(JsonElement v) {
+        require(string(v) && RESOURCE.matcher(v.getAsString()).matches());
+    }
+
+    private static void validate(String method, JsonObject o) {
+        switch (method) {
+            case "bridge.handshake" -> {
+                fields(o, "protocolVersion");
+                JsonElement v = o.get("protocolVersion");
+                require(integer(v) && v.getAsLong() == 1);
+            }
+            case "registry.snapshot" -> fields(o);
+            case "window.inspect", "window.close" -> {
+                fields(o, "windowId");
+                if (o.has("windowId") || method.equals("window.close")) index(o.get("windowId"));
+            }
+            case "window.click" -> {
+                fields(o, "windowId", "slot", "button", "shift");
+                index(o.get("windowId"));
+                index(o.get("slot"));
+                require(!o.has("button") || (string(o.get("button"))
+                        && Set.of("left", "right").contains(o.get("button").getAsString())));
+                flag(o, "shift");
+            }
+            case "world.interact_face" -> {
+                fields(o, "position", "dimension", "face", "heldItem", "sneaking");
+                require(o.get("position") instanceof JsonObject);
+                JsonObject pos = o.getAsJsonObject("position");
+                fields(pos, "x", "y", "z");
+                for (String key : Set.of("x", "y", "z")) {
+                    JsonElement v = pos.get(key);
+                    require(integer(v) && v.getAsLong() >= Integer.MIN_VALUE && v.getAsLong() <= Integer.MAX_VALUE);
+                }
+                if (o.has("dimension")) resource(o.get("dimension"));
+                require(string(o.get("face")) && FACES.contains(o.get("face").getAsString()));
+                require(o.has("heldItem"));
+                if (!o.get("heldItem").isJsonNull()) resource(o.get("heldItem"));
+                flag(o, "sneaking");
+            }
+            default -> throw new Failure(-32601, "Method not found");
+        }
+    }
+}

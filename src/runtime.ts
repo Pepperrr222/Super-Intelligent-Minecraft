@@ -1,3 +1,7 @@
+import { ModBridgeClient } from './modding/bridge-protocol.js';
+import { WebSocketModBridgeTransport } from './modding/ws-bridge-transport.js';
+import { registerFarmersDelightSkills } from './modding/skills/farmers-delight-skills.js';
+import type { SkillRegistry } from './skill-runtime.js';
 import type { RuntimeKnowledgeOptions } from './modding/runtime-knowledge.js';
 import { loadCompanionPersona, saveCompanionPersona, type CompanionPersona } from './companion-persona.js';
 import { CompanionPresence } from './companion-presence.js';
@@ -20,6 +24,7 @@ import { MemoryLearnedSkillStore, type LearnedSkillStore } from './learned-skill
 import { BlueprintCatalog } from './building/index.js';
 
 export type CompanionRuntimeOptions = RuntimeKnowledgeOptions & {
+  modBridge?: ModBridgeClient | { url: string; timeoutMs?: number };
   /** Authorized player names; empty means local development mode (all players allowed). */
   owners?: string[];
   /** Change when resetting/replacing the world; agent store separately isolates server/account. */
@@ -49,6 +54,9 @@ export type CompanionLlmInfo = {
  */
 export class CompanionRuntime {
   readonly diagnostics: DiagnosticBus;
+  readonly modBridge?: ModBridgeClient;
+  readonly ready?: Promise<void>;
+  private readonly shutdown = new AbortController();
   readonly actions: MinecraftActions;
   readonly controller: ActionController;
   readonly scheduler: TaskScheduler;
@@ -67,10 +75,12 @@ export class CompanionRuntime {
     const persona = options.agent?.persona ?? loadCompanionPersona({ botName: bot.username, file: options.personaFile });
     this.persona = persona;
     this.diagnostics = options.diagnostics ?? new DiagnosticBus();
+    const config = options.modBridge ?? (process.env.SIM_MOD_BRIDGE_URL ? { url: process.env.SIM_MOD_BRIDGE_URL } : undefined);
     this.actions = new MinecraftActions(bot, options.knowledgeScope ?? 'default-world', {
-      tagRegistry: options.tagRegistry ?? options.agent?.tagRegistry,
+      tagRegistry: (options.tagRegistry ?? options.agent?.tagRegistry ?? options.recipeProvider?.tagRegistry
+        ?? options.agent?.recipeProvider?.tagRegistry)?.clone(),
       recipeProvider: options.recipeProvider ?? options.agent?.recipeProvider,
-      loadedMods: options.loadedMods ?? options.agent?.loadedMods,
+      loadedMods: config ? [] : options.loadedMods ?? options.agent?.loadedMods,
       modPackRegistry: options.modPackRegistry ?? options.agent?.modPackRegistry,
     });
     this.learnedSkills = options.agent?.learnedSkills ?? options.learnedSkills ?? new MemoryLearnedSkillStore();
@@ -244,9 +254,49 @@ export class CompanionRuntime {
       behaviorStyle: persona.behaviorStyle,
     });
     wireDiagnostics(this, this.diagnostics);
+    if (config) {
+      const bridge = this.modBridge = config instanceof ModBridgeClient ? config
+        : new ModBridgeClient(new WebSocketModBridgeTransport(config.url), config.timeoutMs);
+      this.ready = this.initializeBridge(bridge, registry, bot);
+      void this.ready.catch(error => {
+        bridge.close();
+        if (!this.shutdown.signal.aborted) this.diagnostics.emit('runtime', 'error', '模组桥接初始化失败', error);
+      });
+    }
+  }
+
+  private async initializeBridge(bridge: ModBridgeClient, registry: SkillRegistry, bot: Bot) {
+    const signal = this.shutdown.signal;
+    const handshake = await bridge.handshake(signal);
+    const snapshot = await bridge.snapshot(signal);
+    signal.throwIfAborted();
+    if ([...handshake.loadedMods].sort().join() !== [...snapshot.loadedMods].sort().join()) {
+      throw Error('Bridge mod list changed during initialization');
+    }
+    const knowledge = this.actions.observations.knowledge;
+    const { loadedMods } = snapshot;
+    const active = knowledge.modPackRegistry.activePlugins(loadedMods);
+    // Update the same objects held by Observations, AgentLoop and SurvivalReflex.
+    for (const plugin of active) knowledge.tagRegistry.hydrateFromSnapshot(plugin, true);
+    knowledge.tagRegistry.hydrateFromSnapshot(snapshot);
+    knowledge.recipeProvider.addRecipes([...snapshot.recipes, ...active.flatMap(p => p.recipes)]);
+    knowledge.loadedMods = loadedMods;
+    registerFarmersDelightSkills(registry, {
+      ...knowledge, modBridge: bridge,
+      currentPotWindowId: () => bot.currentWindow?.type === 'farmersdelight:cooking_pot' ? bot.currentWindow.id : undefined,
+    });
   }
 
   start(): () => void {
+    if (!this.ready) return this.startSession();
+    let stop: (() => void) | undefined, cancelled = false;
+    void this.ready.then(() => {
+      if (!cancelled && !this.shutdown.signal.aborted) stop = this.startSession();
+    }, () => {});
+    return () => { cancelled = true; stop?.(); };
+  }
+
+  private startSession(): () => void {
     this.diagnostics.emit('runtime', 'ok', '伙伴运行时启动');
     const stopInteraction = this.interaction.start();
     const stopPresence = this.presence.start();
@@ -262,10 +312,13 @@ export class CompanionRuntime {
     this.interaction.stop();
     this.transport.dispose();
     this.actions.dispose();
+    this.shutdown.abort();
+    if (this.modBridge) void this.actions.executor.whenIdle().then(() => this.modBridge?.close());
   }
 
   /** Wait until any active V2 loop worker and its durable store finish closing after stop(). */
   async whenStopped(): Promise<void> {
     await this.interaction.whenIdle();
+    if (this.modBridge) await this.actions.executor.whenIdle();
   }
 }

@@ -1,3 +1,4 @@
+import { farmersSkillSchema } from './modding/skills/farmers-delight-params.js';
 import { z } from 'zod';
 import { inputJsonSchema } from './schema.js';
 import { SkillRegistry, SkillRunError, type SkillContext, type SkillDefinition } from './skill-runtime.js';
@@ -42,7 +43,8 @@ export const companionSkillSchema = z.discriminatedUnion('id', [
   z.object({id:z.literal('run_script'),params:runScriptParams}).strict(),
   z.object({id:z.literal('run_learned_skill'),params:runLearnedSkillParams}).strict(),
 ]);
-export type CompanionSkillInvocation = z.infer<typeof companionSkillSchema>;
+export const sessionSkillSchema = z.union([companionSkillSchema, farmersSkillSchema]);
+export type CompanionSkillInvocation = z.infer<typeof sessionSkillSchema>;
 
 type Point = {x:number;y:number;z:number};
 type Snapshot = {version:string;sessionId:string;dimension:string;position:Point;inventory:Array<{name:string;count:number}>;
@@ -151,6 +153,7 @@ const pickup:SkillDefinition<z.infer<typeof pickupParams>> = {
 const staticDefinitions = [approach, follow, pickup, ...V2_WORK_SKILL_DEFINITIONS, v2CombatEngageSkill];
 const KNOWN_SKILL_IDS = new Set([
   ...staticDefinitions.map(d => d.id),
+  ...farmersSkillSchema.options.map(d => d.shape.id.value),
   'blueprint_manage',
   'build_blueprint',
   'run_script',

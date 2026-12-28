@@ -8,7 +8,7 @@ export const foodPropertySchema = z.strictObject({
 const base = { displayName: z.string().min(1).optional(), tags: z.array(tagIdSchema).optional() };
 const flag = z.boolean().optional();
 export const itemMetaSchema = z.strictObject({
-  ...base, food: foodPropertySchema.optional(), isTool: flag, nonStashable: flag,
+  ...base, aliases: z.array(z.string().min(1)).optional(), food: foodPropertySchema.optional(), isTool: flag, nonStashable: flag,
 });
 export const blockMetaSchema = z.strictObject({
   ...base, hardness: z.number().optional(), mineableTag: tagIdSchema.optional(),
@@ -172,6 +172,15 @@ export class TagRegistry {
   isEdible(id: string) { return !!this.getFoodProperty(id) || this.matchesItem(id, '#c:foods'); }
   isHostileEntity(id: string) { return this.getEntityMeta(id)?.hostile === true; }
   isBossEntity(id: string) { return this.getEntityMeta(id)?.boss === true; }
+  itemAliases(): Record<string, string> {
+    const aliases: Record<string, string> = {};
+    for (const [id, meta] of this.#meta.item) {
+      if (meta.displayName) aliases[meta.displayName] = id;
+      for (const name of meta.aliases ?? []) aliases[name] = id;
+    }
+    return aliases;
+  }
+
   getDisplayName(domain: TagDomain, id: string): string | undefined {
     return this.#meta[domain === 'station' ? 'block' : domain].get(shortResourceId(id))?.displayName;
   }

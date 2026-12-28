@@ -7,15 +7,18 @@ import { TagRegistry } from './tag-registry.js';
 export const universalStationRequirementSchema = z.strictObject({
   kind: z.enum(['inventory', 'block_gui', 'world_interact', 'multiblock']),
   blockSpec: resourceSpecSchema, requiresHeatSource: resourceSpecSchema.optional(), toolSpec: resourceSpecSchema.optional(),
+  toolAbility: z.string().optional(), toolAlternatives: z.array(resourceSpecSchema).optional(),
 });
 export const universalIngredientSchema = z.strictObject({
   spec: resourceSpecSchema, count: z.int().positive(), consumed: z.boolean().optional(),
+  role: z.literal('catalyst').optional(), exclude: resourceSpecSchema.optional(),
   kind: z.enum(['item', 'fluid', 'energy']).optional(),
 });
 export const universalOutputSchema = z.strictObject({
   item: resourceIdSchema, count: z.int().positive(), chance: z.number().min(0).max(1).optional(),
 });
 const contentSchema = z.strictObject({
+  recipeId: resourceIdSchema.optional(), cookingtime: z.int().positive().optional(),
   recipeType: resourceIdSchema.refine(s => s.includes(':')),
   station: universalStationRequirementSchema,
   ingredients: z.array(universalIngredientSchema),
@@ -83,7 +86,10 @@ export class CompositeRecipeProvider {
       if (!previous) additions.set(r.recipeRef, r);
       else if (JSON.stringify(previous) !== JSON.stringify(r)) throw new Error('Conflicting recipeRef: ' + r.recipeRef);
     }
+    const managed = new Set([...additions.values(), ...this.byRef.values()]
+      .filter(r => r.source === 'mod_bridge_recipe_manager' && r.recipeId).map(r => r.recipeId));
     for (const recipe of additions.values()) {
+      if (recipe.source === 'modpack_plugin' && recipe.recipeId && managed.has(recipe.recipeId)) continue;
       this.byRef.set(recipe.recipeRef, recipe);
       for (const output of recipe.outputs) {
         const key = shortResourceId(output.item);
@@ -127,6 +133,12 @@ export class CompositeRecipeProvider {
     return new CompositeRecipeProvider({
       tagRegistry, vanilla: vanilla ?? this.vanilla, recipes: [...this.byRef.values(), ...recipes],
     });
+  }
+
+  matchingInput(recipeType: string, item: string): UniversalRecipe[] {
+    return structuredClone([...this.byRef.values()].filter(r => r.recipeType === recipeType
+      && r.ingredients.some(i => this.tagRegistry.matchesItem(item, i.spec)
+        && (!i.exclude || !this.tagRegistry.matchesItem(item, i.exclude)))));
   }
 
   stationBlocks(): string[] {

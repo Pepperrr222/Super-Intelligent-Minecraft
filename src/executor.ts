@@ -18,13 +18,14 @@ export interface Context {
   sleep(ms: number): Promise<void>;
 }
 export interface ExecuteOptions { signal?: AbortSignal; timeoutMs?: number }
-type Lease = { id: string; abort: AbortController; action: Action };
+type Lease = { id: string; abort: AbortController; action?: Action; settled?: Promise<void> };
 
 /** One actuator owner. Cancellation returns promptly; the lease remains until native work settles. */
 export class ActionExecutor {
   private lease?: Lease;
   constructor(private run: (action: Action, context: Context) => Promise<unknown>, private ready = () => true) {}
   get busy() { return Boolean(this.lease); }
+  async whenIdle() { await this.lease?.settled; }
   get waitingForDimension() {
     const action = this.lease?.action;
     const operation = action?.type === 'operate' ? action.operation : action;
@@ -32,17 +33,29 @@ export class ActionExecutor {
   }
   stop(reason = '用户停止') { this.lease?.abort.abort(new ActionError('CANCELLED', reason)); }
 
-  async execute(input: unknown, options: ExecuteOptions = {}): Promise<ActionResult> {
+  execute(input: unknown, options: ExecuteOptions = {}): Promise<ActionResult> {
     const id = randomUUID(), startedAt = Date.now();
     let type = 'unknown';
     const result = (status: ActionResult['status'], data?: unknown, error?: ActionResult['error']): ActionResult =>
       ({ id, type, status, startedAt, finishedAt: Date.now(), ...(data === undefined ? {} : { data }), ...(error ? { error } : {}) });
     const parsed = actionSchema.safeParse(input);
-    if (!parsed.success) return result('invalid', undefined, { code: 'INVALID_ARGUMENT', message: parsed.error.message });
+    if (!parsed.success) return Promise.resolve(result('invalid', undefined, { code: 'INVALID_ARGUMENT', message: parsed.error.message }));
     const action = parsed.data;
     type = action.type;
-    const timed = action.type === 'operate' ? action.operation : action;
-    const timeout = options.timeoutMs ?? ('durationMs' in timed ? timed.durationMs + 5000 : 30_000);
+    return this.withLease(type, options, ctx => this.run(action, ctx), action, id, startedAt);
+  }
+
+  /** Internal session skills use the same lease, stop signal and settlement barrier as native actions. */
+  executeBridge(type: string, work: (ctx: Context) => Promise<unknown>, options: ExecuteOptions = {}) {
+    return this.withLease(type, options, work);
+  }
+
+  private async withLease(type: string, options: ExecuteOptions, execute: (ctx: Context) => Promise<unknown>,
+    action?: Action, id = randomUUID(), startedAt = Date.now()): Promise<ActionResult> {
+    const result = (status: ActionResult['status'], data?: unknown, error?: ActionResult['error']): ActionResult =>
+      ({ id, type, status, startedAt, finishedAt: Date.now(), ...(data === undefined ? {} : { data }), ...(error ? { error } : {}) });
+    const timed = action?.type === 'operate' ? action.operation : action;
+    const timeout = options.timeoutMs ?? (timed && 'durationMs' in timed ? timed.durationMs + 5000 : 30_000);
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 300_000)
       return result('invalid', undefined, { code: 'INVALID_TIMEOUT', message: 'timeoutMs 必须在 1–300000 范围内' });
     if (options.signal?.aborted) {
@@ -51,7 +64,7 @@ export class ActionExecutor {
     }
     if (!this.ready()) return result('not_ready', undefined, { code: 'NOT_READY', message: '机器人未出生、已死亡或已断开连接' });
     if (this.lease) return result('busy', undefined, { code: 'BUSY', message: '前一个动作仍占用控制权；请等待其底层操作结束' });
-    const lease = { id, abort: new AbortController(), action };
+    const lease: Lease = { id, abort: new AbortController(), action };
     this.lease = lease;
     const signal = lease.abort.signal;
     const cleanups: Array<() => void> = [];
@@ -78,10 +91,10 @@ export class ActionExecutor {
       onAbort = () => { clean(); reject(signal.reason); };
       signal.addEventListener('abort', onAbort, { once: true });
     });
-    const work = Promise.resolve().then(async () => { check(); const data = await this.run(action, context); check(); return data; });
+    const work = Promise.resolve().then(async () => { check(); const data = await execute(context); check(); return data; });
     // Do not release early: equip/craft/container requests may still be in flight after cancellation.
     const release = () => { clean(); if (this.lease === lease) this.lease = undefined; };
-    void work.then(release, release);
+    lease.settled = work.then(release, release);
     try {
       const data = await Promise.race([work, cancelled]);
       check();

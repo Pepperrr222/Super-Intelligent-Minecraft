@@ -223,7 +223,7 @@ test('V4 内存桥接注水，L1 经既有执行器装备和吃番茄，随后�
   const state = h.store.load(), dag = state.goal!.taskDag!;
   assert(dag.nodes.some(n => n.stationSpec === heat && n.combinator === 'or'));
   assert(dag.nodes.some(n => n.kind === 'craft' && n.resourceSpec === fd + ':cooking_pot'));
-  assert(dag.nodes.some(n => n.resourceSpec === 'iron_ingot'));
+  assert(dag.nodes.some(n => n.resourceSpec === '#c:ingots/iron'));
   assert(state.goal!.milestones!.length <= 16);
   assert.equal(state.goal!.milestones![0].id, dag.nodes.find(n => n.status === 'active')?.id);
   assert(agentStateSchema.safeParse(state).success);
@@ -244,13 +244,13 @@ test('V4 旧 ActionPort 未提供 DAG 查询时仍可沿只读快照编译，拒
   const knowledge = runtimeKnowledge(await farm());
   const params = { target: stew, count: 1, maxNodes: 40, maxDepth: 6 };
   const provider = { query(q: any) {
-    if (q.type === 'snapshot') return { status: 'succeeded', data: { dimension: 'overworld', inventory: [{ name: tomato, count: 1 }] } };
+    if (q.type === 'snapshot') return { status: 'succeeded', data: { dimension: 'overworld', inventory: [{ name: 'carrot', count: 1 }] } };
     if (q.type === 'find_blocks') return { status: 'succeeded', data: { blocks: [{ name: 'campfire' }] } };
     return { status: 'unimplemented' };
   } };
   const { dag } = queryTaskDag(provider, params, knowledge);
   assert(dag.nodes.some(n => n.resourceSpec === heat && n.status === 'done'));
-  assert(dag.nodes.some(n => n.resourceSpec === '#c:crops/tomato' && n.status === 'done'));
+  assert(dag.nodes.some(n => n.resourceSpec === '#c:crops/carrot' && n.status === 'done'));
   assert.throws(() => queryTaskDag({ query: () => ({ status: 'not_ready' }) }, params, knowledge));
 });
 

@@ -189,3 +189,20 @@ attack_once、engage_entity 与 combat_engage(mode=target) 允许在玩家发出
 3. stop 不经过大模型或普通任务队列，直接调用动作控制器。
 4. busy 返回给上层调度器处理；底层不隐藏排队、重试或目标选择。
 5. “采集16个原木”“把物品交给某玩家”等是组合技能，需要额外验证库存增量、拾取者和交付结果。
+
+## V4.1 农夫乐事会话技能
+
+这两项技能沿用 L0 执行器，不增加原版 action 或 operate 枚举。参数见 [独立技能 Schema](farmers-delight-skills.schema.json)。通过 `new CompanionRuntime(bot, { modBridge: { url: 'ws://127.0.0.1:4319' } })`、注入 ModBridgeClient 或设置 `SIM_MOD_BRIDGE_URL` 启用。可等待 `runtime.ready`，握手和快照均确认 farmersdelight 后才向该会话注册。未配置桥接时不尝试连接。
+
+| 技能 | 输入 | 验收 |
+| --- | --- | --- |
+| fd_cut_board | input 为物品或标签，count 为加工次数 1–16，可选 boardPosition、searchRadius | 放料核对板上物品和库存减少，持合规工具加工后核对清板与实际产物。spawnedDrops 单列，不作为入包证据 |
+| fd_cook_pot | output 为物品 ID，count 为目标成品数 1–8，可选 potPosition、searchRadius | 按整批向上取整。检查热源或一层导热块，按配方分配 input 与 catalyst，仅从可取 output 拿成品，核对玩家槽净增量并在 finally 关窗 |
+
+两项 count 默认 1，搜索半径默认 6，范围 1–32。方块必须可观测，交互仍受服务端距离和权限限制。失败或取消后应先检查方块、窗口及库存，不自动重放。
+
+厨锅清理与业务动作共用一份租约。清理时每次 RPC 独立限时 1.5 秒，先核对光标与原槽，必要时将物品归还到空玩家槽。原版 SIM-Bridge v1 的开锅响应可不带窗口 ID，首次检查失败时重新读取当前厨锅窗口，必要时使用 Mineflayer 观测到的厨锅 ID。若连接已断开或无法获得可靠 ID，不能确认关窗，不猜测窗口编号。写请求发出后取消或超时仍等待回包，3 秒未返回则断开桥接，写入结果仍须对账。
+
+官方译名“牛肉炖”另接受“炖牛肉”作为核验别名。
+
+重新提取时运行 `node scripts/extract-modpack-data.mjs --jar "<Jar 路径>" --mod farmersdelight --out src/modding/packs/data/farmers-delight-1.21.1.json`，再运行 `pnpm build`。提取器读取普通 ZIP/Jar 的存储和 deflate 条目，保留未支持配方的 skipped 清单。静态数据不推断其他模组或服务器动态配方。

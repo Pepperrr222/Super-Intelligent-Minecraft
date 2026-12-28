@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { resourceIdSchema, shortResourceId, tagIdSchema } from './resource-id.js';
 import { registryDataSchema, TagRegistry } from './tag-registry.js';
 import { defineRecipe, universalRecipeSchema } from './recipe-graph.js';
+import { allocateIngredients, matchesIngredient, matchingTool } from './recipe-matching.js';
 import { FARMERS_DELIGHT_PLUGIN as farmers } from './packs/farmers-delight.js';
 
 export const modRegistrySnapshotSchema = registryDataSchema.extend({
@@ -31,6 +32,8 @@ export const interactFaceParamsSchema = z.strictObject({
   heldItem: resourceIdSchema.nullable(), sneaking: z.boolean().optional(),
 });
 export const interactFaceResultSchema = z.strictObject({
+  // Some endpoints can report the opened menu immediately. Original v1 peers omit it.
+  windowId: index.optional(),
   blockBefore: block, blockAfter: block,
   inventoryDelta: z.array(item.extend({ count: z.int() })), spawnedDrops: z.array(item),
 });
@@ -70,8 +73,14 @@ export const bridgeResponseSchema = z.union([
 ]);
 export type BridgeResponse = z.infer<typeof bridgeResponseSchema>;
 
+export function isBridgeWrite(method: BridgeMethod) {
+  return method === 'world.interact_face' || method === 'window.click' || method === 'window.close';
+}
+
 export interface ModBridgeTransport {
-  request(message: BridgeRequest, signal: AbortSignal): Promise<unknown>;
+  /** A queued write can still be withdrawn. After dispatch only connection teardown may interrupt it. */
+  request(message: BridgeRequest, signal: AbortSignal, beforeSend?: AbortSignal): Promise<unknown>;
+  close?(): void;
 }
 export class BridgeRpcError extends Error {
   constructor(readonly code: number, message: string, readonly data?: unknown) { super(message); }
@@ -80,12 +89,42 @@ export class BridgeRpcError extends Error {
 /** RPC cancellation ends the wait. A timed-out write still needs reconciliation by its caller. */
 export class ModBridgeClient {
   private sequence = 0;
+  private readonly writes = new Set<Promise<unknown>>();
+  private readonly shutdown = new AbortController();
+
+  /** Caller cancellation is independent of the transport completion barrier. */
+  async settleWrites() {
+    while (this.writes.size) await Promise.allSettled([...this.writes]);
+  }
+
+  private async dispatchWrite(message: BridgeRequest, caller: AbortSignal) {
+    const connection = this.shutdown.signal;
+    // A lost reply must not leave a writable session with unknown state. Give it
+    // a bounded grace period, then retire the connection before releasing the lease.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const abandoned = () => { timer = setTimeout(() => this.close(), 3000); };
+    caller.addEventListener('abort', abandoned, { once: true });
+    let disconnected!: () => void;
+    const closed = new Promise<never>((_, reject) => {
+      disconnected = () => reject(connection.reason);
+      connection.addEventListener('abort', disconnected, { once: true });
+    });
+    try {
+      return await Promise.race([this.transport.request(message, connection, caller), closed]);
+    } finally {
+      clearTimeout(timer);
+      caller.removeEventListener('abort', abandoned);
+      connection.removeEventListener('abort', disconnected);
+    }
+  }
+
   constructor(private readonly transport: ModBridgeTransport, private readonly timeoutMs = 5000) {
     z.int().min(1).max(2_147_483_647).parse(timeoutMs);
   }
 
   async request<M extends BridgeMethod>(method: M, params: BridgeParams<M>, signal?: AbortSignal): Promise<BridgeResult<M>> {
     signal?.throwIfAborted();
+    this.shutdown.signal.throwIfAborted();
     const id = ++this.sequence;
     const message = bridgeRequestSchema.parse({ jsonrpc: '2.0', id, method, params });
     const controller = new AbortController();
@@ -96,7 +135,14 @@ export class ModBridgeClient {
       const stopped = new Promise<never>((_, reject) => {
         controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true });
       });
-      const raw = await Promise.race([this.transport.request(message, controller.signal), stopped]);
+      const write = isBridgeWrite(method);
+      const pending = write ? this.dispatchWrite(message, controller.signal) : this.transport.request(message, controller.signal);
+      if (write) {
+        this.writes.add(pending);
+        const settled = () => this.writes.delete(pending);
+        void pending.then(settled, settled);
+      }
+      const raw = await Promise.race([pending, stopped]);
       controller.signal.throwIfAborted();
       const reply = bridgeResponseSchema.parse(raw);
       if (reply.id !== id) throw new Error('Mismatched JSON-RPC request ID');
@@ -108,6 +154,11 @@ export class ModBridgeClient {
     }
   }
 
+  close() {
+    if (this.shutdown.signal.aborted) return;
+    try { this.transport.close?.(); }
+    finally { this.shutdown.abort(new Error('Bridge closed')); }
+  }
   handshake(signal?: AbortSignal) { return this.request('bridge.handshake', { protocolVersion: 1 }, signal); }
   snapshot(signal?: AbortSignal) { return this.request('registry.snapshot', {}, signal); }
   inspectWindow(params: BridgeParams<'window.inspect'> = {}, signal?: AbortSignal) {
@@ -141,11 +192,15 @@ export class InMemoryModBridge implements ModBridgeTransport {
   private readonly tags = TagRegistry.createDefault();
   private readonly boards = new Map<string, string>();
   private window: GenericWindowState | undefined;
+  private savedWindow?: GenericWindowState;
+  private serving?: string;
 
   constructor(snapshot: ModRegistrySnapshot = farmersSnapshot(), player: Stack[] = [
     { item: 'farmersdelight:tomato', count: 2 }, { item: 'bowl', count: 1 },
     { item: 'beef', count: 1 }, { item: 'carrot', count: 1 }, { item: 'potato', count: 1 },
-  ]) {
+    { item: 'apple', count: 2 }, { item: 'sugar', count: 1 }, { item: 'glass_bottle', count: 1 },
+    { item: 'farmersdelight:iron_knife', count: 1 },
+  ], private readonly random: () => number = () => 0.5) {
     this.snapshot = modRegistrySnapshotSchema.parse(snapshot);
     this.tags.hydrateFromSnapshot(this.snapshot);
     if (snapshot.loadedMods.includes(farmers.modId)) this.window = potWindow(player);
@@ -173,9 +228,10 @@ export class InMemoryModBridge implements ModBridgeTransport {
       throw new Error('No matching open window');
     }
     switch (request.method) {
-      case 'window.inspect': return window;
+      case 'window.inspect': this.cook(window.slots, true); return window;
       case 'window.close':
         if (window.cursor) throw new Error('Cursor occupied');
+        this.savedWindow = window;
         this.window = undefined;
         return { closed: true };
       case 'window.click':
@@ -189,8 +245,10 @@ export class InMemoryModBridge implements ModBridgeTransport {
     const slot = window.slots[params.slot];
     if (!slot || slot.slot === 6) throw new Error('Invalid or read-only meal slot');
     const accepts = (s: Slot, stack: Stack) => s.role === 'player'
-      || (s.role === 'catalyst' && shortResourceId(stack.item) === 'bowl')
-      || (s.role === 'input' && s.acceptedTags.some(t => this.tags.matchesItem(stack.item, t)));
+      || (s.role === 'catalyst' && this.snapshot.recipes.some(r => r.ingredients.some(i =>
+        i.role === 'catalyst' && matchesIngredient(this.tags, stack.item, i))))
+      || (s.role === 'input' && this.snapshot.recipes.some(r => r.recipeType === 'farmersdelight:cooking'
+        && r.ingredients.some(i => !i.role && matchesIngredient(this.tags, stack.item, i))));
     const move = (from: { item: Stack | null }, to: { item: Stack | null }, count: number) => {
       if (!from.item || (to.item && to.item.item !== from.item.item)) throw new Error('Incompatible stack');
       const moved = Math.min(count, 64 - (to.item?.count ?? 0));
@@ -215,38 +273,46 @@ export class InMemoryModBridge implements ModBridgeTransport {
     window.cursor = cursor.item;
   }
 
-  private cook(slots: Slot[]) {
-    // Slot 6 holds the cooked meal until a serving container is supplied in slot 7.
-    if (!slots[6].item) {
-      for (const recipe of this.snapshot.recipes.filter(r => r.recipeType === 'farmersdelight:cooking')) {
-        const inputs = structuredClone(slots.slice(0, 6));
-        const ready = recipe.ingredients.every(({ spec, count }) => {
-          if (spec === 'bowl') return true;
-          for (const s of inputs) {
-            if (!s.item || !this.tags.matchesItem(s.item.item, spec)) continue;
-            const used = Math.min(count, s.item.count);
-            count -= used;
-            s.item.count -= used;
-            if (!s.item.count) s.item = null;
-          }
-          return !count;
-        });
-        if (!ready) continue;
-        inputs.forEach(s => { slots[s.slot] = s; });
+  private cook(slots: Slot[], tick = false) {
+    // A tick resolves short recipes (e.g. rice) that also prefix a longer dish.
+    if (!slots[6].item && !slots[8].item) {
+      const stacks = slots.slice(0, 6).flatMap(s => s.item ? [s.item] : []);
+      const total = stacks.reduce((n, s) => n + s.count, 0);
+      const recipes = this.snapshot.recipes.filter(r => r.recipeType === 'farmersdelight:cooking');
+      for (const recipe of recipes) {
+        const inputs = recipe.ingredients.filter(i => !i.role);
+        const n = inputs.reduce((sum, i) => sum + i.count, 0);
+        if (total !== n || !allocateIngredients(this.tags, inputs, stacks)) continue;
+        if (!tick && stacks.length === n && recipes.some(other => {
+          const otherInputs = other.ingredients.filter(i => !i.role);
+          // Don't instantly consume a prefix, e.g. the two mushrooms in mushroom rice.
+          return otherInputs.reduce((a, i) => a + i.count, 0) > n && stacks.every(s =>
+            otherInputs.reduce((a, i) => a + (matchesIngredient(this.tags, s.item, i) ? i.count : 0), 0)
+              >= stacks.filter(x => x.item === s.item).reduce((a, x) => a + x.count, 0));
+        })) return;
+        for (const slot of slots.slice(0, 6)) slot.item = null;
         const { item, count } = recipe.outputs[0];
+        this.serving = recipe.ingredients.find(i => i.role === 'catalyst')?.spec;
         slots[6].item = { item, count };
         break;
       }
     }
-    if (slots[6].item && slots[7].item && !slots[8].item) {
+    const catalyst = slots[7].item;
+    if (slots[6].item && !slots[8].item && (!this.serving || catalyst && this.tags.matchesItem(catalyst.item, this.serving))) {
       slots[8].item = slots[6].item;
       slots[6].item = null;
-      if (!--slots[7].item.count) slots[7].item = null;
+      if (this.serving && catalyst && !--catalyst.count) slots[7].item = null;
+      this.serving = undefined;
     }
   }
 
   private cut({ position, dimension = 'overworld', heldItem, sneaking }: InteractFaceParams): InteractFaceResult {
     if (!this.snapshot.loadedMods.includes(farmers.modId)) throw new Error('No cutting board');
+    if (!heldItem && !sneaking) {
+      this.window ??= this.savedWindow;
+      const pot = { name: 'farmersdelight:cooking_pot', item: null };
+      return { windowId: this.window?.windowId, blockBefore: pot, blockAfter: pot, inventoryDelta: [], spawnedDrops: [] };
+    }
     const key = [shortResourceId(dimension), position.x, position.y, position.z].join(':');
     const state = () => ({ name: 'farmersdelight:cutting_board', item: this.boards.get(key) ?? null });
     const blockBefore = state(), current = blockBefore.item;
@@ -256,10 +322,12 @@ export class InMemoryModBridge implements ModBridgeTransport {
       this.boards.delete(key);
     } else if (current && heldItem) {
       const recipe = this.snapshot.recipes.find(r => r.recipeType === 'farmersdelight:cutting'
-        && r.station.toolSpec && this.tags.matchesItem(heldItem, r.station.toolSpec)
+        && matchingTool(this.tags, heldItem, r)
         && r.ingredients.some(i => this.tags.matchesItem(current, i.spec)));
       if (!recipe) throw new Error('No matching cutting recipe');
-      for (const { item, count } of recipe.outputs) spawnedDrops.push({ item, count });
+      for (const { item, count, chance = 1 } of recipe.outputs) {
+        if (chance === 1 || this.random() < chance) spawnedDrops.push({ item, count });
+      }
       this.boards.delete(key);
     } else if (!current && heldItem && !this.tags.matchesItem(heldItem, '#c:tools/knives')) {
       this.boards.set(key, heldItem);

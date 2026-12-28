@@ -1,5 +1,25 @@
 # SIM 项目进度
 
+## 2026-12-28 · SIM V4.1 农夫乐事（Farmer's Delight 1.21.1）全量接入 + NeoForge 1.21.1 `SIM-Bridge` 桥接模组（离线/回环与跨 Agent 评审通过，693/693 全绿）
+
+在独立分支 `feat/sim-v4.1-farmers-delight` 完成农夫乐事 TypeScript 全链路接入与 NeoForge 1.21.1 `SIM-Bridge` Java 端模组工程（完整保留已验证的 V3.5 `sim-v3.5-verified` 与 V4.0 `sim-v4.0-verified` 分支与标签，未覆盖）：
+
+- **Track 1 — TypeScript 侧农夫乐事全量数据、原生 WebSocket 桥接与单写者动态技能**：
+  - [提取脚本](scripts/extract-modpack-data.mjs) 从本机 `FarmersDelight-1.21.1-1.3.4.jar` 重复提取两次输出逐字节一致，[数据包](src/modding/packs/data/farmers-delight-1.21.1.json) 收录 333 份配方中的 **302 条静态配方**（含 **28 道厨锅**、`72` 条切菜板加工与 `33` 条拆解，显式跳过 29 条外部模组联动与 2 条无静态输入输出的特殊序列化器）、173 份物品/方块/实体标签（105 物品 + 65 方块 + 3 实体）、237 个官方中文译名键与 77 项真实 `FoodValues` 食物属性。
+  - [ws-bridge-transport.ts](src/modding/ws-bridge-transport.ts) 实现零额外依赖的原生 WebSocket JSON-RPC 2.0 传输层，并接入 [runtime.ts](src/runtime.ts)、[companion-runner.ts](src/companion-runner.ts) 与 [companion.ts](examples/companion.ts)（`SIM_MOD_BRIDGE_URL` 显式配置时才握手与注水）。
+  - [farmers-delight-skills.ts](src/modding/skills/farmers-delight-skills.ts) 与导出 Schema [docs/farmers-delight-skills.schema.json](docs/farmers-delight-skills.schema.json) 实现 `fd_cut_board` 与 `fd_cook_pot`，仅在 `loadedMods` 命中 `farmersdelight` 且具备执行端口时动态挂载，严格共享单一 `ActionExecutor` 写租约、`pendingBatch` 写前持久意图与会话标签表（中文名与 `FactLedger` 事实核验同步覆盖“牛肉炖/炖牛肉”）。插件提示 231 B，**原版零插件激活、零 `modContext` 开销，`sim-v4-0` 审批哈希保持 `b76810fee3b540a7b44b97278e63fe38452705cf41502e8b64b2c5c0e85d0505` 不变**。
+- **Track 2 — NeoForge 1.21.1 `SIM-Bridge` Java 模组（[mods/sim-bridge-neoforge-1.21.1](mods/sim-bridge-neoforge-1.21.1/README.md)）**：
+  - 独立 NeoForge 1.21.1（`21.1.265` / ModDevGradle `2.0.148` / Java 21）服务端模组 `simbridge 0.1.0`，内置零外部依赖 RFC-6455 WebSocket 服务端（默认绑定 `127.0.0.1:4319`，上限 8 连接 / 256 KiB 消息 / 8 KiB 请求头，停服安全释放端口）、全部 6 个 `SIM-Bridge v1` JSON-RPC 方法及主线程 `server.submit` 停机守卫（厨锅槽位严格映射 0–5 输入、6 只读预览拒绝点击、7 催化、8 成品）。
+  - 使用本机缓存 Gradle 8.14.3 + JDK 21.0.7 完成离线 `clean build --offline`，产出 `mods/sim-bridge-neoforge-1.21.1/build/libs/sim-bridge-neoforge-1.21.1-0.1.0.jar`（44,796 B），并通过独立 Java 协议/帧/超限连接异常注入/120 次停机重绑测试与 TS `ModBridgeClient` 真实 TCP WebSocket 跨语言联调。
+- **跨 Agent 独立评审与修复**：
+  - Qoder（`s178`）对 TS 与 Java 双侧盲审结论 **0 P0 / 2 P1 / 3 P2**，已全部修复并补齐回归：
+    - TS 侧（`s175`）：将厨锅首次 `window.inspect` 纳入 `try/finally` 清理并支持独立窗口 ID 回查与观测兜底；在 pickup 后取消/放料失败时以独立 1.5s 短超时优先归还光标物品至原槽/空槽并核验清空后再关窗；WebSocket 写请求区分排队与在途状态，发出后取消/超时保留写租约直至服务端回复或连接关闭（超过 3s 无响应主动断连）。
+    - Java 侧（`s176`）：accept 循环引入 `closeQuietly(Socket)` 隔离单连接关闭异常；厨锅催化剂计数固定为 `1`；`Windows.close` 复核 `containerMenu == inventoryMenu` 后返回真实 `closed` 状态，并完成反向故障验证与离线重新打包。
+- **离线/回环与本机冒烟验证（未连真实 Minecraft 服务器）**：
+  - `pnpm schema`、`pnpm build`、`pnpm test` 全部通过：**693/693 全绿**（0 失败、0 跳过，含 [22 项 V4.1 专项测试](test/v41-farmers-delight.test.ts)，逐条模拟全部 28 道厨锅 + 105 条切菜板配方与真实 TCP/WebSocket 回环并发/取消/断连/光标归还场景）；`git diff --check` 通过；`scripts/start-all-test.ps1 -Check -NoGame` 体检显示 `sim-v4-0:OK`。
+  - 本地启动 `dist/examples/companion.js` 冒烟核验诊断端口 `http://127.0.0.1:4318/` 返回 `HTTP 200`、标准错误输出为空（`stderr=0`），检查后已干净退出（核验时本地 `25565` 未运行 Minecraft 服务端）。
+- **未宣称完成项**：在真实运行 NeoForge 1.21.1 + `FarmersDelight-1.21.1-1.3.4.jar` + `sim-bridge-neoforge-1.21.1-0.1.0.jar` 的模组服务器上的游戏内联调与真实 LLM 端到端实测尚未执行，仍保留在 [路线图](docs/ROADMAP.md)。
+
 ## 2026-12-27 · SIM V4（`sim-v4-0`）模组就绪架构（通用标签 + AND/OR 任务依赖树 DAG + 桥接协议）：跨 Agent 评审 0 P0/0 P1、671/671 单测全绿、独立真服 1.21.1 + 真实 DeepSeek 双套件 7/7 全绿
 
 `sim-v4-0` 在独立分支 `feat/sim-v4-mod-dag-tags` 完成全部开发、评审与实机验收（原已验证 V3.5 `sim-v3-2` 完整保留于 `feat/sim-actions-ts` 与 Git 标签 `sim-v3.5-verified`，未覆盖），设计见 [docs/v4-mod-dag-tags-rfc.md](docs/v4-mod-dag-tags-rfc.md)：

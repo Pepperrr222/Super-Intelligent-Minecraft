@@ -1,0 +1,36 @@
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev' version '2.0.148'
+}
+
+group = 'org.simbridge'
+version = '0.1.0'
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-Xlint:deprecation']
+}
+
+neoForge {
+    version = '21.1.265'
+    mods {
+        simbridge {
+            sourceSet sourceSets.main
+        }
+    }
+}
+
+sourceSets {
+    protocolTest {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += compileClasspath
+    }
+}
+
+tasks.register('protocolTest', JavaExec) {
+    dependsOn protocolTestClasses
+    classpath = sourceSets.protocolTest.runtimeClasspath
+    mainClass = 'org.simbridge.ProtocolChecks'
+}
+check.dependsOn protocolTest

@@ -1,8 +1,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
-Promise.all([import('../dist/src/schema.js'), import('../dist/src/basic-operations.js'),import('../dist/src/stage-plan.js'),import('../dist/src/companion-skills.js'),import('../dist/src/agent-contract.js')]).then(([{actionJsonSchema,queryJsonSchema,basicOperationJsonSchema,inputJsonSchema},{operationCatalog},{stagePlanSchema},{companionSkillSchema},{agentDecisionSchema}]) => {
+Promise.all([import('../dist/src/schema.js'), import('../dist/src/basic-operations.js'),import('../dist/src/stage-plan.js'),import('../dist/src/companion-skills.js'),import('../dist/src/agent-contract.js'),import('../dist/src/modding/skills/farmers-delight-params.js')]).then(([{actionJsonSchema,queryJsonSchema,basicOperationJsonSchema,inputJsonSchema},{operationCatalog},{stagePlanSchema},{companionSkillSchema},{agentDecisionSchema},{farmersSkillSchema}]) => {
   const target=path.join(__dirname,'../docs/actions.schema.json');
   fs.mkdirSync(path.dirname(target),{recursive:true});
+  fs.writeFileSync(path.join(__dirname,'../docs/farmers-delight-skills.schema.json'),JSON.stringify(inputJsonSchema(farmersSkillSchema),null,2)+'\n');
   fs.writeFileSync(target,JSON.stringify(actionJsonSchema,null,2)+'\n');
   fs.writeFileSync(path.join(__dirname,'../docs/queries.schema.json'),JSON.stringify(queryJsonSchema,null,2)+'\n');
   fs.writeFileSync(path.join(__dirname,'../docs/operations.schema.json'),JSON.stringify(basicOperationJsonSchema,null,2)+'\n');

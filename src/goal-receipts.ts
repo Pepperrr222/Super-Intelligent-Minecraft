@@ -93,7 +93,7 @@ function smeltFromEffect(effect: EffectLike): SmeltReceipt | undefined {
 
 function craftFromEffect(effect: EffectLike): CraftReceipt | undefined {
   const op = operation(effect);
-  if (effect.status !== 'succeeded' || (op !== 'craft_output' && op !== 'craft')) return undefined;
+  if (effect.status !== 'succeeded' || (op !== 'craft_output' && op !== 'craft' && op !== 'fd_cook_pot' && op !== 'fd_cut_board')) return undefined;
   const data = record(effect.data);
   if (!data || data.evidence !== 'inventory_delta' || !name(data.item) || !positiveCount(data.gained)) return undefined;
   return { item: data.item, count: data.gained };

@@ -65,6 +65,7 @@ const supervisor = startCompanionSupervisor({
     version,
   }),
   createRuntime: bot => new CompanionRuntime(bot, {
+    modBridge: process.env.SIM_MOD_BRIDGE_URL ? { url: process.env.SIM_MOD_BRIDGE_URL } : undefined,
     owners,
     diagnostics,
     knowledgeScope: `${identity}:${process.env.MC_WORLD_ID ?? 'default-world'}`,

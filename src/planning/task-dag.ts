@@ -172,7 +172,7 @@ export function compileRecipeDag(options: CompileRecipeDagOptions): TaskDag {
       simpleStations.set(target, node);
       return;
     }
-    const variants = isTagSpec(target) ? 0 : recipeProvider.lookup(target).length;
+    const variants = isTagSpec(target) ? 0 : recipeProvider.lookup(target).filter(r => !r.recipeId?.includes(':salvaging/')).length;
     const stored = containerMemory.some(c => c.items.some(s => tags.matchesItem(s.item, target)));
     if (!isTagSpec(target) && !variants && !stored) {
       simpleStations.set(target, node);
@@ -244,7 +244,10 @@ export function compileRecipeDag(options: CompileRecipeDagOptions): TaskDag {
       candidates.push({ recipe, output });
     }
     // A tag can also be satisfied directly, e.g. coal instead of smelting charcoal.
-    if (!candidates.length || isTagSpec(target)) routes.push({ gather: true });
+    // Salvage is optional. Don't turn an ordinary furnace into a mandatory
+    // furnace-minecart disassembly chain when gathering or building is possible.
+    if (!candidates.length || isTagSpec(target) || candidates.every(r => 'recipe' in r
+        && r.recipe.recipeId?.includes(':salvaging/'))) routes.push({ gather: true });
     routes.push(...candidates);
     // Admit only routes whose mandatory prerequisites fit. Reserve their
     // minimum costs up front so the first route cannot starve its siblings.
@@ -295,11 +298,14 @@ export function compileRecipeDag(options: CompileRecipeDagOptions): TaskDag {
         inputs.set(key, { ...input, count: (prior?.count ?? 0) + input.count });
       }
       const ingredients = [...inputs.values()];
+      if (recipe.recipeId && recipeType === 'minecraft:crafting_shaped') {
+        ingredients.sort((a, b) => b.count - a.count);
+      }
       const stations = [facility.requiresHeatSource, facility.kind === 'inventory' ? undefined : facility.blockSpec]
         .filter((s): s is string => !!s).map(normalize);
       const required = ingredients.length + stations.length + Number(!!facility.toolSpec);
       if (end - nodes.length < required) throw new Error('Invalid recipe budget reservation');
-      const craft = recipeType === 'minecraft:crafting';
+      const craft = ['minecraft:crafting', 'minecraft:crafting_shaped', 'minecraft:crafting_shapeless'].includes(recipeType);
       action.kind = craft ? 'craft' : facility.kind === 'world_interact' ? 'interact' : 'process';
       action.recipeRef = recipe.recipeRef;
       action.stationSpec = facility.blockSpec;
@@ -316,7 +322,12 @@ export function compileRecipeDag(options: CompileRecipeDagOptions): TaskDag {
         const coalFuel = recipe.revision === 'sim-smelting-v1' && input.spec === '#minecraft:coals';
         const quantity = input.count * (input.consumed === false ? 1 : coalFuel ? Math.ceil(batches / 8) : batches);
         const name = normalize(input.spec);
-        const cap = nextLimit();
+        const available = nextLimit();
+        // Share expansion space among a mod recipe's siblings so a recursive
+        // recycling branch cannot exhaust the entire frontier.
+        const cap = recipe.recipeId && reserved
+          ? Math.min(available, nodes.length + Math.max(9, 1 + Math.ceil((available - nodes.length - 1) / (reserved + 1))))
+          : available;
         if (input.kind && input.kind !== 'item') {
           const leaf = add(action, 'acquire', name, quantity);
           leaf.resourceKind = input.kind;

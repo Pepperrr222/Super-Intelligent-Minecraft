@@ -11,6 +11,7 @@ export interface ManagedBot {
 }
 
 export interface ManagedRuntime {
+  readonly ready?: Promise<void>;
   start(): (() => void) | void;
   stop(): void;
   whenStopped?(): Promise<void>;
@@ -224,13 +225,15 @@ export function startCompanionSupervisor<TBot extends ManagedBot, TRuntime exten
       });
     };
 
-    const onSpawn = () => {
+    const onSpawn = async () => {
       if (settled || stopped || spawned) return;
       if (connectTimer) { clearTimeout(connectTimer); connectTimer = undefined; }
       spawned = true;
       spawnedAt = now();
       try {
         runtime = options.createRuntime(bot);
+        if (runtime.ready) await runtime.ready;
+        if (settled || stopped) return;
         runtime.start();
         options.onSpawn?.({ bot, runtime, attempt });
       } catch (error) {

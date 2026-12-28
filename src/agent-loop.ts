@@ -532,7 +532,7 @@ export class AgentLoop {
     const client = chat ? this.options.simpleModel || this.options.model || this.options.director : undefined;
     if (client) this.brain.assertReady('decision');
     const result = await this.social.respond({
-      message, classification, factLedger: ledger, memory,
+      message, classification, factLedger: ledger, memory, tagRegistry: this.knowledge.tagRegistry,
       persona: this.options.persona && buildPersonaContext(this.options.persona, this.state.companionMemory, this.state.recent, message.player),
       recentChat: this.state.recent.slice(-4), fastLlm: client, signal: this.socialAbort.signal,
     });
@@ -549,7 +549,7 @@ export class AgentLoop {
         ? executionLedger(this.state, fresh.data, this.runningBatch(), (containers.data as any)?.containers, this.targetSource(this.runningBatch()))
         : ledger;
       const factInput = classification.category === 'memory_query' && memory ? { memory } : freshLedger;
-      const candidate = deterministicSocialReply(classification.category, factInput, message.text, this.options.persona);
+      const candidate = deterministicSocialReply(classification.category, factInput, message.text, this.options.persona, this.knowledge.tagRegistry);
       reply = this.speechProblem(candidate, freshLedger, message.player) ? '我还在忙手头的活儿，稍等下。' : candidate;
     }
     this.state.recent = [...this.state.recent, { player: message.player, text: message.text, at: message.receivedAt }].slice(-16);
@@ -561,7 +561,7 @@ export class AgentLoop {
   private emitCompanionSpeech(player: string, text: string, ledger: FactLedger, kind: 'goal' | 'progress' | 'steering') {
     const goal = this.state.goal;
     if (!goal || this.closed || this.storageFailed) return false;
-    const verified = verifySpeechAgainstFacts(text, ledger, { player, narration: true });
+    const verified = verifySpeechAgainstFacts(text, ledger, { player, narration: true, tagRegistry: this.knowledge.tagRegistry });
     if (!verified.ok) {
       this.options.diagnostics?.emit('validation', 'blocked', '发言缺少事实依据', { kind, text, violations: verified.violations });
       return false;
@@ -577,7 +577,7 @@ export class AgentLoop {
   }
 
   private speechProblem(text: string, ledger: FactLedger, player: string) {
-    const verified = verifySpeechAgainstFacts(text, ledger, { player });
+    const verified = verifySpeechAgainstFacts(text, ledger, { player, tagRegistry: this.knowledge.tagRegistry });
     if (!verified.ok) return 'FACT_CONFLICT：' + verified.correctionHint + '。根据 factLedger 纠正，不能确认时明确说明。';
   }
 
@@ -1732,7 +1732,9 @@ export class AgentLoop {
     this.check(epoch);
     this.scheduler.submit({ id, goal: goal.objective, deadline: Math.min(goal.deadline,stageDeadline ?? Infinity, Date.now() + Math.min(120_000, goal.budget.activeMs)),
       steps: skill ? [{id:'skill-0',actions:[],skill,idempotent:false,operationPolicy:{maxActions:reservedActions,
-        allowed:availableOperations((this.state.events.filter(e=>e.kind==='observation').at(-1)?.data as any)?.data?.version,this.options.capabilities).filter(t=>t!=='say')}}]
+        allowed:skill.id === 'fd_cut_board' || skill.id === 'fd_cook_pot'
+          ? [skill.id]
+          : availableOperations((this.state.events.filter(e=>e.kind==='observation').at(-1)?.data as any)?.data?.version,this.options.capabilities).filter(t=>t!=='say')}}]
         : operations.map((operation, i) => ({ id: `op-${i}`, actions: [{ type: 'operate', operation }], idempotent: false })),
       metadata: { goalId: goal.id, revision, owner: goal.owner, agent: 'v2' } });
     this.activeBatch = id;

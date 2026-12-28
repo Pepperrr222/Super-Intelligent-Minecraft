@@ -1,0 +1,217 @@
+package org.simbridge;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import java.io.*;
+import java.net.*;
+import java.nio.ByteBuffer;
+import java.util.Arrays;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+/** Plain Java smoke tests. No game or external test framework is required. */
+public final class ProtocolChecks {
+    private static final String HOST = "127.0.0.1";
+    private static final String UPGRADE = "GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n"
+            + "Connection: keep-alive, Upgrade\r\nSec-WebSocket-Version: 13\r\n"
+            + "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+    private static final BridgeRpc RPC = new BridgeRpc((method, params) -> {
+        if (method.equals("window.close")) throw new BridgeRpc.Failure("Cursor occupied");
+        JsonObject result = new JsonObject();
+        result.addProperty("called", method);
+        result.add("params", params);
+        return result;
+    });
+
+    private static void check(boolean ok) {
+        if (!ok) throw new AssertionError();
+    }
+
+    private static String request(String method, String params) {
+        return "{\"jsonrpc\":\"2.0\",\"id\":\"厨锅\",\"method\":\"" + method + "\",\"params\":" + params + "}";
+    }
+
+    private static void expect(String method, String params, int code) {
+        var reply = JsonParser.parseString(RPC.reply(request(method, params))).getAsJsonObject();
+        check(reply.get("id").getAsString().equals("厨锅"));
+        check(reply.get("jsonrpc").getAsString().equals("2.0"));
+        if (code == 0) check(reply.getAsJsonObject("result").get("called").getAsString().equals(method));
+        else check(reply.getAsJsonObject("error").get("code").getAsInt() == code);
+    }
+
+    private static void routing() {
+        expect("bridge.handshake", "{\"protocolVersion\":1}", 0);
+        expect("registry.snapshot", "{}", 0);
+        expect("window.inspect", "{}", 0);
+        expect("window.click", "{\"windowId\":1,\"slot\":0,\"button\":\"right\",\"shift\":true}", 0);
+        expect("window.close", "{\"windowId\":1}", -32000);
+        String face = "{\"position\":{\"x\":0,\"y\":70,\"z\":-5},\"face\":\"up\"";
+        expect("world.interact_face", face + ",\"heldItem\":null}", 0);
+        expect("world.interact_face", face + ",\"heldItem\":\"farmersdelight:iron_knife\",\"sneaking\":true}", 0);
+        expect("world.interact_face", face + "}", -32602);
+        expect("world.interact_face", face + ",\"heldItem\":\"#c:tools\"}", -32602);
+        expect("bridge.handshake", "{\"protocolVersion\":2}", -32602);
+        expect("bridge.handshake", "{\"protocolVersion\":\"1\"}", -32602);
+        expect("registry.snapshot", "{\"extra\":1}", -32602);
+        expect("window.inspect", "{\"windowId\":-1}", -32602);
+        expect("window.click", "{\"windowId\":1,\"slot\":1.5}", -32602);
+        expect("window.click", "{\"windowId\":1,\"slot\":0,\"shift\":1}", -32602);
+        expect("window.close", "{}", -32602);
+        expect("other", "{}", -32601);
+        check(RPC.reply("{").contains("-32700"));
+        check(RPC.reply("[]").contains("-32600"));
+        check(RPC.reply(request("window.inspect", "{}").replace("\"厨锅\"", "123")).contains("\"id\":123,"));
+    }
+
+    private static Socket connect(int port, boolean browser) throws IOException {
+        Socket s = new Socket(HOST, port);
+        s.setSoTimeout(4000);
+        String headers = UPGRADE + (browser ? "Origin: https://example.org\r\n" : "") + "\r\n";
+        s.getOutputStream().write(headers.getBytes(UTF_8));
+        var reader = new BufferedReader(new InputStreamReader(s.getInputStream(), UTF_8));
+        String response = reader.readLine();
+        check(response.contains(browser ? "400" : "101"));
+        String line;
+        boolean accept = false;
+        while (!(line = reader.readLine()).isEmpty())
+            if (line.equals("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")) accept = true;
+        check(browser != accept);
+        return s;
+    }
+
+    private static void send(Socket s, int first, byte[] data) throws IOException {
+        var out = new DataOutputStream(new BufferedOutputStream(s.getOutputStream()));
+        out.writeByte(first);
+        if (data.length < 126) out.writeByte(128 | data.length);
+        else if (data.length <= 65535) { out.writeByte(254); out.writeShort(data.length); }
+        else { out.writeByte(255); out.writeLong(data.length); }
+        out.writeInt(0x01020304);
+        for (int i = 0; i < data.length; i++) out.writeByte(data[i] ^ ((i % 4) + 1));
+        out.flush();
+    }
+
+    private static byte[] read(Socket s, int op) throws IOException {
+        var in = new DataInputStream(s.getInputStream());
+        check(in.readUnsignedByte() == (128 | op));
+        int n = in.readUnsignedByte();
+        check(n < 128);
+        if (n == 126) n = in.readUnsignedShort();
+        else if (n == 127) n = Math.toIntExact(in.readLong());
+        byte[] data = new byte[n];
+        in.readFully(data);
+        return data;
+    }
+
+    private static void connectionLimit() throws IOException {
+        // A TCP reset alone does not reliably make Socket.close() throw on every OS.
+        // Give the first over-limit connection a real socket with a deterministic close failure.
+        var listener = new ServerSocket(0, 8, InetAddress.getByName(HOST)) {
+            private int accepted;
+            volatile boolean injected;
+
+            @Override public Socket accept() throws IOException {
+                if (++accepted != SimBridgeWebSocketServer.MAX_CLIENTS + 1) return super.accept();
+                Socket rejected = new Socket() {
+                    @Override public void close() throws IOException {
+                        super.close();
+                        injected = true;
+                        throw new IOException("Injected peer close failure");
+                    }
+                };
+                implAccept(rejected);
+                return rejected;
+            }
+        };
+        try (var server = new SimBridgeWebSocketServer(listener, RPC::reply)) {
+            int port = server.port();
+            Socket[] active = new Socket[SimBridgeWebSocketServer.MAX_CLIENTS];
+            try {
+                for (int i = 0; i < active.length; i++) active[i] = connect(port, false);
+                // The second rejection proves the accept loop advanced past the injected exception.
+                for (int i = 0; i < 2; i++) {
+                    try (Socket extra = new Socket(HOST, port)) {
+                        extra.setSoTimeout(4000);
+                        check(extra.getInputStream().read() == -1);
+                    }
+                }
+                check(listener.injected && !listener.isClosed());
+                send(active[0], 137, new byte[]{42});
+                check(Arrays.equals(read(active[0], 10), new byte[]{42}));
+
+                active[0].setSoLinger(true, 0);
+                active[0].close(); // abrupt reset on an established session
+                for (int i = 1; i < active.length; i++) {
+                    send(active[i], 136, new byte[0]);
+                    check(read(active[i], 8).length == 0);
+                }
+            } finally {
+                for (Socket socket : active) if (socket != null) socket.close();
+            }
+            try (Socket fresh = connect(port, false)) {
+                String message = request("bridge.handshake", "{\"protocolVersion\":1}");
+                send(fresh, 129, message.getBytes(UTF_8));
+                check(new String(read(fresh, 1), UTF_8).equals(RPC.reply(message)));
+            }
+        }
+    }
+
+    private static void frames(int port) throws IOException {
+        try (Socket s = connect(port, false)) {
+            String request = request("window.inspect", "{}");
+            byte[] bytes = request.getBytes(UTF_8);
+            int split = request.indexOf('厨') + 1;
+            send(s, 1, Arrays.copyOf(bytes, split));
+            send(s, 137, new byte[]{7});
+            check(Arrays.equals(read(s, 10), new byte[]{7}));
+            send(s, 138, new byte[0]);
+            send(s, 128, Arrays.copyOfRange(bytes, split, bytes.length));
+            check(new String(read(s, 1), UTF_8).equals(RPC.reply(request)));
+            for (int n : new int[]{125, 126, 65535, 65536}) {
+                String message = request.replace("厨锅", "x".repeat(n - request.length() + 2));
+                send(s, 129, message.getBytes(UTF_8));
+                check(new String(read(s, 1), UTF_8).equals(RPC.reply(message)));
+            }
+            send(s, 136, new byte[]{3, (byte)232});
+            check(ByteBuffer.wrap(read(s, 8)).getShort() == 1000);
+        }
+        try (Socket ignored = connect(port, true)) { }
+        try (Socket s = connect(port, false)) {
+            s.getOutputStream().write(new byte[]{(byte)129, 0});
+            check(ByteBuffer.wrap(read(s, 8)).getShort() == 1002);
+        }
+        try (Socket s = connect(port, false)) {
+            send(s, 129, new byte[]{(byte)255});
+            check(ByteBuffer.wrap(read(s, 8)).getShort() == 1007);
+        }
+        try (Socket s = connect(port, false)) {
+            s.getOutputStream().write(ByteBuffer.allocate(10).put((byte)129).put((byte)255).putLong(300000).array());
+            check(ByteBuffer.wrap(read(s, 8)).getShort() == 1009);
+        }
+    }
+
+    public static void main(String[] args) throws IOException {
+        routing();
+        connectionLimit();
+        try (var server = new SimBridgeWebSocketServer(HOST, 0, RPC::reply)) {
+            frames(server.port());
+        }
+        // Exercise both an already-blocked reader and a stop racing completion of HTTP upgrade.
+        for (int i = 0; i < 20; i++) {
+            try (var server = new SimBridgeWebSocketServer(HOST, 0, RPC::reply);
+                 Socket s = connect(server.port(), false)) {
+                int port = server.port();
+                if ((i & 1) == 0) {
+                    send(s, 137, new byte[0]);
+                    check(read(s, 10).length == 0);
+                }
+                server.close();
+                check(ByteBuffer.wrap(read(s, 8)).getShort() == 1001);
+                try (var rebound = new ServerSocket(port, 1, InetAddress.getByName(HOST))) {
+                    check(rebound.isBound());
+                }
+            }
+        }
+        System.out.println("SIM-Bridge protocol and loopback WebSocket checks passed");
+    }
+}
