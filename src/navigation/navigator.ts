@@ -406,17 +406,72 @@ export class Navigator {
     let pickupClosed = false;
     const totalMs = ctx.deadlineAt ? Math.max(1000, ctx.deadlineAt - Date.now()) : 30_000;
     const stall = this.tuning.stallMs;
-    const canAscend = (cfg.allowPillarUp || cfg.allowDigAscent) && (b.entity?.position?.y ?? 0) < dest.y - 0.8;
 
     try {
       await clearEncapsulatingSoftCover(b, ctx);
       await this.openNearbyBlockingPassages(goalPoint, openedPassages, ctx);
+
+      // Long-distance overland stepping: single-shot A* to 48+ blocks away often hits unloaded
+      // chunks, terrain ridges, or guessed Y coordinates. Walk in bounded ~28-block XZ hops first
+      // until within local range, then hand off to exact 3D GoalNear.
+      const overlandHopLimit = 14;
+      const overlandStepBlocks = 28;
+      const overlandTriggerBlocks = 48;
+      for (let hop = 0; hop < overlandHopLimit; hop++) {
+        ctx.check();
+        const cur = b.entity?.position;
+        if (!cur) break;
+        const dx = dest.x + 0.5 - cur.x;
+        const dz = dest.z + 0.5 - cur.z;
+        const hDist = Math.hypot(dx, dz);
+        if (hDist <= overlandTriggerBlocks) break;
+        const remaining = ctx.deadlineAt ? ctx.deadlineAt - Date.now() : totalMs;
+        if (remaining < 3500) break;
+
+        const baseAngle = Math.atan2(dz, dx);
+        const hopDist = Math.min(overlandStepBlocks, hDist - 6);
+        const candidates = [0, 0.55, -0.55]; // straight, then ±~31° lateral flanks around cliffs/ponds
+        let advanced = false;
+        let lastOutcome: GotoOutcome | undefined;
+        for (const offset of candidates) {
+          ctx.check();
+          const angle = baseAngle + offset;
+          const dist = offset === 0 ? hopDist : Math.min(20, hopDist);
+          const wx = Math.floor(cur.x + Math.cos(angle) * dist);
+          const wz = Math.floor(cur.z + Math.sin(angle) * dist);
+          const hopGoal = new goals.GoalXZ(wx, wz);
+          const hopBudget = Math.min(12_000, Math.max(3000, remaining * 0.45));
+          const beforeDist = hDist;
+          const hopStartPos = cur.clone();
+          const hopOutcome = await this.gotoWatched(hopGoal, { x: wx, y: Math.floor(cur.y), z: wz }, ctx, hopBudget, stall);
+          lastOutcome = hopOutcome;
+          ctx.check();
+          const after = b.entity?.position;
+          const afterDist = after ? Math.hypot(dest.x + 0.5 - after.x, dest.z + 0.5 - after.z) : beforeDist;
+          if (beforeDist - afterDist >= 3.5) {
+            advanced = true;
+            break;
+          }
+          // If the straight hop stalled completely without moving at all, don't burn multiple stall windows.
+          if (offset === 0 && hopOutcome.stopReason === 'NO_PROGRESS' && (!after || after.distanceTo(hopStartPos) < 0.75)) {
+            throw this.failure(hopOutcome);
+          }
+        }
+        if (!advanced) {
+          if (lastOutcome && (lastOutcome.error || lastOutcome.stopReason)) throw this.failure(lastOutcome);
+          break;
+        }
+      }
+
       const start = b.entity?.position?.clone();
+      const startHGap = start ? Math.hypot(dest.x + 0.5 - start.x, dest.z + 0.5 - start.z) : Infinity;
+      const startDy = start ? dest.y - start.y : 0;
+      const canAscend = (cfg.allowPillarUp || cfg.allowDigAscent) && startDy > 0.8 && (startHGap <= 20 || startDy >= 3.5);
 
       // A same-column goal above us is an ascent, not a walking path. Skipping the doomed A* search
       // also keeps short moveTo calls (for example one level up) inside their timeout. For a distant
       // high goal, only give A* a short chance to find an existing staircase/cave before climbing here.
-      const sameColumn = Boolean(start && Math.hypot(dest.x + 0.5 - start.x, dest.z + 0.5 - start.z) <= Math.max(1, req.range));
+      const sameColumn = Boolean(start && startHGap <= Math.max(1, req.range));
       const needsAscent = canAscend && !this.arrived(dest, req.range);
       let outcome: GotoOutcome = needsAscent && sameColumn
         ? { stopReason: 'NO_PROGRESS' }
@@ -437,7 +492,8 @@ export class Navigator {
       if (outcome.error || outcome.stopReason) {
         const failure = this.failure(outcome);
         const pos = b.entity?.position;
-        if (pos && dest.y > pos.y + 0.8 && (cfg.allowPillarUp || cfg.allowDigAscent)) {
+        const dyNow = pos ? dest.y - pos.y : 0;
+        if (pos && dyNow > 0.8 && (hGap <= 20 || dyNow >= 3.5) && (cfg.allowPillarUp || cfg.allowDigAscent)) {
           try {
             b.pathfinder.setGoal(null);
           } catch {

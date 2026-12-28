@@ -995,7 +995,9 @@ export class AgentLoop {
     this.state.goal.status = 'paused';
     this.recordGoalHistory(this.state.goal, 'paused', reason);
     this.record('control', { reason });
-    this.say(this.state.goal.owner, reason, kind);
+    const pos = this.latestSnapshot()?.position;
+    const posHint = pos ? `；位置=(${Math.floor(pos.x)}, ${Math.floor(pos.y)}, ${Math.floor(pos.z)})` : '';
+    this.say(this.state.goal.owner, `${reason}${posHint}`, kind);
   }
   private check(epoch: number) { if (this.closed || this.storageFailed || epoch !== this.epoch) throw new Error('STALE_AGENT_TURN'); }
   private async call<R extends BrainRole>(
@@ -1280,7 +1282,11 @@ export class AgentLoop {
         if (this.state.pendingRequest?.player === message.player) this.state.pendingRequest = undefined;
         if (res.queued) {
           this.record('memory', { reason: 'queue', queuedGoalId: nextGoal.id, position: res.position, messageId: message.id });
-          this.say(message.player, `已加入待办队列（第 ${res.position} 位）：${nextGoal.objective}，当前任务完成后会自动开始。`, 'queue_enqueued');
+          if (this.options.persona?.dialogueMode === 'natural' && route.speech?.trim()) {
+            this.say(message.player, route.speech.trim());
+          } else {
+            this.say(message.player, `已加入待办队列（第 ${res.position} 位）：${nextGoal.objective}，当前任务完成后会自动开始。`, 'queue_enqueued');
+          }
           return;
         }
         if (res.finalized) {
@@ -1312,7 +1318,10 @@ export class AgentLoop {
         this.record('memory', { reason: 'preempt', suspendedGoalId: res.suspended?.id, messageId: message.id });
         if (res.suspended) {
           this.recordGoalHistory(res.suspended, 'preempted');
-          this.say(message.player, `已暂时挂起「${res.suspended.objective}」，先处理：${nextGoal.objective}`, 'preempt_suspend');
+          // Avoid sending two back-to-back replies when startGoal() will already speak route.speech.
+          if (!(this.options.persona?.dialogueMode === 'natural' && route.speech?.trim())) {
+            this.say(message.player, `已暂时挂起「${res.suspended.objective}」，先处理：${nextGoal.objective}`, 'preempt_suspend');
+          }
         }
         await startGoal(); return;
       }

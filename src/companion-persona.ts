@@ -603,18 +603,42 @@ export function formatCompanionNotice(kind: NoticeKind, detail: string, persona:
     return /对账中|技能|skill\.id|当前任务【|reconciling|waiting_(world|player)/i.test(detail)
       ? '我在看看手头的事怎么样了' : sanitizePlayerSpeech(detail, persona);
   }
+  const owners = new Set(memory?.preferences?.map(p => p.owner.toLowerCase()));
+  const adapted = buildPersonaContext(persona, memory, [], owner ?? (owners.size === 1 ? memory?.preferences?.[0].owner : undefined));
+  const lead = adapted.playerAddress ? adapted.playerAddress + '，' : '';
+
+  if (/^paused_(no_progress|stalled_move|readonly|reconcile|budget|deadline)$/.test(kind)) {
+    const posMatch = detail.match(/位置=\((-?\d+),\s*(-?\d+),\s*(-?\d+)\)/);
+    const where = posMatch ? `我现在停在 (${posMatch[1]}, ${posMatch[2]}, ${posMatch[3]}) 这边，` : '我这边';
+    let text: string;
+    if (kind === 'paused_reconcile') {
+      text = `${lead}${where}刚才那下没看清有没有生效，怕弄重了先停一下；您看一眼没问题的话叫我继续就行。`;
+    } else if (kind === 'paused_budget' || kind === 'paused_deadline') {
+      text = `${lead}${where}忙活了好一阵先歇口气，想让我接着干直接说一声就行。`;
+    } else if (/ASCENT_BLOCKED|无法上升/.test(detail)) {
+      text = `${lead}${where}前面坡太陡被地形挡住上不去了。方便给我带高度的坐标，或者您帮我垫两格路、往我这边靠一点吗？`;
+    } else if (kind === 'paused_stalled_move' || /NO_PATH|PATH_BLOCKED|NAV_NO_PROGRESS|NAV_SEARCH_TIMEOUT|GOAL_NOT_REACHED|没有找到通往目标的路径|寻路超时|导航没有进展/.test(detail)) {
+      text = `${lead}${where}路被地形或障碍挡住绕不过去了。您看要我换个方向绕过去，还是您往这边走几步接我一下？`;
+    } else if (/EMPTY_SEARCH|OUTSIDE_PERCEPTION|PLAYER_NOT_VISIBLE|找不到|视野/.test(detail)) {
+      text = `${lead}${where}周围视野里还没找到目标。方便报一下大概坐标，或者带我走近一点吗？`;
+    } else if (/MISSING_ITEMS|INSUFFICIENT_ITEMS|缺少|材料|工具/.test(detail)) {
+      text = `${lead}${where}手头材料或工具还不够，先停一下；您有多的丢给我，或者告诉我箱子在哪我就接着办。`;
+    } else if (kind === 'paused_readonly') {
+      text = `${lead}${where}看了半天还没找到合适的下手点，您能指一下具体位置或给个提示吗？`;
+    } else {
+      text = `${lead}${where}试了几次没走通，先停一下；您看要我换个法子，还是带我过去看看？`;
+    }
+    return sanitizePlayerSpeech(text, persona);
+  }
+
   const ack = /^(control_(stop|pause|resume)|preempt_suspend|queue_enqueued)$/.test(kind);
   if (!ack) return notices[kind];
   const prefix = { default: '行', chill: '行呀', energetic: '好呀！', tsundere: '哼，好吧', knight: '遵命', jarvis: '如您所愿', custom: '好' };
-  // The four-argument API can infer a single owner, but never mix players.
-  const owners = new Set(memory?.preferences?.map(p => p.owner.toLowerCase()));
-  const adapted = buildPersonaContext(persona, memory, [], owner ?? (owners.size === 1 ? memory?.preferences?.[0].owner : undefined));
   const greeting = prefix[persona.preset ?? 'default'];
   const short = /高冷|简短|少废话|冷淡|terse/i.test(adapted.speakingStyle);
   const forbidden = adapted.memoryStyleAdaptations.some(({ key, value }) =>
     /禁语|别说|不要|avoid saying|don't say/i.test(key + value)
     && (value.includes(greeting) || key.includes(greeting) || /口癖|口头禅/.test(value)));
-  const lead = adapted.playerAddress ? adapted.playerAddress + '，' : '';
   const response = !greeting || short || forbidden ? '' : greeting + (greeting.endsWith('！') ? '' : '，');
   return sanitizePlayerSpeech(lead + response + notices[kind], persona);
 }
