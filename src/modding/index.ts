@@ -9,3 +9,4 @@ export * from './runtime-knowledge.js';
 export * from './ws-bridge-transport.js';
 export * from './skills/farmers-delight-params.js';
 export * from './skills/farmers-delight-skills.js';
+export * from './neoforge-handshake.js';

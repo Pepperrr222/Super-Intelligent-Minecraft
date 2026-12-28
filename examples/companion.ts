@@ -1,6 +1,6 @@
 import { protocolCompatibility } from '../src/protocol-compat.js';
 import mineflayer from 'mineflayer';
-import { CompanionRuntime, startCompanionSupervisor } from '../src/index.js';
+import { CompanionRuntime, startCompanionSupervisor, attachNeoForgeProtocolCompat } from '../src/index.js';
 import { DiagnosticBus } from '../src/diagnostics.js';
 import { startDiagnosticServer } from '../src/diagnostic-server.js';
 import { resolve } from 'node:path';
@@ -55,15 +55,21 @@ const supervisor = startCompanionSupervisor({
   initialDelayMs: parseOptionalInt(process.env.SIM_RECONNECT_INITIAL_DELAY_MS),
   maxDelayMs: parseOptionalInt(process.env.SIM_RECONNECT_MAX_DELAY_MS),
   connectTimeoutMs: parseOptionalInt(process.env.SIM_CONNECT_TIMEOUT_MS),
-  createBot: () => mineflayer.createBot({
-    ...protocolCompatibility(version),
-    host,
-    port,
-    username,
-    auth,
-    profilesFolder: '.auth',
-    version,
-  }),
+  createBot: () => {
+    const bot = mineflayer.createBot({
+      ...protocolCompatibility(version),
+      host,
+      port,
+      username,
+      auth,
+      profilesFolder: '.auth',
+      version,
+    });
+    if (process.env.SIM_MOD_BRIDGE_URL) {
+      attachNeoForgeProtocolCompat(bot);
+    }
+    return bot;
+  },
   createRuntime: bot => new CompanionRuntime(bot, {
     modBridge: process.env.SIM_MOD_BRIDGE_URL ? { url: process.env.SIM_MOD_BRIDGE_URL } : undefined,
     owners,
