@@ -210,8 +210,9 @@ export function verifySpeechAgainstFacts(text: string, ledger: FactLedger, conte
     if (!violations.some(v => v.kind === kind)) violations.push({ kind, detail });
   }
   for (const sentence of text.split(/[。；;！!\n]/)) {
-    const futureSentence = /(?:接下来|马上|这就|待会|准备|打算|要去|再去|先去|现在去)/.test(sentence);
+    const futureSentence = /(?:接下来|马上|这就|待会|稍后|随后|准备|打算|要去|再去|先去|现在去|计划已|先做.{0,12}再)/.test(sentence);
     for (const clause of sentence.split(/[，,]/)) {
+    const futureClause = futureSentence || /(?:之后|然后|我会|我将|会亲手|会尽快|最后再?|(?:做|烤|煮|烧|造|弄|挖|砍|切|完)好(?:之)?后|等.{0,8}好(?:之)?后)/.test(clause);
     const item = mentionedItem(clause, context);
     if (context.narration && !/(?:没|未|还差|无法|不能|不确定).{0,10}(?:完成|完工|好|交|放|跟|做|挖|砍|合成|送)/.test(clause)) {
       // A successful sub-step or unrelated inventory is never a completion receipt.
@@ -231,7 +232,8 @@ export function verifySpeechAgainstFacts(text: string, ledger: FactLedger, conte
           flag('false_craft', '缺少本次合成回执');
         }
       }
-      if (/(?:已(?:经)?|都).{0,12}(?:交付|交给|送给|送达|递给)|(?:交付|交给|送给|递给)(?:了|成功|完成)|(?:交给|递给|送给|给|交到)您(?:手里|手上|了|啦)|您(?:已(?:经)?|刚刚)?(?:收到|拿到|捡到)(?:了|啦)/.test(clause)
+      if (!futureClause
+        && /(?:已(?:经)?|都).{0,12}(?:交付|交给|送给|送达|递给)|(?:交付|交给|送给|递给)(?:了|成功|完成)|(?:交给|递给|送给|给|交到)您(?:手里|手上|了|啦)|您(?:已(?:经)?|刚刚)?(?:收到|拿到|捡到)(?:了|啦)/.test(clause)
         && !confirmedDeliveries.some(d => d.player === context.player && (!item || d.item === item))) {
         flag('false_delivery', '没有对方已拾取的证据');
       }
@@ -263,6 +265,7 @@ export function verifySpeechAgainstFacts(text: string, ledger: FactLedger, conte
     }
     const craftMatch = /(?:做|制作|合成|造|煮|切)(?:好|完|出|成功)了?|已(?:经)?.{0,10}(?:合成了?|制作了?|做好|做了)/.exec(clause);
     if (craftMatch
+      && !futureClause
       && !/建造|打造计划|准备|打算|马上|待会|做完后|做好后|(?:房子|小屋|木屋|屋子|庇护所|墙|桥|塔|蓝图|建筑).{0,4}造好/.test(clause)) {
       const craftItem = mentionedCraftTarget(clause, craftMatch, context);
       const products = clause.slice(craftMatch.index + craftMatch[0].length).split(/[、和及]/)
@@ -272,7 +275,8 @@ export function verifySpeechAgainstFacts(text: string, ledger: FactLedger, conte
         flag('false_craft', '背包与制作回执都不能证明已做好该物品');
       }
     }
-    if (/(?:交|递|送|给)到(?:了)?[你您](?:的)?手(?:里|上)|[你您](?:已(?:经)?|都|刚刚)?(?:收到|拿到|捡到)(?:了|啦)?|(?:已(?:经)?|刚刚)?(?:交付给|交给|递给|送给)[你您](?:了|啦)?|(?:已(?:经)?|把.{1,10}|都)?给[你您](?:了|啦)/.test(clause)
+    if (!futureClause
+      && /(?:交|递|送|给)到(?:了)?[你您](?:的)?手(?:里|上)|[你您](?:已(?:经)?|都|刚刚)?(?:收到|拿到|捡到)(?:了|啦)?|(?:已(?:经)?|刚刚)?(?:交付给|交给|递给|送给)[你您](?:了|啦)?|(?:已(?:经)?|把.{1,10}|都)?给[你您](?:了|啦)/.test(clause)
       && !/(?:丢|扔)给[你您]|给[你您]看|给[你您]讲|给[你您]说|给[你您]问|给[你您]报/.test(clause)
       && !context.playerPickupConfirmed) {
       const matchesDelivery = (d: { player: string; item: string }) => (!context.player || d.player === context.player)
