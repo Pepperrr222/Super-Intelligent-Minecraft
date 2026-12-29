@@ -155,3 +155,21 @@ test('default runtime executes a task but free-text-only completion awaits verif
     assert.equal(runtime.scheduler.list()[0].state, 'completed');
   } finally { runtime.stop(); }
 });
+
+test('brain appends exact operation_schema_hint when propose passes unrecognized keys to consume', async () => {
+  const brain = new AgentBrain({
+    model: {
+      complete: async () => JSON.stringify({
+        kind: 'propose',
+        purpose: '吃洋葱汤',
+        operations: [{ type: 'consume', item: 'farmersdelight:onion_soup', count: 1 }],
+      }),
+    },
+  });
+  const res = await brain.infer('decision', { trigger: 'goal_step' }, new AbortController().signal);
+  assert.equal(res.result.ok, false);
+  if (!res.result.ok) {
+    assert.match(res.result.correction, /operation_schema_hint/);
+    assert.match(res.result.correction, /type:"consume"/);
+  }
+});

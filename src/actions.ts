@@ -325,7 +325,15 @@ export class MinecraftActions {
         return { evidence:'use_interval_elapsed', effectConfirmed:false };
       case 'consume': {
         requireCondition(b.heldItem, 'EMPTY_HAND', '请先装备可食用或可饮用物品');
-        c.cleanup(() => b.deactivateItem()); await b.consume();
+        c.cleanup(() => b.deactivateItem());
+        try {
+          await b.consume();
+        } catch (error) {
+          if (error instanceof Error && /food is full/i.test(error.message)) {
+            throw new ActionError('FOOD_FULL', '当前饱食度已满（20/20），普通食物在满饱食度时无法食用');
+          }
+          throw error;
+        }
         return { evidence:'mineflayer_completed', food:b.food };
       }
       case 'close_window': {

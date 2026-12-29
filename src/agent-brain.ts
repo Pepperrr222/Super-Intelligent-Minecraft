@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { boundedComplete, parseJsonObject, type LlmClient, type LlmRequest } from './llm.js';
 import { buildCompactSchemaGuide, packCognitiveContext, type ContextTrigger } from './cognitive/context-projector.js';
 import { SYSTEM_TEMPLATE, SOCIAL_SYSTEM_MAX_BYTES, SOCIAL_USER_MAX_BYTES } from './cognitive/social-stream.js';
-import { inputJsonSchema } from './schema.js';
+import { inputJsonSchema, basicOperationSchema } from './schema.js';
 import { agentDecisionSchema, farmersDecisionSchema, type AgentDecision } from './agent-contract.js';
 import { AGENT_PROMPT_VERSION, AGENT_DECISION_PROMPT } from './agent-prompts.js';
 import { QUERY_CONTRACTS } from './tool-contracts.js';
@@ -101,6 +101,32 @@ export type AgentBrainOptions = {
 };
 
 /** Pure model boundary: no scheduler, Bot, storage mutations, or automatic retries. */
+function proposeOperationHint(candidate: unknown): string {
+  if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return '';
+  const body = candidate as { kind?: unknown; operations?: unknown; firstStep?: unknown };
+  const ops = body.kind === 'propose'
+    ? body.operations
+    : body.kind === 'goal' && body.firstStep && typeof body.firstStep === 'object' && (body.firstStep as { kind?: unknown }).kind === 'propose'
+      ? (body.firstStep as { operations?: unknown }).operations
+      : undefined;
+  if (!Array.isArray(ops) || !ops.length) return '';
+  const hints: string[] = [];
+  const seen = new Set<string>();
+  for (const op of ops) {
+    const type = op && typeof op === 'object' && typeof (op as { type?: unknown }).type === 'string'
+      ? (op as { type: string }).type : undefined;
+    if (!type || seen.has(type)) continue;
+    seen.add(type);
+    const match = basicOperationSchema.options.find(opt => opt.shape.type.value === type);
+    if (!match) continue;
+    const keys = Object.keys(match.shape);
+    hints.push(keys.length === 1
+      ? `操作 ${type} 仅允许字段 {type:"${type}"}（无其他参数${type === 'consume' ? '；需先 equip 物品到主手' : ''}）`
+      : `操作 ${type} 允许的字段仅限: ${keys.join(', ')}`);
+  }
+  return hints.length ? `\n[operation_schema_hint] ${hints.join('；')}` : '';
+}
+
 export class AgentBrain {
   constructor(private readonly options: AgentBrainOptions = {}) {}
 
@@ -181,7 +207,7 @@ export class AgentBrain {
       ...(fallbackFromSimple ? { fallbackFromSimple: true } : {}),
       result: parsed.success
         ? { ok: true, value: parsed.data as BrainResult<R> }
-        : { ok: false, correction: parsed.error.message.slice(0, 1800) },
+        : { ok: false, correction: `${parsed.error.message.slice(0, 1400)}${proposeOperationHint(candidate)}`.slice(0, 1800) },
     };
   }
 }
