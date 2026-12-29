@@ -17,6 +17,7 @@ type Session = {
   loadedMods: readonly string[];
   recipeProvider: CompositeRecipeProvider;
   modBridge?: ModBridgeClient;
+  syncPotInventory?: (item: string, expected: number, check: () => void, lease: Context) => Promise<void>;
   currentPotWindowId?: () => number | undefined;
 };
 type Port = Session & { modBridge: ModBridgeClient };
@@ -191,6 +192,7 @@ async function cookPot(p: z.infer<typeof fdCookPotParams>, ctx: SkillContext, po
   return leased(ctx, bridge, 'fd_cook_pot', async (check, lease) => {
     check();
     const cleanup: PotCleanup = { cursorKnownEmpty: false };
+    let cooked: Awaited<ReturnType<typeof serve>>;
     try {
       const open = await bridge.interactFace({ position, dimension, face: 'up', heldItem: null }, lease.signal);
       if (open.blockAfter.name !== pot) throw Error('WRONG_POT');
@@ -200,10 +202,14 @@ async function cookPot(p: z.infer<typeof fdCookPotParams>, ctx: SkillContext, po
       if (window.menuType !== pot || (open.windowId !== undefined && open.windowId !== window.windowId)) throw Error('WRONG_MENU');
       cleanup.windowId = window.windowId;
       cleanup.cursorKnownEmpty = window.cursor === null;
-      return await serve(window, bridge, graph, recipe, batches, check, lease, cleanup);
+      cooked = await serve(window, bridge, graph, recipe, batches, check, lease, cleanup);
     } finally {
       await cleanupPot(bridge, cleanup, port.currentPotWindowId);
     }
+    check();
+    await port.syncPotInventory?.(cooked.item, total(stacks, cooked.item) + cooked.gained, check, lease);
+    check();
+    return cooked;
   });
 }
 

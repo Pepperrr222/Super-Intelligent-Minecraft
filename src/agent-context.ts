@@ -1,3 +1,4 @@
+import { isWorkbenchUniversalRecipe } from './recipes.js';
 import { DEFAULT_MOD_PACKS, type RuntimeKnowledgeOptions } from './modding/runtime-knowledge.js';
 import { isTagSpec, isValidResourceOrTagSpec, shortResourceId } from './modding/resource-id.js';
 import { buildPersonaContext, type CompanionPersona } from './companion-persona.js';
@@ -193,44 +194,52 @@ export function buildDecisionContext(input: RuntimeKnowledgeOptions & {
         if ('item' in ch && typeof ch.item === 'string') corpusParts.push(ch.item);
       }
     }
-    const lastPlayer = [...state.recent].reverse().find(m => m.player);
-    if (lastPlayer?.text) corpusParts.push(lastPlayer.text);
+    const lastPlayer = state.recent.at(-1);
+    if (lastPlayer?.text) corpusParts.unshift(lastPlayer.text);
+    if (goal?.originalRequest) corpusParts.push(goal.originalRequest);
     const corpus = corpusParts.join('\n');
     const matchedIds = new Set<string>();
     for (const m of corpus.matchAll(/\b([a-z0-9_.-]+:[a-z0-9_./-]+)\b/gu)) {
       const id = m[1]!;
       if (!id.startsWith('minecraft:') && isValidResourceOrTagSpec(id) && !isTagSpec(id)) matchedIds.add(id);
     }
-    if (matchedIds.size < 2 && corpus.length > 0) {
+    if (corpus.length > 0) {
       const aliasEntries = Object.entries(tags.itemAliases())
         .filter(([alias, id]) => alias.length >= 2 && id.includes(':') && isValidResourceOrTagSpec(id) && !isTagSpec(id))
         .sort(([a], [b]) => b.length - a.length);
       for (const [alias, id] of aliasEntries) {
-        if (matchedIds.size >= 2) break;
         if (corpus.includes(alias)) matchedIds.add(id);
       }
     }
-    for (const itemId of [...matchedIds].slice(0, 2)) {
-      const found = input.recipeProvider.lookupNonNative(itemId).slice(0, 1);
-      if (!found.length) continue;
-      const r = found[0]!;
+    // Mentioning nearby equipment must not displace the actual dish's recipe.
+    const stations = new Set(['farmersdelight:cooking_pot', 'farmersdelight:cutting_board', 'farmersdelight:stove']);
+    const ordered = [...matchedIds].sort((a, b) => Number(stations.has(a)) - Number(stations.has(b)));
+    for (const itemId of ordered) {
+      if (modRecipes.length >= 2) break;
+      if (modRecipes.length && stations.has(itemId) && !lastPlayer?.text.includes(itemId)) continue;
+      const recipes = input.recipeProvider.lookupNonNative(itemId);
+      const r = recipes[0];
+      if (!r) continue;
       const label = tags.getDisplayName('item', itemId);
       const station = isTagSpec(r.station.blockSpec) ? r.station.blockSpec : shortResourceId(r.station.blockSpec);
-      const skill = r.recipeType === 'farmersdelight:cooking' ? 'fd_cook_pot'
-        : r.recipeType === 'farmersdelight:cutting' ? 'fd_cut_board'
-          : (r.recipeType === 'minecraft:crafting' || r.recipeType === 'minecraft:crafting_shaped'
-            || r.recipeType === 'minecraft:crafting_shapeless' || station === 'crafting_table'
-            || r.station.kind === 'inventory') ? 'craft_item'
-            : station;
+      const isWorkbench = isWorkbenchUniversalRecipe(r, itemId);
+      const invocation = (id: string, params: Record<string, string>) => JSON.stringify({ id, params: { ...params, count: 1 } });
+      const stationLabel = r.recipeType === 'farmersdelight:cooking'
+        ? `厨锅(${station})，invocation=${invocation('fd_cook_pot', { output: itemId })}`
+        : r.recipeType === 'farmersdelight:cutting' && r.ingredients[0]
+          ? `切菜板(${station})，invocation=${invocation('fd_cut_board', { input: r.ingredients[0].spec })}`
+          : !isWorkbench ? station
+            : `${r.station.kind === 'inventory' ? '背包合成' : '工作台'}(${station})，invocation=${invocation('craft_item', { item: itemId })}`;
       const ings = r.ingredients.map(i => {
         const spec = isTagSpec(i.spec)
           ? (() => { const m = tags.expandSpec('item', i.spec); return m.length === 1 ? m[0]! : i.spec; })()
           : shortResourceId(i.spec);
-        return `${spec}×${i.count}${i.role ? `(${i.role})` : ''}`;
-      }).join(',');
-      const heat = r.station.requiresHeatSource ? ` [heat:${r.station.requiresHeatSource}]` : '';
-      const tool = r.station.toolSpec ? ` [tool:${r.station.toolSpec}]` : '';
-      modRecipes.push(`${itemId}${label ? `(${label})` : ''}: ${skill}@${station}${heat}${tool} <- ${ings}`);
+        const ingName = !isTagSpec(spec) ? tags.getDisplayName('item', spec) : undefined;
+        return `${ingName ? `${ingName}(${spec})` : spec}×${i.count}${i.role ? `(${i.role === 'catalyst' ? '容器' : i.role})` : ''}`;
+      }).join('、');
+      const heat = r.station.requiresHeatSource ? `；下方需热源(${r.station.requiresHeatSource})` : '';
+      const tool = r.station.toolSpec ? `；需工具(${r.station.toolSpec})` : '';
+      modRecipes.push(`【${r.source === 'mod_bridge_recipe_manager' ? '服务端配方' : '模组配方'}】${label ? `${label}(${itemId})` : itemId}：工作站=${stationLabel}${heat}${tool}；原料=${ings}`);
     }
   }
   return {

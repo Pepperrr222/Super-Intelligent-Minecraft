@@ -268,6 +268,7 @@ export async function craftWithEvidence(
   let apiComplete = false;
   let reconciled = false;
   let completed = 0;
+  const recipeInputs = new Map<string, number>();
   const receipt = () => {
     const after = planningInventory(bot);
     return { evidence: 'client_inventory', requestSent: true, apiComplete, reconciled,
@@ -292,6 +293,10 @@ export async function craftWithEvidence(
       await bot.craft(stepRecipe, 1, table); c.check();
       apiComplete = true;
       completed = i + 1;
+      for (const delta of stepRecipe.delta ?? []) {
+        const item = bot.registry.items[delta.id]?.name;
+        if (item && delta.count < 0) recipeInputs.set(item, (recipeInputs.get(item) ?? 0) - delta.count);
+      }
       // Reconcile the player inventory after every single batch. Hand craft's
       // last click may only be predicted; table craft already syncs its window.
       if (sync) {
@@ -342,5 +347,11 @@ export async function craftWithEvidence(
   const data = receipt();
   if (data.gained < expected) throw new ActionError('INVENTORY_MISMATCH', '合成后的背包增量未达到预期',
     { ...data, needsReconciliation: !reconciled });
-  return { ...data, evidence: 'inventory_delta', ...(request.outputCount ? { requested: request.outputCount } : {}) };
+  // Credit only recipe inputs actually missing after a successful craft.
+  const consumed = [...recipeInputs].flatMap(([item, required]) => {
+    const count = (items: typeof before) => items.reduce((n, s) => n + (s.item === item ? s.count : 0), 0);
+    const used = Math.min(required, count(before) - count(data.inventoryAfter));
+    return used > 0 ? [{ item, count: used }] : [];
+  });
+  return { ...data, consumed, evidence: 'inventory_delta', ...(request.outputCount ? { requested: request.outputCount } : {}) };
 }

@@ -289,6 +289,16 @@ export class ContainerMemory implements MemoryPort {
         return b.record.observedAt - a.record.observedAt;
       });
 
+    const miss = items.length > 0 && !records.some(r => r.record.status === 'historical');
+    const uninspectedNearby = miss
+      ? this.records
+          .filter(r => r.dimension === this.bot.game?.dimension && (r.status === 'discovered' || r.status === 'invalidated'))
+          .map(r => ({ position: r.positions[0]!, block: r.block, status: r.status, distance: distOf(r) }))
+          .filter(r => r.distance !== undefined && r.distance <= 24)
+          .sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity))
+          .slice(0, Math.min(limit, 6))
+      : [];
+
     return {
       scope: this.scope,
       historicalOnly: true,
@@ -303,6 +313,10 @@ export class ContainerMemory implements MemoryPort {
         slots: r.slots.filter(s => !items.length || items.includes(s.name)),
         requiresInspection: true,
       })),
+      ...(miss ? {
+        ...(uninspectedNearby.length ? { uninspectedNearby } : {}),
+        note: '无有效历史匹配，容器实际内容未知。获准取料时可用 fetch_items(items, positions) 开箱取料。inspect_block 仅提供方块信息。',
+      } : {}),
     };
   }
 }

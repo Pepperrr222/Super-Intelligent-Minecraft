@@ -51,6 +51,9 @@ test('Unified FactLedger recognizes smelted and delivered items after they leave
   // Claiming the player already picked it up without confirmation is still caught.
   const overstated = verifySpeechAgainstFacts('您已经收到烤鸡啦！', ledger, { player: 'Doctor_Pepper' });
   assert.equal(overstated.ok, false);
+  for (const text of ['先生已拾取。', '烤鸡已做好并交到先生手中。', '烤鸡已按配方做好并交到您手中，先生。']) {
+    assert.equal(verifySpeechAgainstFacts(text, ledger, { player: 'Doctor_Pepper' }).ok, false);
+  }
   // Fabricating an item never crafted, smelted, held, or delivered is still caught.
   const fake = verifySpeechAgainstFacts('已经做好铁镐了。', ledger, { player: 'Doctor_Pepper' });
   assert.equal(fake.ok, false);
@@ -254,4 +257,28 @@ test('AgentLoop completes cleanly when all checks pass even if finish prose over
 
   assert.equal(loop.snapshot.goal?.status, 'completed', `expected completed, got ${loop.snapshot.goal?.status}`);
   assert.ok(sent.some(line => line.includes('脚边') && !line.includes('试了几次没走通')), sent.join(' | '));
+});
+
+test('合成消耗只抵扣同一目标的取料检查，不抵扣保留库存、无关产物、失败或重复回执', () => {
+  const roast = 'farmersdelight:roast_chicken_block', onion = 'farmersdelight:onion';
+  const goal = baseGoal({ criteria: [
+    { id: 'a', text: '从箱子取得洋葱', checks: [{ kind: 'inventory_at_least', item: onion, count: 1 }] },
+    { id: 'b', text: '制作烤鸡', checks: [{ kind: 'crafted_at_least', item: roast, count: 1 }] },
+  ] });
+  const craft = (id: string, item: string, status = 'succeeded'): AgentEvent => ({
+    id, kind: 'batch', goalId: goal.id, at: 2000, revision: 1, data: {
+      id, stepResults: [{ status: 'ok', partialEffects: [{ type: 'operate', status,
+        data: { operation: 'craft_output', evidence: 'inventory_delta', item, gained: 1, consumed: [{ item: onion, count: 1 }] } }] }],
+    },
+  });
+  const actions = { query: () => ({ status: 'succeeded' as const, data: { inventory: [] } }) };
+  const check = (...events: AgentEvent[]) => areAllGoalCriteriaProgrammaticallyMet({ goal, events, actions, controllerBusy: false });
+  const success = craft('success', roast);
+  assert.equal(check(success).met, true);
+  assert.equal(check(craft('wrong', 'bread')).verification[0].checks[0].value, false);
+  assert.equal(check(craft('fail', roast, 'failed')).receipts.consumed?.length, 0);
+  assert.equal(check({ ...success, goalId: 'another' }).receipts.consumed?.length, 0);
+  assert.equal(check(success, success).receipts.consumed?.length, 1);
+  goal.criteria[0].text = '取得并保留一颗洋葱';
+  assert.equal(check(success).met, false);
 });

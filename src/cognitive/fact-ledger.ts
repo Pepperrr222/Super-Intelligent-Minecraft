@@ -299,7 +299,7 @@ export function verifySpeechAgainstFacts(text: string, ledger: FactLedger, conte
       }
     }
     if (!futureClause
-      && /(?:交|递|送|给)到(?:了)?[你您](?:的)?手(?:里|上)|[你您](?:已(?:经)?|都|刚刚)?(?:收到|拿到|捡到)(?:了|啦)?|(?:已(?:经)?|刚刚)?(?:交付给|交给|递给|送给)[你您](?:了|啦)?|(?:已(?:经)?|把.{1,10}|都)?给[你您](?:了|啦)/.test(clause)
+      && /(?:交|递|送|给)到(?:了)?(?:[你您]|先生|主人)(?:的)?手(?:里|上|中)|(?:[你您]|先生|主人)(?:已(?:经)?|都|刚刚)?(?:收到|拿到|捡到|拾取)(?:了|啦)?|(?:已(?:经)?|刚刚)?(?:交付给|交给|递给|送给)[你您](?:了|啦)?|(?:已(?:经)?|把.{1,10}|都)?给[你您](?:了|啦)/.test(clause)
       && !/(?:丢|扔|放)(?:给|到|在|向)[你您]|(?:脚边|地上|面前)|给[你您]看|给[你您]讲|给[你您]说|给[你您]问|给[你您]报/.test(clause)
       && !context.playerPickupConfirmed) {
       const matchesDelivery = (d: { player: string; item: string }) => (!context.player || d.player === context.player)

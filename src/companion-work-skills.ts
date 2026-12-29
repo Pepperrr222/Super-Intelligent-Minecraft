@@ -1407,7 +1407,7 @@ export const v2DeliverToPlayerSkill: SkillDefinition<z.infer<typeof deliverToPla
   inputSchema: deliverToPlayerParams,
   supportedVersions: ['1.21.1'],
   risk: 'low',
-  requiredCapabilities: ['observe', 'navigate', 'look', 'toss'],
+  requiredCapabilities: ['observe', 'navigate', 'look', 'wait', 'toss'],
   idempotent: false,
   async run(params, ctx) {
     ctx.check();
@@ -1442,11 +1442,12 @@ export const v2DeliverToPlayerSkill: SkillDefinition<z.infer<typeof deliverToPla
       };
     }
 
-    if (distance(before.position, target.position) > params.distance) {
+    const tossRange = Math.min(params.distance, 2.0);
+    if (distance(before.position, target.position) > tossRange) {
       ctx.report('走向玩家交付物品', { player: params.player, item: params.item, count: params.count });
       const navTimeoutMs = Math.abs(target.position.y - before.position.y) >= 4 ? 35_000 : 15_000;
       await ctx.execute(
-        { type: 'operate', operation: { type: 'navigate', targetRef: target.ref, range: Math.max(1, Math.floor(params.distance)) } },
+        { type: 'operate', operation: { type: 'navigate', targetRef: target.ref, range: 1 } },
         { timeoutMs: navTimeoutMs },
       );
     }
@@ -1468,7 +1469,7 @@ export const v2DeliverToPlayerSkill: SkillDefinition<z.infer<typeof deliverToPla
       };
     }
     const actualDistance = distance(nearSnap.position, nearPlayer.position);
-    if (actualDistance > params.distance + 1.5) {
+    if (actualDistance > tossRange + 0.5) {
       return {
         status: 'blocked',
         output: {
@@ -1499,9 +1500,16 @@ export const v2DeliverToPlayerSkill: SkillDefinition<z.infer<typeof deliverToPla
       };
     }
 
-    await ctx.execute({ type: 'operate', operation: { type: 'look_at_entity', targetRef: nearPlayer.ref, part: 'head' } });
+    await ctx.execute({
+      type: 'operate',
+      operation: { type: 'look_at_entity', targetRef: nearPlayer.ref, part: actualDistance <= 1.4 ? 'feet' : 'body' },
+    });
     ctx.check();
 
+    // Forced lookAt resolves before Mineflayer's next movement packet. Allow two
+    // nominal ticks for the new pitch to reach the server before dropping the stack.
+    await ctx.execute({ type: 'operate', operation: { type: 'wait', durationMs: 100 } });
+    ctx.check();
     try {
       await ctx.execute({ type: 'operate', operation: { type: 'toss', item: params.item, count: params.count } });
     } catch (error) {

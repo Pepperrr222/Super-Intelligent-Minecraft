@@ -142,30 +142,41 @@ function verifyGoalCheckForGoal(
       || matchesItemSpec(other.item, check.item, registry)
       || matchesItemSpec(check.item, other.item, registry)),
   );
-  if (!hasTransferForItem) return base;
+  // Only an explicit material acquisition milestone may be discharged by
+  // crafting its requested product. A final stock or reserve must stay in the bag.
+  const criterion = goal.criteria.find(c => c.checks?.includes(check));
+  const acquisition = criterion && /取出|取得|取齐|拿到|备齐|备好|集齐|获取|收集|获得|准备/u.test(criterion.text)
+    && !/保留|留在|剩余|还剩|至少留|留有|存量|持有/u.test(criterion.text);
+  const consumed = acquisition ? (receipts.consumed ?? [])
+    .filter(input => matchesItemSpec(input.item, check.item, registry)
+      && allChecks.some(other => (other.kind === 'crafted_at_least' || other.kind === 'delivered_to_player')
+        && matchesItemSpec(input.output, other.item, registry)))
+    .reduce((sum, input) => sum + input.count, 0) : 0;
+  if (!hasTransferForItem && !consumed) return base;
 
-  const transferred = [
-    ...(receipts.deliveries ?? []).map(d => ({ item: d.item, count: d.count })),
-    ...receipts.deposits.map(d => ({ item: d.item, count: d.count })),
-  ]
-    .filter(entry => matchesItemSpec(entry.item, check.item, registry))
-    .reduce((sum, entry) => sum + entry.count, 0);
-  if (transferred <= 0) return base;
+  const transferred = hasTransferForItem
+    ? [
+        ...(receipts.deliveries ?? []).map(d => ({ item: d.item, count: d.count })),
+        ...receipts.deposits.map(d => ({ item: d.item, count: d.count })),
+      ]
+        .filter(entry => matchesItemSpec(entry.item, check.item, registry))
+        .reduce((sum, entry) => sum + entry.count, 0)
+    : 0;
+  if (transferred + consumed <= 0) return base;
 
   const snap = actions.query({ type: 'snapshot' });
-  const inv = snap.status === 'succeeded' && Array.isArray((snap.data as any)?.inventory)
-    ? ((snap.data as any).inventory as Array<{ name?: string; count?: number }>)
-    : [];
+  if (snap.status !== 'succeeded' || !Array.isArray((snap.data as any)?.inventory)) return base;
+  const inv = (snap.data as any).inventory as Array<{ name?: string; count?: number }>;
   const inBag = inv
     .filter(slot => typeof slot?.name === 'string' && matchesItemSpec(slot.name, check.item, registry))
     .reduce((sum, slot) => sum + (typeof slot.count === 'number' && slot.count > 0 ? slot.count : 0), 0);
-  const total = inBag + transferred;
+  const total = inBag + transferred + consumed;
   if (total >= check.count) {
     return {
       ...base,
       value: true as const,
-      observed: { inventory: inBag, transferred, total },
-      reason: 'CONSERVED_BY_GOAL_TRANSFER',
+      observed: { inventory: inBag, transferred, consumed, total },
+      reason: consumed > 0 && transferred === 0 ? 'CONSERVED_BY_GOAL_CONSUMPTION' : 'CONSERVED_BY_GOAL_TRANSFER',
     };
   }
   return base;

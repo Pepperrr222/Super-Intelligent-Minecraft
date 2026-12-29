@@ -20,6 +20,7 @@ type MutableRegistry = {
   blocksByName?: Record<string, any>;
   blocksByStateId?: Record<number, any>;
   blocksArray?: any[];
+  blockCollisionShapes?: { blocks?: Record<string, number | number[]>; shapes?: Record<number | string, number[][]> };
 };
 
 type MutableSlot = {
@@ -93,6 +94,9 @@ export function hydrateMineflayerRegistry(
   }
 
   if (registry.blocks && registry.blocksByName && registry.blocksByStateId) {
+    const collisionBlocks = registry.blockCollisionShapes?.blocks;
+    const emptyShapeId = typeof collisionBlocks?.air === 'number' ? collisionBlocks.air : 0;
+    const fullCubeShapeId = typeof collisionBlocks?.stone === 'number' ? collisionBlocks.stone : 1;
     for (const [rawId, meta] of Object.entries(data.blocks ?? {})) {
       if (
         meta.numericId == null
@@ -136,6 +140,9 @@ export function hydrateMineflayerRegistry(
       registry.blocks[meta.numericId] = entry;
       registry.blocksByName[name] = entry;
       if (Array.isArray(registry.blocksArray)) registry.blocksArray.push(entry);
+      if (collisionBlocks && !Object.hasOwn(collisionBlocks, name)) {
+        collisionBlocks[name] = solid ? fullCubeShapeId : emptyShapeId;
+      }
       stats.addedBlocks++;
 
       if (Array.isArray(meta.stateIds) && meta.stateIds.length > 0) {

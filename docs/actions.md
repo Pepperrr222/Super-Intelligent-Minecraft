@@ -203,6 +203,10 @@ attack_once、engage_entity 与 combat_engage(mode=target) 允许在玩家发出
 
 厨锅清理与业务动作共用一份租约。清理时每次 RPC 独立限时 1.5 秒，先核对光标与原槽，必要时将物品归还到空玩家槽。原版 SIM-Bridge v1 的开锅响应可不带窗口 ID，首次检查失败时重新读取当前厨锅窗口，必要时使用 Mineflayer 观测到的厨锅 ID。若连接已断开或无法获得可靠 ID，不能确认关窗，不猜测窗口编号。写请求发出后取消或超时仍等待回包，3 秒未返回则断开桥接，写入结果仍须对账。
 
+厨锅关闭后，支持主动刷新的 SIM-Bridge 会发送玩家窗口全量数据。若旧桥接下客户端尚未观察到足量成品，伙伴在同一租约内调用 Mineflayer 的窗口同步接口并复核数量。同步失败需先对账，不重做菜品。
+
+农夫乐事整盘烤鸡 `farmersdelight:roast_chicken_block` 使用工作台。获准从箱子取料时可用 `fetch_items`，再由 `craft_item` 合成。容器历史记录未命中不能证明实箱为空。`deliver_to_player` 接近玩家、调整朝向后丢出，按自身背包净减少量出具回执，保留 `recipientConfirmed: false`。实机探针另行读取测试玩家的服务端库存。
+
 官方译名“牛肉炖”另接受“炖牛肉”作为核验别名。
 
 重新提取时运行 `node scripts/extract-modpack-data.mjs --jar "<Jar 路径>" --mod farmersdelight --out src/modding/packs/data/farmers-delight-1.21.1.json`，再运行 `pnpm build`。提取器读取普通 ZIP/Jar 的存储和 deflate 条目，保留未支持配方的 skipped 清单。静态数据不推断其他模组或服务器动态配方。

@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { boundedComplete, parseJsonObject, type LlmClient } from './llm.js';
 import type { BasicOperation } from './schema.js';
 import { availableOperations } from './basic-operations.js';
-import { handPrerequisite, stableFacts } from './agent-preflight.js';
+import { handPrerequisite, stationProblem, stableFacts } from './agent-preflight.js';
 import { StrategyGuard, ThreeTierProgress, computeStrategySignature, type StrategyContext } from './cognitive/failure-memory.js';
 import { WorldModel, type WorldObservation, type PlayerDetails } from './cognitive/world-model.js';
 import { verifySpeechAgainstFacts, type FactLedger } from './cognitive/fact-ledger.js';
@@ -1210,7 +1210,8 @@ export class AgentLoop {
         text: response.raw, route: response.route, ...(response.fallbackFromSimple ? { fallbackFromSimple: true } : {}),
       });
       if (response.result.ok) {
-        const hint = semanticCheck?.(response.result.value);
+        const decision = response.result.value;
+        const hint = stationProblem(decision, this.knowledge, this.options.learnedSkills) ?? semanticCheck?.(decision);
         if (!hint) return response.result.value;
         if (attempt === 0) {
           problem = hint;
@@ -2162,16 +2163,21 @@ export class AgentLoop {
   private groundedCompletionMessage(goal: AgentGoal, draft: string, ledger?: FactLedger): string {
     const clean = draft.trim();
     const check = ledger ? this.speechProblem(clean, ledger, goal.owner) : undefined;
-    if (clean && !check) return clean;
+    const receipts = goalReceiptsFromEvents(this.state.events, goal.id);
+    const deliveries = receipts.deliveries ?? [];
+    // A toss receipt can settle the requested handoff but never proves pickup.
+    // Don't let a model's wording upgrade that evidence in the final reply.
+    if (clean && !check && !deliveries.length) return clean;
     const persona = this.options.persona;
     const adapted = persona ? buildPersonaContext(persona, this.state.companionMemory, [], goal.owner) : undefined;
     const lead = adapted?.playerAddress ? `${adapted.playerAddress}，` : '';
-    const receipts = goalReceiptsFromEvents(this.state.events, goal.id);
-    const deliveries = receipts.deliveries ?? [];
     if (deliveries.length) {
-      const latest = deliveries.at(-1)!;
-      const itemName = this.knowledge.tagRegistry.getDisplayName('item', latest.item) ?? latest.item;
-      return `${lead}${itemName}（×${latest.count}）已经准备好并丢到您脚边了，请看一下捡到了没。`;
+      const transfers = deliveries.map(d => {
+        const itemName = this.knowledge.tagRegistry.getDisplayName('item', d.item) ?? d.item;
+        const recipient = d.player.toLowerCase() === goal.owner.toLowerCase() ? '您' : d.player;
+        return `朝${recipient}脚边丢出了${itemName}（×${d.count}）`;
+      });
+      return `${lead}我已${transfers.join('，')}。还没确认是否拾取。`;
     }
     if (receipts.smelts?.length) {
       const latest = receipts.smelts.at(-1)!;

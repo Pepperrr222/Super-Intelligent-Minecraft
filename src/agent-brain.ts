@@ -156,8 +156,15 @@ export class AgentBrain {
 
     if (signal.aborted) throw new Error('LLM_CANCELLED');
     const candidate = parseJsonObject(raw);
-    const schema = this.options.skills?.get('fd_cook_pot') && this.options.skills.get('fd_cut_board')
-      ? farmersDecisionSchema : roles[role].schema;
+    // Report errors from the requested branch. A union error starts with the
+    // vanilla skill list and can hide the real FD parameter issue past 1800 bytes.
+    const requestBody = candidate as { kind?: unknown; firstStep?: unknown } | null;
+    const nested = requestBody?.kind === 'goal';
+    const step = (nested ? requestBody.firstStep : candidate) as { invocation?: { id?: unknown } } | null;
+    const id = step?.invocation?.id;
+    const isFarmerSkill = (id === 'fd_cook_pot' || id === 'fd_cut_board')
+      && this.options.skills?.get('fd_cook_pot') && this.options.skills.get('fd_cut_board');
+    const schema = isFarmerSkill ? farmersDecisionSchema.options[nested ? 2 : 1] : roles[role].schema;
     let parsed = schema.safeParse(candidate);
     if (!parsed.success && correction && candidate && typeof candidate === 'object' && !Array.isArray(candidate)
       && (candidate as Record<string, unknown>).kind === 'goal'

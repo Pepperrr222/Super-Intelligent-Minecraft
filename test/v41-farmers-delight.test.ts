@@ -4,6 +4,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { ActionExecutor } from '../src/executor.js';
 import { AgentBrain, brainPromptManifest } from '../src/agent-brain.js';
 import { agentDecisionSchema, emptyAgentState, goalSchema } from '../src/agent-contract.js';
+import { stationProblem } from '../src/agent-preflight.js';
+import { farmersDecisionSchema } from '../src/agent-contract.js';
 import { buildDecisionContext } from '../src/agent-context.js';
 import { buildFactLedger, verifySpeechAgainstFacts } from '../src/cognitive/fact-ledger.js';
 import { SocialResponder } from '../src/cognitive/social-stream.js';
@@ -443,4 +445,65 @@ test('V4.1 显式注入空模组桥时不挂载 FD，握手与快照不一致时
     assert(!runtime.controller.skills.get('fd_cut_board'));
     assert.deepEqual(runtime.actions.observations.knowledge.loadedMods, []);
   }
+});
+
+test('V4.1 厨锅位置不会挤掉菜品配方，工作台成品不能走厨锅或冒充已学技能', async t => {
+  const { runtime } = await session(t);
+  const knowledge = runtime.actions.observations.knowledge;
+  const state = emptyAgentState();
+  state.recent.push({ player: 'alice', text: '厨锅、炉灶、切菜板就在你前面。做一盘农夫乐事烤鸡给我', at: 1 });
+  const context = buildDecisionContext({ ...knowledge, state, actions: runtime.actions });
+  const recipes = context.modRecipes as string[];
+  assert.match(recipes[0], /烤鸡.*工作台.*craft_item.*roast_chicken_block.*洋葱/u);
+  assert.equal(recipes.length, 1);
+  const skill = (output: string) => ({ kind: 'skill', purpose: '制作', invocation: { id: 'fd_cook_pot', params: { output } } });
+  const goal = farmersDecisionSchema.parse({
+    kind: 'goal', mode: 'new', objective: '做烤鸡', assumptions: [], firstStep: skill(fd + 'roast_chicken_block'),
+    criteria: [{ id: 'c', text: '制作烤鸡', checks: [{ kind: 'crafted_at_least', item: fd + 'roast_chicken_block', count: 1 }] }],
+  });
+  assert.match(stationProblem(goal, knowledge) ?? '', /FACT_CONFLICT.*craft_item/u);
+  assert(goal.kind === 'goal');
+  const withoutStep = { ...goal, firstStep: undefined };
+  assert.match(stationProblem({ ...withoutStep, speech: '我去取料，再按配方下锅。' }, knowledge) ?? '', /工作台/u);
+  assert.match(stationProblem({ ...withoutStep, objective: '在厨锅里做烤鸡' }, knowledge) ?? '', /工作台/u);
+  assert.equal(stationProblem({ ...withoutStep, objective: '厨锅就在前面，做烤鸡不用厨锅' }, knowledge), undefined);
+  assert.equal(stationProblem(farmersDecisionSchema.parse(skill(stew)), knowledge), undefined);
+  const script = farmersDecisionSchema.parse({ kind: 'skill', purpose: '切肉', invocation: { id: 'run_script',
+    params: { code: "await sim.interact(2, 64, 0); await sim.callSkill('fd_cut_board', {});" } } });
+  assert.match(stationProblem(script, knowledge) ?? '', /FACT_CONFLICT.*fd_cut_board/u);
+});
+
+test('V4.1 切菜板参数错误准确反馈 input，首次执行和普通步骤均不误报技能未注册', async t => {
+  const { runtime } = await session(t);
+  const state = emptyAgentState();
+  state.recent.push({ player: 'alice', text: '切牛肉做 farmersdelight:minced_beef', at: 2 });
+  const context = buildDecisionContext({ ...runtime.actions.observations.knowledge, state, actions: runtime.actions });
+  assert.match((context.modRecipes as string[])[0], /fd_cut_board.*"input":"(?:minecraft:)?beef"/u);
+  const bad = { kind: 'skill', purpose: '切牛肉', invocation: { id: 'fd_cut_board', params: { item: 'beef' } } };
+  for (const request of [bad, { kind: 'goal', mode: 'new', objective: '切牛肉', assumptions: [], firstStep: bad,
+    criteria: [{ id: 'c', text: '牛肉馅', checks: [{ kind: 'inventory_at_least', item: fd + 'minced_beef', count: 2 }] }] }]) {
+    const brain = new AgentBrain({ skills: runtime.controller.skills, model: { complete: async () => JSON.stringify(request) } });
+    const { result } = await brain.infer('decision', {}, new AbortController().signal);
+    assert(!result.ok);
+    assert.match(result.correction, /"input"/u);
+    assert.doesNotMatch(result.correction, /Invalid discriminator/u);
+  }
+});
+
+test('V4.1 厨锅旧桥接关窗后等背包同步，取消期间仍占用原生租约', async t => {
+  const { invoke, runtime, bot, requests } = await session(t);
+  const entered = deferred<void>(), release = deferred<void>();
+  bot._syncWindow = async () => { entered.resolve(); await release.promise; };
+  const task = invoke('fd_cook_pot', { output: stew });
+  await entered.promise;
+  try {
+    assert.equal(requests.at(-1)?.method, 'window.close');
+    runtime.scheduler.cancel('fd-1');
+    assert.equal((await task).state, 'cancelled');
+    assert(runtime.actions.busy);
+  } finally {
+    release.resolve();
+    await runtime.actions.executor.whenIdle();
+  }
+  assert(!runtime.actions.busy);
 });

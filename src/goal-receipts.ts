@@ -9,6 +9,7 @@ export type DepositReceipt = {
 };
 export type SmeltReceipt = { item: string; count: number };
 export type CraftReceipt = { item: string; count: number };
+type CraftInputReceipt = CraftReceipt & { output: string };
 export type DeliveryReceipt = { player: string; item: string; count: number; recipientConfirmed: false };
 export type BlueprintReceipt = {
   blueprintId: string;
@@ -24,6 +25,7 @@ export type GoalReceipts = {
   deposits: DepositReceipt[];
   smelts?: SmeltReceipt[];
   crafts?: CraftReceipt[];
+  consumed?: CraftInputReceipt[];
   deliveries?: DeliveryReceipt[];
   builds?: BlueprintReceipt[];
 };
@@ -140,8 +142,8 @@ function buildFromStep(step: StepLike | undefined): BlueprintReceipt | undefined
 
 /** Batch IDs are deduplicated, and stepResults takes precedence over its lastResult mirror. */
 export function goalReceiptsFromEvents(events: readonly EventLike[], goalId: string): GoalReceipts {
-  const receipts: GoalReceipts & { smelts: SmeltReceipt[]; crafts: CraftReceipt[]; deliveries: DeliveryReceipt[]; builds: BlueprintReceipt[] } = {
-    follows: [], deposits: [], smelts: [], crafts: [], deliveries: [], builds: [],
+  const receipts: GoalReceipts & { smelts: SmeltReceipt[]; crafts: CraftReceipt[]; consumed: CraftInputReceipt[]; deliveries: DeliveryReceipt[]; builds: BlueprintReceipt[] } = {
+    follows: [], deposits: [], smelts: [], crafts: [], consumed: [], deliveries: [], builds: [],
   };
   const seen = new Set<string>();
   for (const event of events) {
@@ -164,7 +166,17 @@ export function goalReceiptsFromEvents(events: readonly EventLike[], goalId: str
         const smelt = smeltFromEffect(effect);
         if (smelt) receipts.smelts.push(smelt);
         const craft = craftFromEffect(effect);
-        if (craft) receipts.crafts.push(craft);
+        if (craft) {
+          receipts.crafts.push(craft);
+          const inputs = record(effect.data)?.consumed;
+          if (Array.isArray(inputs) && ['craft', 'craft_output'].includes(operation(effect))) {
+            for (const input of inputs) {
+              if (name(input?.item) && positiveCount(input.count)) {
+                receipts.consumed.push({ item: input.item, count: input.count, output: craft.item });
+              }
+            }
+          }
+        }
       }
     }
   }

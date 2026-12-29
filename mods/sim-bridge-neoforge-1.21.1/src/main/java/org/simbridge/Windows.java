@@ -21,6 +21,8 @@ final class Windows {
             // Reject an occupied cursor. The TS caller must safely return its stack before closing.
             if (!menu.getCarried().isEmpty()) throw new BridgeRpc.Failure("Cursor occupied");
             player.closeContainer();
+            // Modded menus sync via containerId != 0; flush player inventoryMenu (window 0) so Mineflayer sees new items immediately.
+            player.inventoryMenu.sendAllDataToRemote();
             JsonObject closed = new JsonObject();
             closed.addProperty("closed", player.containerMenu == player.inventoryMenu);
             return closed;

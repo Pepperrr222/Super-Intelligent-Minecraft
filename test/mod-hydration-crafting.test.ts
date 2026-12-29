@@ -83,6 +83,7 @@ function makeMockBot(initialSlots: Array<any> = []) {
     blocksByName,
     blocksByStateId,
     blocksArray: Object.values(blocks),
+    blockCollisionShapes: { blocks: { air: 0, stone: 1 }, shapes: { 0: [], 1: [[0, 0, 0, 1, 1, 1]] } },
   };
   emitter.inventory = Object.assign(new EventEmitter(), {
     slots,
@@ -198,6 +199,8 @@ test('hydrateMineflayerRegistry adds modded items/blocks/states without overwrit
   assert.equal(bot.registry.blocksByStateId[27005].name, 'farmersdelight:cooking_pot');
   assert.equal(bot.registry.blocksByStateId[27104].name, 'farmersdelight:cutting_board');
   assert.equal(bot.registry.blocksByStateId[27105], undefined);
+  assert.equal(bot.registry.blockCollisionShapes.blocks['farmersdelight:cooking_pot'], 1);
+  assert.equal(bot.registry.blockCollisionShapes.blocks['farmersdelight:cutting_board'], 0);
 
   // find_blocks and inspect_block now resolve modded blocks natively.
   bot._setWorldBlock(2, 64, 0, 27002);
@@ -323,6 +326,8 @@ test('modded shaped workbench recipe (roast_chicken_block) works through craftin
 
   assert.equal(result.gained, 1);
   assert.equal(result.completed, 1);
+  assert.equal(result.consumed.length, 7);
+  assert.deepEqual(result.consumed.find(i => i.item === 'farmersdelight:onion'), { item: 'farmersdelight:onion', count: 1 });
   assert.ok(craftedRecipe);
   assert.equal(craftedRecipe.requiresTable, true);
   assert.equal(craftedRecipe.inShape.length, 3);
@@ -468,5 +473,11 @@ test('recipes query exposes modded recipes and ContainerMemory.invalidateUnknown
   const mem = obs.containers.query([], 8);
   assert.equal(mem.containers[0]!.status, 'invalidated');
   assert.equal(mem.containers[0]!.slots.length, 0);
+  assert.equal(obs.containers.query(['farmersdelight:onion'], 8).uninspectedNearby, undefined);
+  bot.entity.position = new Vec3(-27, 66, 147);
+  const miss = obs.containers.query(['farmersdelight:onion'], 8);
+  assert.equal(miss.total, 0);
+  assert.equal(miss.uninspectedNearby?.length, 1);
+  assert.match(miss.note ?? '', /fetch_items/u);
   obs.dispose();
 });

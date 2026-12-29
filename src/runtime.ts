@@ -289,6 +289,25 @@ export class CompanionRuntime {
     }
     registerFarmersDelightSkills(registry, {
       ...knowledge, modBridge: bridge,
+      // Server-initiated closes do not copy a mod menu's player slots in Mineflayer.
+      // Use the same native reconciliation as crafting, under the skill's executor lease.
+      syncPotInventory: async (item, expected, check, lease) => {
+        const client = bot as Bot & { _syncWindow?: (window: Bot['inventory']) => Promise<void> };
+        if (!client._syncWindow) return;
+        const count = () => bot.inventory.items().reduce((n, stack) =>
+          n + (knowledge.tagRegistry.matchesItem(stack.name, item) ? stack.count : 0), 0);
+        for (let i = 0; i < 10 && (bot.currentWindow || count() < expected); i++) {
+          await lease.sleep(25);
+          check();
+        }
+        if (bot.currentWindow) throw Error('POT_CLOSE_NOT_OBSERVED');
+        if (count() < expected) {
+          check();
+          await client._syncWindow(bot.inventory);
+          check();
+          if (count() < expected) throw Error('POT_INVENTORY_NOT_SYNCED');
+        }
+      },
       currentPotWindowId: () => bot.currentWindow?.type === 'farmersdelight:cooking_pot' ? bot.currentWindow.id : undefined,
     });
   }
