@@ -14,7 +14,11 @@ import { MinecraftActions } from './actions.js';
 import { ActionController } from './controller.js';
 import { TaskScheduler } from './scheduler.js';
 import { MineflayerChatTransport } from './chat.js';
-import { loadLlmFromSecrets, loadSimpleLlmFromSecrets, type LlmClient } from './llm.js';
+import { loadLlmFromSecrets, loadProactiveLlmFromSecrets, loadSimpleLlmFromSecrets, type LlmClient } from './llm.js';
+import { createInitialInnerState } from './living/inner-state.js';
+import { LivingCompanionLoop } from './living/living-loop.js';
+import { isDangerBlockName } from './navigation/profiles.js';
+import { Vec3 } from 'vec3';
 import { DiagnosticBus } from './diagnostics.js';
 import { wireDiagnostics } from './diagnostic-wiring.js';
 import { AgentLoop, type AgentLoopOptions } from './agent-loop.js';
@@ -40,6 +44,11 @@ export type CompanionRuntimeOptions = RuntimeKnowledgeOptions & {
   personaFile?: string;
   /** Persist in-game `!人设` updates to disk (enabled in companion entrypoint, off by default in unit tests unless personaFile is set). */
   persistPersona?: boolean;
+  /** Enable the autonomous living loop (defaults to on; active only in natural dialogue mode). */
+  living?: boolean;
+  /** Optional fast/proactive chat model; pass false to disable loading from secrets. */
+  proactiveLlm?: LlmClient | false;
+  proactiveLlmInfo?: CompanionLlmInfo;
 };
 
 export type CompanionLlmInfo = {
@@ -71,10 +80,16 @@ export class CompanionRuntime {
   readonly agentMode = 'v2' as const;
   readonly llmInfo?: CompanionLlmInfo;
   readonly simpleLlmInfo?: CompanionLlmInfo;
+  readonly proactiveLlmInfo?: CompanionLlmInfo;
+  readonly livingLoop: LivingCompanionLoop;
+  private readonly livingOption: boolean;
+  private readonly removeBotChat?: () => void;
 
   constructor(bot: Bot, options: CompanionRuntimeOptions = {}) {
     const persona = options.agent?.persona ?? loadCompanionPersona({ botName: bot.username, file: options.personaFile });
     this.persona = persona;
+    this.livingOption = options.living !== false;
+    const livingState = options.agent?.livingState ?? createInitialInnerState();
     this.diagnostics = options.diagnostics ?? new DiagnosticBus();
     const config = options.modBridge ?? (process.env.SIM_MOD_BRIDGE_URL ? { url: process.env.SIM_MOD_BRIDGE_URL } : undefined);
     this.actions = new MinecraftActions(bot, options.knowledgeScope ?? 'default-world', {
@@ -130,6 +145,18 @@ export class CompanionRuntime {
       : undefined;
 
     const plannerLlm = (loaded && process.env.LLM_PLANNER_MODEL ? loadLlmFromSecrets('LLM_PLANNER_MODEL')?.client : undefined) ?? llm;
+    const explicitProactive = options.proactiveLlm;
+    const loadedProactive = explicitProactive === undefined ? loadProactiveLlmFromSecrets() : undefined;
+    const proactiveLlm = explicitProactive === false
+      ? undefined
+      : explicitProactive ?? loadedProactive?.client;
+    this.proactiveLlmInfo = explicitProactive === false
+      ? undefined
+      : explicitProactive
+        ? (options.proactiveLlmInfo ?? { provider: 'custom', model: 'custom', baseUrl: 'custom' })
+        : loadedProactive
+          ? { provider: loadedProactive.provider, model: loadedProactive.model, baseUrl: loadedProactive.baseUrl }
+          : undefined;
     const drops = new WeakMap<Bot['entity'], NearbyDrop>();
     const seenDrops = new WeakSet<Bot['entity']>();
     // Mineflayer emits itemDrop once metadata is decoded (and may repeat it on updates).
@@ -165,6 +192,7 @@ export class CompanionRuntime {
       skills: registry,
       learnedSkills: this.learnedSkills,
       memory: options.agent?.memory ?? this.actions.observations.containers,
+      livingState,
       validateOperations: options.agent?.validateOperations ?? (operations => {
         try {
           this.actions.observations.validateTargets(operations);
@@ -181,6 +209,7 @@ export class CompanionRuntime {
       capabilities: options.capabilities ?? options.agent?.capabilities,
       onPlayerMessage: player => {
         options.agent?.onPlayerMessage?.(player);
+        this.livingLoop?.yield();
         void this.presence?.onPlayerChat(player);
       },
       onInteractionGap: options.agent?.onInteractionGap ?? (player => {
@@ -191,10 +220,12 @@ export class CompanionRuntime {
       }),
       onWorkStart: () => {
         options.agent?.onWorkStart?.();
+        this.livingLoop?.yield();
         this.presence?.yield();
       },
       onPersonaChange: nextPersona => {
         this.persona = nextPersona;
+        this.livingLoop?.setEnabled(this.livingOption && nextPersona.dialogueMode === 'natural');
         this.presence?.setBehaviorStyle(nextPersona.behaviorStyle);
         this.transport.setDialogueMode(nextPersona.dialogueMode);
         if (options.persistPersona || options.personaFile) {
@@ -209,6 +240,7 @@ export class CompanionRuntime {
       onPersonaReload: () => {
         const reloaded = loadCompanionPersona({ botName: bot.username, file: options.personaFile });
         this.persona = reloaded;
+        this.livingLoop?.setEnabled(this.livingOption && reloaded.dialogueMode === 'natural');
         this.presence?.setBehaviorStyle(reloaded.behaviorStyle);
         this.transport.setDialogueMode(reloaded.dialogueMode);
         return reloaded;
@@ -255,6 +287,70 @@ export class CompanionRuntime {
       behaviorStyle: persona.behaviorStyle,
     });
     wireDiagnostics(this, this.diagnostics);
+    const unsafeLivingBlocks = new Set([
+      'water', 'flowing_water', 'bubble_column', 'lava', 'flowing_lava', 'fire', 'soul_fire',
+      'campfire', 'soul_campfire', 'magma_block', 'powder_snow', 'sweet_berry_bush', 'cactus', 'wither_rose', 'cobweb',
+    ]);
+    const passableLivingBlock = (block: { name?: string; boundingBox?: string } | null): boolean => {
+      if (!block) return false;
+      if (unsafeLivingBlocks.has(block.name ?? '') || isDangerBlockName(block.name)) return false;
+      return block.boundingBox === 'empty' || block.name === 'air' || block.name === 'cave_air' || block.name === 'void_air';
+    };
+    this.livingLoop = new LivingCompanionLoop({
+      actions: this.actions,
+      botName: bot.username,
+      owners: options.owners ?? options.agent?.owners,
+      persona: () => this.persona,
+      livingState,
+      onLivingStateChange: options.agent?.onLivingStateChange,
+      proactiveLlm,
+      coactivityIdleMs: 25_000,
+      say: (player, text) => { this.transport.send(player, text); },
+      getWorld: () => {
+        const b = bot as Bot & { time?: { timeOfDay?: number }; isRaining?: boolean; thunderState?: number };
+        return {
+          ...(typeof b.time?.timeOfDay === 'number' ? { timeOfDay: b.time.timeOfDay } : {}),
+          weather: b.isRaining === true ? ((b.thunderState ?? 0) > 0 ? 'thunder' : 'rain') : 'clear',
+        };
+      },
+      getPlayerState: name => {
+        const players = Object.values(bot.players ?? {}) as Array<{
+          username?: string;
+          entity?: { position?: { x: number; y: number; z: number }; health?: number };
+        }>;
+        const player = players.find(item => item.username?.toLowerCase() === name.toLowerCase());
+        const entity = player?.entity;
+        if (!entity?.position) return undefined;
+        return {
+          position: { x: entity.position.x, y: entity.position.y, z: entity.position.z },
+          ...(typeof entity.health === 'number' ? { health: entity.health } : {}),
+        };
+      },
+      isBusy: () => this.actions.busy || this.controller.busy || this.actions.inCombat,
+      hasOpenGoal: () => this.interaction.hasOpenGoal,
+      inSurvivalReflex: () => this.interaction.inSurvivalReflex,
+      isAlive: () => this.actions.isReady,
+      isSafeDestination: position => {
+        try {
+          const feet = bot.blockAt(new Vec3(position.x, position.y, position.z));
+          const head = bot.blockAt(new Vec3(position.x, position.y + 1, position.z));
+          const below = bot.blockAt(new Vec3(position.x, position.y - 1, position.z));
+          if (!feet || !head || !below) return false;
+          if (!passableLivingBlock(feet) || !passableLivingBlock(head)) return false;
+          if (unsafeLivingBlocks.has(below.name) || isDangerBlockName(below.name)) return false;
+          if (below.boundingBox === 'empty' || below.name.includes('leaves')) return false;
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      enabled: this.livingOption && persona.dialogueMode === 'natural',
+    });
+    const onBotChat = (username: string, message: string) => {
+      if (username !== bot.username && message?.trim()) this.livingLoop.yield();
+    };
+    this.removeBotChat = () => bot.removeListener('chat', onBotChat);
+    bot.on('chat', onBotChat);
     if (config) {
       const bridge = this.modBridge = config instanceof ModBridgeClient ? config
         : new ModBridgeClient(new WebSocketModBridgeTransport(config.url), config.timeoutMs);
@@ -312,6 +408,8 @@ export class CompanionRuntime {
     });
   }
 
+  get living(): LivingCompanionLoop { return this.livingLoop; }
+
   start(): () => void {
     if (!this.ready) return this.startSession();
     let stop: (() => void) | undefined, cancelled = false;
@@ -325,7 +423,9 @@ export class CompanionRuntime {
     this.diagnostics.emit('runtime', 'ok', '伙伴运行时启动');
     const stopInteraction = this.interaction.start();
     const stopPresence = this.presence.start();
+    const stopLiving = this.livingOption ? this.livingLoop.start() : () => {};
     return () => {
+      stopLiving();
       stopPresence();
       stopInteraction();
     };
@@ -333,6 +433,8 @@ export class CompanionRuntime {
 
   stop(): void {
     this.diagnostics.emit('runtime', 'cancelled', '伙伴运行时停止');
+    this.livingLoop.stop();
+    this.removeBotChat?.();
     this.presence.stop();
     this.interaction.stop();
     this.transport.dispose();

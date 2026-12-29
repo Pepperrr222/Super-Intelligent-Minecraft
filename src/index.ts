@@ -120,10 +120,44 @@ export {
   OpenAiCompatibleClient,
   boundedComplete,
   loadLlmFromSecrets,
+  loadProactiveLlmFromSecrets,
   loadSimpleLlmFromSecrets,
   parseJsonObject,
 } from './llm.js';
-export type { LlmClient, LlmRequest, LlmSetup, LlmProvider } from './llm.js';
+export type { LlmClient, LlmRequest, LlmSetup, LlmProvider, LlmProviderName } from './llm.js';
+export {
+  createInitialInnerState,
+  recordLivingMoment,
+  updateInnerStateFromEvent,
+  projectLivingState,
+  MAX_LIVING_MOMENTS,
+  LIVING_STATE_MAX_BYTES,
+} from './living/inner-state.js';
+export type {
+  LivingMood,
+  LivingActivity,
+  LivingMoment,
+  LivingInnerState,
+  LivingEvent,
+} from './living/inner-state.js';
+export {
+  LivingCompanionLoop,
+  DEFAULT_LIVING_COOLDOWNS,
+  LIVING_TRIGGER_COOLDOWN_RANGE,
+  LIVING_SAFE_DISTANCE,
+} from './living/living-loop.js';
+export type {
+  LivingActionPort,
+  LivingActionResult,
+  LivingCompanionLoopOptions,
+  LivingPlayerSample,
+  LivingSnapshot,
+  LivingSnapshotEntity,
+  LivingSnapshotItem,
+  LivingTrigger,
+  LivingVec3,
+  LivingWorldSample,
+} from './living/living-loop.js';
 export type {
   ActionPort,
   ControllerCommand,

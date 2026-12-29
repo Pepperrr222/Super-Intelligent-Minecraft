@@ -1,5 +1,16 @@
 # SIM 项目进度
 
+## 2026-12-29 · SIM V5 去工单化「活人感在世伙伴」代码落地（离线单测 723/723 全绿，主服实机验证待执行）
+
+在分支 `feat/sim-v5-living-companion` 按 [docs/v5-living-companion-rfc.md](docs/v5-living-companion-rfc.md) 完成模块 A–E 的实现与离线测试；本轮未重启正在运行的游戏进程/主服，未执行 `git commit`，主服实机验证仍待用户独立评审后执行。
+
+- **模块 A — 内在心智状态（[src/living/inner-state.ts](src/living/inner-state.ts)）**：新增 `LivingInnerState`、事件演化 `updateInnerStateFromEvent`、最多 5 条的真实生活片段 ring buffer，以及 UTF-8 `<= 400 B` 的 `projectLivingState` 投影；接入 `AgentLoop` 的任务/对话/失败/死亡/生存反射/合成/烧炼/交付事件，并通过 `buildDecisionContext` 可选注入 `livingState`，不改变 `packCognitiveContext` 受保护核心字段与提示词版本。
+- **模块 B — 主动在世生活流（[src/living/living-loop.ts](src/living/living-loop.ts)）**：新增 `LivingCompanionLoop` 并挂载到 `CompanionRuntime`（自然模式默认开启，`living:false` 或技术模式关闭）；所有世界写操作经同一 `MinecraftActions.actions.execute(...)` 单一租约，门控要求 `!isBusy() && !hasOpenGoal() && !inSurvivalReflex() && isAlive()`；玩家发言/控制指令/`onWorkStart`/生存反射触发 `yield()` 立即中止在途动作（单测 `<50ms`）；实现全局 60s 最小开口间隔与单项 180–300s 事件冷却，覆盖 `dusk_approaching`、`weather_rain`、`player_hurt`、`player_coactivity`、`player_drifted`、`self_eat`、`casual_stroll`；`proactiveLlm` 5s 超时后在严格 `FactLedger` 校验下生成短句，失败时回退人设化自然短句并写回内在状态/节流时间戳。
+- **模块 C — 去工单化与 `buddy` 人设（[src/companion-persona.ts](src/companion-persona.ts)、[src/agent-loop.ts](src/agent-loop.ts)）**：自然模式下 `syncLongHorizonMilestones` 不再广播机械里程碑完成句（保留 memory/进度重置，technical 模式保留）；新增平等松弛的 `buddy` 预设并支持 `!人设 搭子` / `!人设 buddy` / `!persona buddy`（`搭子` 从 default 别名迁移）；`FOOD_FULL` 返回自然物理婉拒而非“试了几次没走通”；交付收尾在保留 `FactLedger` 限制下移除“还没确认是否拾取。”生硬后缀，改为带“脚边”的自然诚实文案。
+- **模块 D — 多模型路由与主动 LLM（[src/llm.ts](src/llm.ts)、[src/runtime.ts](src/runtime.ts)、[examples/companion.ts](examples/companion.ts)）**：兼容 deepseek / siliconflow / intern 与自定义 OpenAI-compatible 端点，支持 `LLM_PROACTIVE_MODEL` / `LLM_PROACTIVE_PROVIDER`、`LLM_SIMPLE_MODEL` 及多种前沿中文/推理模型 ID；新增 `loadProactiveLlmFromSecrets()` 并在运行时/示例接入 `proactiveLlm`，无密钥时安全回退为不启用，全过程不返回/打印 API Key。
+- **模块 E — 自动化验证（[test/v5-living-companion.test.ts](test/v5-living-companion.test.ts)）**：新增 17 项 V5 专项测试，覆盖 InnerState 演化/ring buffer/字节预算、全部 7 类主动触发器、冷却防刷屏、单写者租约、`yield()` 即时取消、FactLedger 拦截主动发言幻觉/超时/系统口吻回退、`buddy` 切换、`FOOD_FULL` 婉拒、自然模式里程碑静默、交付自然文案以及 `loadProactiveLlmFromSecrets` 多模型与无密钥回退。
+- **验证结果**：`pnpm build` 通过；`pnpm test` **723/723 全绿（0 失败、0 跳过）**；`git diff --check` 通过；`brainPromptManifest().hash` 保持 `b76810fee3b540a7b44b97278e63fe38452705cf41502e8b64b2c5c0e85d0505` 不变；动作参数与 Schema 未改。以上均为模拟 Bot/假执行端口/桩 LLM 的离线单测，不等同真实服务器验证；真实模型下主动生活流、去工单互动与满饱食度婉拒仍待主服或独立测试服实机确认。
+
 ## 2026-12-29 · V4.1 主服（`127.0.0.1:25565`）实机对话全链路验收通过：农夫乐事烤鸡自取料→工作台合成→交付→自动结算
 
 在正式运行中的主服（`D:\Games\MinecraftServers\1.21.1-NeoForge-FD`，端口 `25565` + `SIM-Bridge 4319` + 真实 `deepseek/deepseek-chat`）上，使用授权玩家 `Doctor_Pepper` 直接向在线 `SIMCompanion` 发送游戏内聊天指令完成实机验收，暴露并根治了 3 项真服运行时缺陷：
@@ -894,7 +905,7 @@
 
 - 当前为 **47 个动作 Schema 条目（含 operate）/46 种模型操作/14 种查询**；1.21.1 实机 coverage 无缺失。三种酿造操作只验证版本门拒绝。
 - 最终实机五批共 **239/239 通过、0 失败、0 跳过**；逐行原始证据在 `logs/all-live/all-current/all-live.csv` 与 `all-live.jsonl`，汇总保留每次运行、coverage、协议告警与行号映射。
-- `pnpm build`、**441 项自动测试**、`pnpm schema`、`pnpm prompts:export` 与 `git diff --check` 通过。自动测试主要使用模拟 Bot、假 Transport/Controller/LLM；实机 Agent 探针使用确定性桩模型。另有 2026-11-26 树叶挡路固定场景实机通过，以及真实 DeepSeek + 本地 1.21.1 的 14 场景基础体验回归 14/14；几种验证不能互相替代。
+- `pnpm build`、**723 项自动测试** 与 `git diff --check` 通过；本轮未改动作 Schema 与系统提示词，`sim-v4-0` 提示词哈希保持不变。自动测试主要使用模拟 Bot、假 Transport/Controller/LLM；实机 Agent 探针使用确定性桩模型。另有 2026-11-26 树叶挡路固定场景实机通过，以及真实 DeepSeek + 本地 1.21.1 的 14 场景基础体验回归 14/14；几种验证不能互相替代。
 - 十个技能及 task_graph、pause_resume、cancel、retry、deadline、dependency、stop 已实机通过；八项 Agent coverage（goal_acceptance、collected_at_least、pause_resume、stop、hunger_reflex、low_health_reflex、drowning_reflex、stop_invalidates_reflex）无缺失。
 - 真实 LLM 的稳定完整长任务、1.21.6 酿造玩法、新输入包下乘、船实际路线位移和安全落地仍未验证；Mineflayer/protodef 的上游 `PartialReadError` 尚未修复。
 - 静态映射包含 CoCraftBench 的 42 个工具契约和 100 个任务；本次全量探针不是 CoCraftBench 基准运行，不能据此声称 100 题通过或取得基准成功率。

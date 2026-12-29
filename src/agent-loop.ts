@@ -56,6 +56,13 @@ import {
 import { applyCompanionMemoryOps, recordAutoEpisode, retrieveCompanionMemory, searchCompanionMemory, type CompanionMemoryKind } from './companion-memory.js';
 import type { LearnedSkillStore } from './learned-skills.js';
 import {
+  createInitialInnerState,
+  projectLivingState,
+  updateInnerStateFromEvent,
+  type LivingEvent,
+  type LivingInnerState,
+} from './living/inner-state.js';
+import {
   applyPlanProgress,
   canAutoRenewLongHorizonWindow,
   evaluateAndAdvanceMilestones,
@@ -143,6 +150,10 @@ export type AgentLoopOptions = RuntimeKnowledgeOptions & {
   onPersonaChange?: (persona: CompanionPersona) => void;
   /** Optional callback to hot-reload persona from disk (e.g. `PERSONA.md`) on `!人设 重载` / `!persona reload`. */
   onPersonaReload?: () => CompanionPersona | undefined;
+  /** Shared living inner state (updated in place by AgentLoop and LivingCompanionLoop). */
+  livingState?: LivingInnerState;
+  /** Optional observation callback whenever real events evolve the inner state. */
+  onLivingStateChange?: (state: LivingInnerState) => void;
   /** Survival reflexes (0 LLM). Enabled by default; pass false to disable. */
   survival?: SurvivalConfig | false;
 };
@@ -214,6 +225,7 @@ export class AgentLoop {
   private combatSettleUntil = 0;
   private survivalTimer?: ReturnType<typeof setInterval>;
   private lastSentReply?: { player: string; text: string; at: number };
+  private living: LivingInnerState;
 
   constructor(private readonly transport: ChatTransport, private readonly actions: ActionPort,
     private readonly controller: ControllerPort, private readonly scheduler: SchedulerPort,
@@ -229,6 +241,7 @@ export class AgentLoop {
     this.brain = new AgentBrain(options);
     this.store = options.store ?? new MemoryAgentStore();
     this.state = this.store.load();
+    this.living = options.livingState ?? createInitialInnerState();
     this.world = new WorldModel(options.owners);
     if (this.state.worldModel) {
       try { this.world.restore(this.state.worldModel as ReturnType<WorldModel['snapshot']>); }
@@ -250,6 +263,15 @@ export class AgentLoop {
     }
   }
   get snapshot(): AgentState { return structuredClone(this.state); }
+  /** Shared living inner state for proactive life loop and context projection. */
+  get livingState(): LivingInnerState { return this.living; }
+  /** True while an L1 survival reflex is pending or executing. */
+  get inSurvivalReflex(): boolean { return Boolean(this.pendingReflex || this.reflexRunning); }
+  /** True while a goal is still active/reconciling/waiting on the world. */
+  get hasOpenGoal(): boolean {
+    const goal = this.state.goal;
+    return Boolean(goal && isOpenGoal(goal) && ['active', 'reconciling', 'waiting_world'].includes(goal.status));
+  }
   /** Cheap O(1) liveness check for idle presence gating (no state cloning). */
   get hasActiveWork(): boolean {
     return Boolean(
@@ -258,6 +280,11 @@ export class AgentLoop {
       || this.activeBatch
       || (isOpenGoal(this.state.goal) && ['active', 'reconciling', 'waiting_world'].includes(this.state.goal.status)),
     );
+  }
+  private applyLivingEvent(event: LivingEvent, now = Date.now()) {
+    const next = updateInnerStateFromEvent(this.living, event, now);
+    Object.assign(this.living, next);
+    this.options.onLivingStateChange?.(this.living);
   }
   start(): () => void {
     if (this.closed) throw new Error('AGENT_CLOSED');
@@ -332,6 +359,7 @@ export class AgentLoop {
         tags: ['death'],
         owner: this.state.goal?.owner ?? this.options.owners?.[0] ?? 'system',
       });
+      this.applyLivingEvent({ type: 'death' });
       this.save();
       return;
     }
@@ -360,6 +388,11 @@ export class AgentLoop {
     }
     const timestamp = Date.now();
     this.pendingReflex = { ...plan, generation: ++this.reflexGeneration, snapshot: buildReflexSnapshot(result.data, timestamp) };
+    if (plan.stimulus === 'low_health' && typeof data?.health === 'number') {
+      this.applyLivingEvent({ type: 'hurt', health: data.health }, timestamp);
+    } else {
+      this.applyLivingEvent({ type: 'survival_reflex', reason: plan.stimulus }, timestamp);
+    }
     this.options.onWorkStart?.();
     this.epoch++; this.callAbort?.abort();
     this.scheduler.stop('生存反射'); this.controller.stop('生存反射');
@@ -384,6 +417,7 @@ export class AgentLoop {
     }
     const text = message.text.trim();
     this.options.onPlayerMessage?.(message.player);
+    this.applyLivingEvent({ type: 'chat', player: message.player });
     const command = parseDirectCommand(text);
     if (command?.kind === 'control' && command.action !== 'resume') { this.control(command.action, message.player); return; }
     if (command?.kind === 'persona') {
@@ -713,7 +747,8 @@ export class AgentLoop {
       goal.noProgress = 0;
       goal.readOnlySteps = 0;
       this.save();
-      if (res.summaryLine) this.say(goal.owner, res.summaryLine);
+      // Natural mode stays quiet instead of narrating every milestone like a ticket system.
+      if (res.summaryLine && this.options.persona?.dialogueMode !== 'natural') this.say(goal.owner, res.summaryLine);
     }
     // Phase 2: auto-inject bounded maintenance milestone on high-urgency bag full or critical tool wear.
     if (!goal.taskDag && isLongHorizonGoal(goal) && goal.milestones?.some(m => m.status === 'active')) {
@@ -808,6 +843,7 @@ export class AgentLoop {
         if (this.storageFailed) { this.direct(this.state.goal?.owner ?? this.inbox[0]?.message.player ?? '', '任务记录写入失败，已停止新增操作。', 'storage_error'); return; }
         const message = error instanceof Error ? error.message : String(error);
         this.record('error', { message });
+        this.applyLivingEvent({ type: 'failure', reason: message });
         const openGoal = this.state.goal;
         if (isOpenGoal(openGoal)) {
           // If every programmatic check is already proven met (for example right after delivering
@@ -1032,6 +1068,7 @@ export class AgentLoop {
   }
   private pause(reason: string, kind: NoticeKind = 'paused_no_progress', customHumanMessage?: string) {
     if (!this.state.goal) return;
+    this.applyLivingEvent({ type: 'failure', reason });
     this.state.goal.status = 'paused';
     this.recordGoalHistory(this.state.goal, 'paused', reason);
     this.record('control', { reason });
@@ -1375,6 +1412,7 @@ export class AgentLoop {
       skills: this.options.skills,
       learnedSkills: this.options.learnedSkills,
       capabilities: this.options.capabilities,
+      livingState: projectLivingState(this.living, Date.now()),
       extra: { ...(failureScene ? { failureScene } : {}), ...extra },
     });
   }
@@ -2116,10 +2154,46 @@ export class AgentLoop {
       grid: publicEvidence(result.data),
     };
   }
+  private recordLivingBatchEvents(task: TaskSnapshot | undefined, hasStepFailure: boolean) {
+    if (!task) return;
+    const steps = task.stepResults ?? (task.lastResult ? [task.lastResult] : []);
+    let recordedAny = false;
+    for (const step of steps) {
+      if (step.status !== 'ok') continue;
+      const data = step.data as any;
+      const delivery = data?.output?.delivery;
+      if (data?.skillId === 'deliver_to_player' && delivery?.evidence === 'inventory_delta'
+        && typeof delivery.item === 'string' && typeof delivery.player === 'string') {
+        this.applyLivingEvent({ type: 'deliver', item: delivery.item, count: Number(delivery.count) || 1, player: delivery.player });
+        recordedAny = true;
+      }
+      for (const effect of step.partialEffects ?? []) {
+        if (effect.status !== 'succeeded') continue;
+        const out = effect.data as any;
+        const op = effect.type === 'operate' ? out?.operation : effect.type;
+        if (out?.evidence !== 'inventory_delta' || typeof out.item !== 'string') continue;
+        const count = Number(out.gained) || 1;
+        if (op === 'furnace_take') {
+          this.applyLivingEvent({ type: 'smelt', item: out.item, count });
+          recordedAny = true;
+        } else if (op === 'craft_output' || op === 'craft' || op === 'fd_cook_pot' || op === 'fd_cut_board') {
+          this.applyLivingEvent({ type: 'craft', item: out.item, count });
+          recordedAny = true;
+        }
+      }
+    }
+    if (!recordedAny && (['failed', 'blocked'].includes(task.state) || hasStepFailure)) {
+      this.applyLivingEvent({ type: 'failure', reason: task.lastResult?.error?.code ?? task.state });
+    }
+  }
   private recordBatch(goal: AgentGoal, revision: number, task: TaskSnapshot | undefined) {
     const event: AgentEvent = { id: randomUUID(), at: Date.now(), goalId: goal.id, revision, kind: 'batch', data: publicEvidence(task) };
     recordBatchCollection(goal, this.state.events, task, event.id);
     this.state.events.push(event);
+    const batchHasStepFailure = (task?.stepResults ?? []).some(
+      step => step.status !== 'ok' || (step.partialEffects ?? []).some(eff => eff.status && eff.status !== 'succeeded'),
+    );
+    this.recordLivingBatchEvents(task, batchHasStepFailure);
     const pending = goal.pendingBatch;
     if (task && pending?.id === task.id && this.state.goal === goal && goal.revision === revision && task.state !== 'cancelled') {
       const decision: AgentDecision = pending.skill
@@ -2185,12 +2259,19 @@ export class AgentLoop {
     const adapted = persona ? buildPersonaContext(persona, this.state.companionMemory, [], goal.owner) : undefined;
     const lead = adapted?.playerAddress ? `${adapted.playerAddress}，` : '';
     if (deliveries.length) {
+      const preset = persona?.preset ?? 'default';
+      const formal = preset === 'jarvis' || preset === 'knight';
+      const ownerLabel = formal ? '您' : '你';
       const transfers = deliveries.map(d => {
         const itemName = this.knowledge.tagRegistry.getDisplayName('item', d.item) ?? d.item;
-        const recipient = d.player.toLowerCase() === goal.owner.toLowerCase() ? '您' : d.player;
-        return `朝${recipient}脚边丢出了${itemName}（×${d.count}）`;
+        const recipient = d.player.toLowerCase() === goal.owner.toLowerCase() ? ownerLabel : d.player;
+        return formal
+          ? `${itemName}（×${d.count}）已放在${recipient}脚边`
+          : `${itemName}（×${d.count}）丢${recipient}脚边啦`;
       });
-      return `${lead}我已${transfers.join('，')}。还没确认是否拾取。`;
+      if (preset === 'jarvis') return `${lead}${transfers.join('，')}，您捡一下就行。`;
+      if (preset === 'knight') return `${lead}${transfers.join('，')}，您顺手捡一下吧。`;
+      return `${lead}${transfers.join('，')}，趁热捡一下。`;
     }
     if (receipts.smelts?.length) {
       const latest = receipts.smelts.at(-1)!;
@@ -2245,6 +2326,7 @@ export class AgentLoop {
     goal.assessment = assessment;
     goal.remaining = [];
     goal.status = 'completed';
+    this.applyLivingEvent({ type: 'task_completed' });
     this.lastFailureScene = undefined;
     this.record('assessment', {
       ...assessment,
@@ -2299,6 +2381,7 @@ export class AgentLoop {
     goal.status = evaluation.nextStatus;
     if (evaluation.nextStatus === 'completed') {
       this.lastFailureScene = undefined;
+      this.applyLivingEvent({ type: 'task_completed' });
       this.recordGoalHistory(goal, 'completed', finalMessage ?? evaluation.assessment.summary);
       const latestObs = [...this.state.events].reverse().find(e => e.goalId === goal.id && e.kind === 'observation');
       const pos = (latestObs?.data as any)?.data?.position;

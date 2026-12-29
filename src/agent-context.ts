@@ -88,6 +88,8 @@ export function buildDecisionContext(input: RuntimeKnowledgeOptions & {
   skills?: SkillRegistry;
   learnedSkills?: LearnedSkillStore;
   capabilities?: readonly string[];
+  /** Compact (<400B) projection of the companion's living inner state. */
+  livingState?: unknown;
   extra?: Record<string, unknown>;
 }): Record<string, unknown> {
   const { state, actions, skills, learnedSkills, capabilities, extra = {} } = input;
@@ -323,6 +325,7 @@ export function buildDecisionContext(input: RuntimeKnowledgeOptions & {
     }),
     evidenceIndex: evidence.slice(-64).map(({ id, at, kind, revision }) => ({ id, at, kind, revision })),
     lastEvents: all.filter(e => !['observation', 'query'].includes(e.kind)).slice(-6).map(bounded),
+    ...(input.livingState !== undefined ? { livingState: input.livingState } : {}),
     ...extra,
   };
 }

@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { z } from 'zod';
 import type { CompanionMemory } from './companion-memory.js';
 
-const presetSchema = z.enum(['default', 'chill', 'energetic', 'tsundere', 'knight', 'jarvis', 'custom']);
+const presetSchema = z.enum(['default', 'buddy', 'chill', 'energetic', 'tsundere', 'knight', 'jarvis', 'custom']);
 const phrase = z.string().trim().min(1).max(100);
 const behavior = z.strictObject({
   crouchGreet: z.boolean(), idlePresence: z.boolean(),
@@ -36,6 +36,16 @@ export function defaultTechnicalPersona(name?: string): CompanionPersona {
 
 const presets = {
   default: base, custom: base,
+  buddy: {
+    ...base,
+    role: '和你一起联机的平等搭子、真朋友',
+    personality: ['松弛', '有主见', '幽默', '真诚', '会接梗'],
+    speakingStyle: '像一起开黑的老朋友，平等自然、口语轻松，有自己的想法和小幽默；会接梗、提建议或轻松婉拒不合理要求，不称“先生”、不说“如您所愿”，不刷屏也不念系统术语。',
+    playerAddress: '',
+    catchphrases: ['走着', '这波不亏'],
+    customInstructions: '你是玩家的联机搭子，不是下属或管家。说话平等、松弛、有主见，偶尔吐槽或开玩笑，可以自然说出自己的判断和偏好；不说“如您所愿，先生”，也不机械汇报进度。',
+    behaviorStyle: { ...base.behaviorStyle, greetChance: 0.6 },
+  },
   chill: {
     ...base, role: '爱钓鱼和修小屋的慢性子邻居', personality: ['松弛', '细心', '耐心'],
     speakingStyle: '慢悠悠的，少用感叹号，偶尔聊两句眼前的景色，遇险及时提醒。',
@@ -75,7 +85,8 @@ export const PERSONA_PRESET_INFO: ReadonlyArray<{
   aliases: readonly string[];
   summary: string;
 }> = [
-  { id: 'default', label: '默认老友', aliases: ['default', '默认', '老友', '搭子', '正常'], summary: '随和靠谱、像一起开荒的MC朋友' },
+  { id: 'default', label: '默认老友', aliases: ['default', '默认', '老友', '正常'], summary: '随和靠谱、像一起开荒的MC朋友' },
+  { id: 'buddy', label: '联机搭子', aliases: ['buddy', '搭子', '联机搭子', '朋友', 'bro'], summary: '平等松弛、有主见有幽默感的联机真朋友' },
   { id: 'chill', label: '佛系邻居', aliases: ['chill', '佛系', '松弛', '慢性子', '温柔'], summary: '慢悠悠、耐心温和、话少不吵' },
   { id: 'energetic', label: '活力冒险家', aliases: ['energetic', '活力', '热情', '冒险', '冒险家', '元气'], summary: '元气热情、爱探险爱鼓劲' },
   { id: 'tsundere', label: '傲娇损友', aliases: ['tsundere', '傲娇', '损友', '毒舌'], summary: '嘴硬心软、偶尔吐槽但很护短' },
@@ -239,7 +250,7 @@ export function formatCompanionPersonaMarkdown(persona: CompanionPersona): strin
     '# SIM 伙伴人设配置（PERSONA.md）',
     '',
     '> 直接修改本文件即可自定义 AI 伙伴人设；保存后重启伙伴，或在游戏聊天里发送 `!人设 重载` 立即热生效。',
-    '> 支持的预设：`默认` / `佛系` / `活力` / `傲娇` / `骑士` / `贾维斯` / `自定义`（也可填英文 `default` / `chill` / `energetic` / `tsundere` / `knight` / `jarvis` / `custom`）。',
+    '> 支持的预设：`默认` / `搭子` / `佛系` / `活力` / `傲娇` / `骑士` / `贾维斯` / `自定义`（也可填英文 `default` / `buddy` / `chill` / `energetic` / `tsundere` / `knight` / `jarvis` / `custom`）。',
     '',
     '## 基础设定',
     `- **预设**：${validated.preset ?? 'default'}`,
@@ -387,6 +398,7 @@ export function applyPersonaCommand(
     });
     const samples: Record<typeof directPreset, string> = {
       default: '好嘞，切回默认老友模式了，走起！',
+      buddy: '行，切到联机搭子模式了，以后咱就平起平坐地玩。',
       chill: '行呀，慢慢来，以后我就用松弛点的语气陪你玩。',
       energetic: '好呀！切到活力冒险家模式啦，咱们随时出发！',
       tsundere: '哼，非要我换这个风格是吧……行吧，顺手陪你玩玩。',
@@ -585,12 +597,14 @@ const notices = {
   review_pending: '还得等管理员确认一下，现在可以叫我停下或暂停',
   rate_limit: '慢点说，我有点跟不上啦',
   unauthorized: '我只能听指定玩家的安排哦',
+  food_full: '我现在饱得慌（20/20），实在塞不下啦，先揣兜里等饿了再吃',
 };
 export type NoticeKind = keyof typeof notices | 'start_goal' | 'queue_started' | 'assessment_unverifiable' | 'control_status';
 export function formatCompanionNotice(kind: NoticeKind, detail: string, persona: CompanionPersona,
   memory?: Partial<CompanionMemory>, owner?: string): string | null {
   if (persona.dialogueMode !== 'natural') return detail;
   if (kind === 'start_goal' || kind === 'queue_started') return null;
+  if (kind === 'food_full') return formatFoodFullRefusal(persona, memory, owner);
   if (kind === 'assessment_unverifiable') return sanitizePlayerSpeech(detail, persona);
   if (kind === 'milestone_progress') {
     if (persona.preset === 'knight') return '这一步已办妥。';
@@ -611,6 +625,9 @@ export function formatCompanionNotice(kind: NoticeKind, detail: string, persona:
     const posMatch = detail.match(/位置=\((-?\d+),\s*(-?\d+),\s*(-?\d+)\)/);
     const where = posMatch ? `我现在停在 (${posMatch[1]}, ${posMatch[2]}, ${posMatch[3]}) 这边，` : '我这边';
     let text: string;
+    if (/FOOD_FULL|饱食度.{0,8}满|满饱食度|吃不下|塞不下|20\s*\/\s*20/i.test(detail)) {
+      return formatFoodFullRefusal(persona, memory, owner ?? (owners.size === 1 ? memory?.preferences?.[0].owner : undefined));
+    }
     if (kind === 'paused_reconcile') {
       text = `${lead}${where}刚才那下没看清有没有生效，怕弄重了先停一下；您看一眼没问题的话叫我继续就行。`;
     } else if (kind === 'paused_budget' || kind === 'paused_deadline') {
@@ -633,7 +650,7 @@ export function formatCompanionNotice(kind: NoticeKind, detail: string, persona:
 
   const ack = /^(control_(stop|pause|resume)|preempt_suspend|queue_enqueued)$/.test(kind);
   if (!ack) return notices[kind];
-  const prefix = { default: '行', chill: '行呀', energetic: '好呀！', tsundere: '哼，好吧', knight: '遵命', jarvis: '如您所愿', custom: '好' };
+  const prefix = { default: '行', buddy: '行', chill: '行呀', energetic: '好呀！', tsundere: '哼，好吧', knight: '遵命', jarvis: '如您所愿', custom: '好' };
   const greeting = prefix[persona.preset ?? 'default'];
   const short = /高冷|简短|少废话|冷淡|terse/i.test(adapted.speakingStyle);
   const forbidden = adapted.memoryStyleAdaptations.some(({ key, value }) =>
@@ -641,4 +658,18 @@ export function formatCompanionNotice(kind: NoticeKind, detail: string, persona:
     && (value.includes(greeting) || key.includes(greeting) || /口癖|口头禅/.test(value)));
   const response = !greeting || short || forbidden ? '' : greeting + (greeting.endsWith('！') ? '' : '，');
   return sanitizePlayerSpeech(lead + response + notices[kind], persona);
+}
+
+function formatFoodFullRefusal(persona: CompanionPersona, memory?: Partial<CompanionMemory>, owner?: string): string {
+  const owners = new Set(memory?.preferences?.map(p => p.owner.toLowerCase()));
+  const adapted = buildPersonaContext(persona, memory, [], owner ?? (owners.size === 1 ? memory?.preferences?.[0].owner : undefined));
+  const lead = adapted.playerAddress ? adapted.playerAddress + '，' : '';
+  const body = persona.preset === 'jarvis'
+    ? '我现在饱得慌（20/20），实在吃不下啦，先收着等饿了再吃。'
+    : persona.preset === 'knight'
+      ? '我现在已经是满饱食（20/20），实在塞不下，先收起来等饿了再吃。'
+      : persona.preset === 'chill'
+        ? '我肚子撑着呢（20/20），真吃不下啦，先放着等饿了再说。'
+        : '我现在饱得慌（20/20），实在塞不下啦，先揣兜里等饿了再吃。';
+  return sanitizePlayerSpeech(lead + body, persona);
 }

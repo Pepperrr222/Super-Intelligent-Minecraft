@@ -122,6 +122,7 @@ export class MinecraftActions {
   execute(action: unknown, options?: ExecuteOptions) { return this.executor.execute(action, options); }
   stop(reason?: string) { this.executor.stop(reason); }
   get busy() { return this.executor.busy; }
+  get isReady() { return this.alive && !this.disposed; }
   bindKnowledge(options: RuntimeKnowledgeOptions) { return this.observations.bindKnowledge(options); }
   get inCombat(): boolean { return this.combat.active; }
   query(input: unknown) {

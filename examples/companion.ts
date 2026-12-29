@@ -96,6 +96,9 @@ const supervisor = startCompanionSupervisor({
     if (runtime.simpleLlmInfo) {
       console.log(`简单任务辅助 LLM=${runtime.simpleLlmInfo.provider}/${runtime.simpleLlmInfo.model}`);
     }
+    if (runtime.proactiveLlmInfo) {
+      console.log(`主动搭话 LLM=${runtime.proactiveLlmInfo.provider}/${runtime.proactiveLlmInfo.model}`);
+    }
     console.log('在游戏聊天里直接对话，或使用控制指令：!停/!stop、!暂停/!pause、!继续/!resume、!状态/!status、!人设/!persona、!帮助/!help。');
   },
 });

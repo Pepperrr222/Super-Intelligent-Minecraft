@@ -94,12 +94,15 @@ export class OpenAiCompatibleClient implements LlmClient {
 }
 
 export type LlmProvider = 'deepseek' | 'siliconflow' | 'intern';
+export type LlmProviderName = LlmProvider | 'simple' | 'proactive' | 'custom';
 
 type ProviderDefaults = {
   baseUrl: string;
   model: string;
   secret: string;
   envKeys: readonly string[];
+  baseEnvKeys?: readonly string[];
+  modelEnvKeys?: readonly string[];
 };
 
 const PROVIDERS: Record<LlmProvider, ProviderDefaults> = {
@@ -108,24 +111,30 @@ const PROVIDERS: Record<LlmProvider, ProviderDefaults> = {
     model: 'deepseek-chat',
     secret: 'deepseek.key',
     envKeys: ['DEEPSEEK_API_KEY'],
+    baseEnvKeys: ['DEEPSEEK_BASE_URL'],
+    modelEnvKeys: ['DEEPSEEK_MODEL'],
   },
   siliconflow: {
     baseUrl: 'https://api.siliconflow.cn/v1',
     model: 'deepseek-ai/DeepSeek-V3',
     secret: 'siliconflow.key',
     envKeys: ['SILICONFLOW_API_KEY'],
+    baseEnvKeys: ['SILICONFLOW_BASE_URL'],
+    modelEnvKeys: ['SILICONFLOW_MODEL'],
   },
   intern: {
     baseUrl: 'https://discovery-api.intern-ai.org.cn/v1',
     model: 'intern-latest',
     secret: 'intern.key',
     envKeys: ['INTERN_API_KEY', 'INTERN_AI_API_KEY', 'DISCOVERY_API_KEY', 'INTERN_DISCOVERY_API_KEY', 'INTERNLM_API_KEY'],
+    baseEnvKeys: ['INTERN_BASE_URL'],
+    modelEnvKeys: ['INTERN_MODEL'],
   },
 };
 
 export type LlmSetup = {
   client: LlmClient;
-  provider: LlmProvider | 'simple';
+  provider: LlmProviderName;
   model: string;
   baseUrl: string;
 };
@@ -150,63 +159,147 @@ function readSecret(provider: LlmProvider, includeShared = true): string | undef
   return readSecretFromFile(PROVIDERS[provider].secret);
 }
 
+function isBuiltInProvider(value: string | undefined): value is LlmProvider {
+  return value === 'deepseek' || value === 'siliconflow' || value === 'intern';
+}
+
+function isCustomProviderName(value: string | undefined): boolean {
+  return value === 'custom' || value === 'openai' || value === 'openai-compatible' || value === 'openai_compatible';
+}
+
+function resolveCustomConfig(modelVariable: string, explicitKey?: string, explicitBase?: string): {
+  apiKey: string; baseUrl: string; model: string;
+} | undefined {
+  const apiKey = explicitKey?.trim()
+    || process.env.LLM_CUSTOM_API_KEY?.trim()
+    || process.env.OPENAI_API_KEY?.trim()
+    || process.env.LLM_API_KEY?.trim()
+    || readSecretFromFile('custom.key');
+  if (!apiKey) return undefined;
+  const baseUrl = explicitBase?.trim()
+    || process.env.LLM_CUSTOM_BASE_URL?.trim()
+    || process.env.OPENAI_BASE_URL?.trim()
+    || process.env.LLM_BASE_URL?.trim();
+  if (!baseUrl) return undefined;
+  const model = process.env[modelVariable]?.trim()
+    || process.env.LLM_CUSTOM_MODEL?.trim()
+    || process.env.OPENAI_MODEL?.trim()
+    || process.env.LLM_MODEL?.trim()
+    || 'custom-model';
+  return { apiKey, baseUrl, model };
+}
+
+function resolveProviderConfig(provider: LlmProvider, options: {
+  modelVariable: string;
+  apiKeyOverride?: string;
+  baseOverride?: string;
+  modelOverride?: string;
+  preferProviderModelEnv?: boolean;
+}): { apiKey: string; baseUrl: string; model: string } | undefined {
+  const apiKey = options.apiKeyOverride?.trim() || readSecret(provider);
+  if (!apiKey) return undefined;
+  const defaults = PROVIDERS[provider];
+  const baseUrl = options.baseOverride?.trim()
+    || defaults.baseEnvKeys?.map(key => process.env[key]?.trim()).find(Boolean)
+    || process.env.LLM_BASE_URL?.trim()
+    || defaults.baseUrl;
+  const providerModel = defaults.modelEnvKeys?.map(key => process.env[key]?.trim()).find(Boolean);
+  const model = options.modelOverride?.trim()
+    || (options.preferProviderModelEnv ? providerModel : undefined)
+    || process.env[options.modelVariable]?.trim()
+    || process.env.LLM_MODEL?.trim()
+    || providerModel
+    || defaults.model;
+  return { apiKey, baseUrl, model };
+}
+
+function toSetup(provider: LlmProviderName, config: { apiKey: string; baseUrl: string; model: string }, timeoutMs: number): LlmSetup {
+  return {
+    client: new OpenAiCompatibleClient({
+      apiKey: config.apiKey,
+      baseUrl: config.baseUrl,
+      model: config.model,
+      timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 45_000,
+    }),
+    provider,
+    model: config.model,
+    baseUrl: config.baseUrl,
+  };
+}
+
 /**
  * Load an OpenAI-compatible provider from environment or .secrets/.
  * Provider order: LLM_PROVIDER, then deepseek, then siliconflow, then intern.
+ * Supports SiliconFlow model ids (Kimi K2, GLM, DeepSeek, Qwen, ...) via LLM_MODEL
+ * and custom OpenAI-compatible endpoints via LLM_PROVIDER=custom/openai.
  * The key is read but never returned or printed.
  */
 export function loadLlmFromSecrets(modelVariable = 'LLM_MODEL'): LlmSetup | undefined {
-  const requested = process.env.LLM_PROVIDER?.toLowerCase();
+  const requested = process.env.LLM_PROVIDER?.trim().toLowerCase();
+  const timeoutMs = Number(process.env.LLM_TIMEOUT_MS ?? 45_000);
+  if (isCustomProviderName(requested)) {
+    const custom = resolveCustomConfig(modelVariable);
+    return custom ? toSetup('custom', custom, timeoutMs) : undefined;
+  }
   const candidates: LlmProvider[] = requested
-    ? (requested === 'deepseek' || requested === 'siliconflow' || requested === 'intern' ? [requested] : [])
+    ? (isBuiltInProvider(requested) ? [requested] : [])
     : ['deepseek', 'siliconflow', 'intern'];
 
   for (const provider of candidates) {
-    const apiKey = readSecret(provider);
-    if (!apiKey) continue;
-    const defaults = PROVIDERS[provider];
-    const baseUrl = process.env.LLM_BASE_URL?.trim()
-      || (provider === 'intern' ? process.env.INTERN_BASE_URL?.trim() : undefined)
-      || defaults.baseUrl;
-    const model = process.env[modelVariable]?.trim()
-      || process.env.LLM_MODEL?.trim()
-      || (provider === 'intern' ? process.env.INTERN_MODEL?.trim() : undefined)
-      || defaults.model;
-    const timeoutMs = Number(process.env.LLM_TIMEOUT_MS ?? 45_000);
-    return {
-      client: new OpenAiCompatibleClient({
-        apiKey,
-        baseUrl,
-        model,
-        timeoutMs: Number.isFinite(timeoutMs) ? timeoutMs : 45_000,
-      }),
-      provider,
-      model,
-      baseUrl,
-    };
+    const config = resolveProviderConfig(provider, { modelVariable });
+    if (!config) continue;
+    return toSetup(provider, config, timeoutMs);
   }
   return undefined;
 }
 
 /**
- * Load an optional secondary OpenAI-compatible endpoint for simple/routine V2 turns.
- * Prefers explicit LLM_SIMPLE_* variables, then Intern-AI Discovery env keys
- * (https://discovery-api.intern-ai.org.cn/v1). Never prints or returns the key.
+ * Load an optional secondary OpenAI-compatible endpoint for simple/routine V2 turns
+ * and concurrent social replies. Prefers explicit LLM_SIMPLE_* variables, then
+ * Intern-AI Discovery env keys, and also supports provider selection via
+ * LLM_SIMPLE_PROVIDER plus SiliconFlow model ids via LLM_SIMPLE_MODEL.
+ * Never prints or returns the key.
  */
 export function loadSimpleLlmFromSecrets(): LlmSetup | undefined {
+  const timeoutMs = Number(process.env.LLM_SIMPLE_TIMEOUT_MS ?? 12_000);
   const explicitKey = process.env.LLM_SIMPLE_API_KEY?.trim() || readSecretFromFile('simple.key');
+  const explicitBase = process.env.LLM_SIMPLE_BASE_URL?.trim();
+  const requestedProvider = process.env.LLM_SIMPLE_PROVIDER?.trim().toLowerCase();
+
+  if (isCustomProviderName(requestedProvider)) {
+    const custom = resolveCustomConfig('LLM_SIMPLE_MODEL', explicitKey, explicitBase);
+    return custom ? toSetup(explicitKey && explicitBase ? 'simple' : 'custom', custom, timeoutMs) : undefined;
+  }
+  if (isBuiltInProvider(requestedProvider)) {
+    const config = resolveProviderConfig(requestedProvider, {
+      modelVariable: 'LLM_SIMPLE_MODEL',
+      apiKeyOverride: explicitKey || (requestedProvider === 'intern' ? readSecret('intern', false) : undefined),
+      baseOverride: explicitBase,
+      preferProviderModelEnv: !process.env.LLM_SIMPLE_MODEL?.trim(),
+    });
+    return config ? toSetup(requestedProvider, config, timeoutMs) : undefined;
+  }
+
+  // SiliconFlow smooth route when explicitly opted via a simple model id.
+  if (!explicitKey && process.env.LLM_SIMPLE_MODEL?.trim() && process.env.SILICONFLOW_API_KEY?.trim()) {
+    const config = resolveProviderConfig('siliconflow', {
+      modelVariable: 'LLM_SIMPLE_MODEL',
+      baseOverride: explicitBase,
+    });
+    if (config) return toSetup('siliconflow', config, timeoutMs);
+  }
+
   const internKey = explicitKey ? undefined : readSecret('intern', false);
   const apiKey = explicitKey ?? internKey;
   if (!apiKey) return undefined;
 
-  const provider: LlmSetup['provider'] = explicitKey && process.env.LLM_SIMPLE_BASE_URL?.trim() ? 'simple' : 'intern';
-  const baseUrl = process.env.LLM_SIMPLE_BASE_URL?.trim()
+  const provider: LlmProviderName = explicitKey && explicitBase ? 'simple' : 'intern';
+  const baseUrl = explicitBase
     || process.env.INTERN_BASE_URL?.trim()
     || PROVIDERS.intern.baseUrl;
   const model = process.env.LLM_SIMPLE_MODEL?.trim()
     || process.env.INTERN_MODEL?.trim()
     || PROVIDERS.intern.model;
-  const timeoutMs = Number(process.env.LLM_SIMPLE_TIMEOUT_MS ?? 12_000);
   return {
     client: new OpenAiCompatibleClient({
       apiKey,
@@ -218,6 +311,81 @@ export function loadSimpleLlmFromSecrets(): LlmSetup | undefined {
     model,
     baseUrl,
   };
+}
+
+/**
+ * Load an optional fast model for proactive companion speech.
+ * - Explicit LLM_PROACTIVE_PROVIDER (deepseek/siliconflow/intern/custom/openai) and/or
+ *   LLM_PROACTIVE_API_KEY/.secrets/proactive.key take priority.
+ * - When unconfigured, smoothly uses SiliconFlow if its key is present (default model
+ *   zai-org/GLM-5.3-Flash, overridable with LLM_PROACTIVE_MODEL).
+ * - Returns undefined when no usable key exists, so callers fall back to persona lines.
+ * The key is read but never returned or printed.
+ */
+export function loadProactiveLlmFromSecrets(): LlmSetup | undefined {
+  const timeoutMs = Number(process.env.LLM_PROACTIVE_TIMEOUT_MS ?? 5_000);
+  const requestedProvider = process.env.LLM_PROACTIVE_PROVIDER?.trim().toLowerCase();
+  const explicitKey = process.env.LLM_PROACTIVE_API_KEY?.trim() || readSecretFromFile('proactive.key');
+  const explicitBase = process.env.LLM_PROACTIVE_BASE_URL?.trim();
+  const explicitModel = process.env.LLM_PROACTIVE_MODEL?.trim();
+
+  if (requestedProvider) {
+    if (isCustomProviderName(requestedProvider)) {
+      const custom = resolveCustomConfig('LLM_PROACTIVE_MODEL', explicitKey, explicitBase);
+      if (!custom) return undefined;
+      if (explicitModel) custom.model = explicitModel;
+      return toSetup('custom', custom, timeoutMs);
+    }
+    if (!isBuiltInProvider(requestedProvider)) return undefined;
+    const config = resolveProviderConfig(requestedProvider, {
+      modelVariable: 'LLM_PROACTIVE_MODEL',
+      apiKeyOverride: explicitKey || undefined,
+      baseOverride: explicitBase,
+      modelOverride: explicitModel,
+      preferProviderModelEnv: !explicitModel,
+    });
+    return config ? toSetup(requestedProvider, config, timeoutMs) : undefined;
+  }
+
+  if (explicitKey) {
+    if (!explicitBase) return undefined;
+    return toSetup('proactive', {
+      apiKey: explicitKey,
+      baseUrl: explicitBase,
+      model: explicitModel || process.env.LLM_MODEL?.trim() || 'glm-4-flash',
+    }, timeoutMs);
+  }
+
+  if (explicitModel) {
+    const providerOrder: LlmProvider[] = ['siliconflow', 'deepseek', 'intern'];
+    for (const provider of providerOrder) {
+      if (!readSecret(provider, provider !== 'siliconflow')) continue;
+      const config = resolveProviderConfig(provider, {
+        modelVariable: 'LLM_PROACTIVE_MODEL',
+        baseOverride: explicitBase,
+        modelOverride: explicitModel,
+      });
+      if (config) return toSetup(provider, config, timeoutMs);
+    }
+    const custom = resolveCustomConfig('LLM_PROACTIVE_MODEL', explicitKey, explicitBase);
+    if (custom) {
+      custom.model = explicitModel;
+      return toSetup('custom', custom, timeoutMs);
+    }
+    return undefined;
+  }
+
+  const siliconflowKey = readSecret('siliconflow', false);
+  if (siliconflowKey) {
+    const config = resolveProviderConfig('siliconflow', {
+      modelVariable: 'LLM_PROACTIVE_MODEL',
+      apiKeyOverride: siliconflowKey,
+      baseOverride: explicitBase,
+      modelOverride: explicitModel || 'zai-org/GLM-5.3-Flash',
+    });
+    if (config) return toSetup('siliconflow', config, timeoutMs);
+  }
+  return undefined;
 }
 
 function extractBalancedObjects(text: string): string[] {
