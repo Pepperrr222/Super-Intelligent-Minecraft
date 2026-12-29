@@ -119,8 +119,21 @@ test('actions constructed synchronously on spawn before update_health arrives st
     bot.emit('death');
     assert.equal(actions.query({type:'snapshot'}).status,'not_ready');
     bot.health=20;
-    bot.emit('spawn');
+    bot.emit('respawn');
     assert.equal(actions.query({type:'snapshot'}).status,'succeeded');
+    // Same-dimension respawn where only health>0 arrives without spawn/respawn must also recover,
+    // while end/kicked permanently mark the runtime disconnected.
+    bot.emit('death');
+    assert.equal(actions.query({type:'snapshot'}).status,'not_ready');
+    bot.health=20;
+    bot.emit('health');
+    assert.equal(actions.query({type:'snapshot'}).status,'succeeded');
+    bot.emit('end');
+    assert.equal(actions.query({type:'snapshot'}).status,'not_ready');
+    bot.health=20;
+    bot.emit('health');
+    bot.emit('respawn');
+    assert.equal(actions.query({type:'snapshot'}).status,'not_ready');
   } finally {
     actions.dispose();
   }

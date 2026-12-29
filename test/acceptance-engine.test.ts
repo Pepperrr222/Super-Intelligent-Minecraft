@@ -282,3 +282,99 @@ test('合成消耗只抵扣同一目标的取料检查，不抵扣保留库存�
   goal.criteria[0].text = '取得并保留一颗洋葱';
   assert.equal(check(success).met, false);
 });
+
+test('AgentLoop exposes criteriaStatus and auto-settles instead of pausing when model loops after delivery already satisfies all checks', async (t) => {
+  const { actions } = fixture();
+  const registry = new SkillRegistry();
+  const controller = new ActionController(actions, registry);
+  const scheduler = new TaskScheduler(controller, undefined, registry);
+  const sent: string[] = [];
+  const persona = loadCompanionPersona({ cwd: 'test', preset: 'jarvis', env: {} });
+  let seenCriteriaStatus: unknown = undefined;
+
+  const loop = new AgentLoop(
+    { onMessage: () => () => {}, send: (_, text) => sent.push(text) },
+    actions,
+    controller,
+    scheduler,
+    {
+      botName: 'SIMCompanion',
+      persona,
+      survival: false,
+      skills: registry,
+      model: {
+        async complete(req) {
+          const parsed = JSON.parse(req.user);
+          const input = parsed.input ?? parsed;
+          if (input.trigger === 'player_message') {
+            return JSON.stringify({
+              kind: 'goal',
+              mode: 'new',
+              objective: '做一盘烤鸡交给 Doctor_Pepper',
+              criteria: [
+                { id: 'c1', text: '获得至少 1 份烤鸡', checks: [{ kind: 'inventory_at_least', item: 'cooked_chicken', count: 1 }] },
+                { id: 'c2', text: '把烤鸡交给 Doctor_Pepper', checks: [{ kind: 'delivered_to_player', player: 'Doctor_Pepper', item: 'cooked_chicken', count: 1 }] },
+              ],
+              assumptions: [],
+              speech: '收到，先生。',
+            });
+          }
+          if (input.criteriaStatus) seenCriteriaStatus = input.criteriaStatus;
+          // Simulate a hesitant model that keeps querying observe_targets instead of calling finish.
+          return JSON.stringify({
+            kind: 'query',
+            query: { type: 'observe_targets', itemNames: ['cooked_chicken'], radius: 8, limit: 8 },
+          });
+        },
+      },
+    },
+  );
+  t.after(() => loop.stop());
+
+  await loop.handle({ id: 'm-start', player: 'Doctor_Pepper', text: '做一盘烤鸡给我', receivedAt: Date.now() });
+  await loop.whenIdle();
+
+  const internal = loop as any;
+  const goal = internal.state.goal as AgentGoal;
+  assert.ok(goal);
+  internal.state.events.push({
+    id: 'ev-deliv-rc',
+    at: Date.now(),
+    goalId: goal.id,
+    revision: goal.revision,
+    kind: 'batch',
+    data: {
+      id: 'b-deliv-rc',
+      state: 'completed',
+      stepResults: [{
+        status: 'ok',
+        data: {
+          skillId: 'deliver_to_player',
+          output: {
+            delivery: {
+              player: 'Doctor_Pepper',
+              item: 'cooked_chicken',
+              count: 1,
+              evidence: 'inventory_delta',
+              recipientConfirmed: false,
+            },
+          },
+        },
+        partialEffects: [{
+          type: 'operate',
+          status: 'succeeded',
+          data: { operation: 'toss', item: 'cooked_chicken', evidence: 'inventory_delta', removed: 1 },
+        }],
+      }],
+    },
+  });
+  goal.status = 'active';
+  goal.noProgress = 0;
+  goal.readOnlySteps = 0;
+  internal.kick();
+  await loop.whenIdle();
+
+  assert.equal((seenCriteriaStatus as any)?.allProgrammaticChecksMet, true);
+  assert.equal(loop.snapshot.goal?.status, 'completed', `expected completed, got ${loop.snapshot.goal?.status}`);
+  assert.ok(sent.some(line => line.includes('脚边')), sent.join(' | '));
+});

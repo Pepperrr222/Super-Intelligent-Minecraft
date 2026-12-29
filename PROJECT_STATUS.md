@@ -1,5 +1,18 @@
 # SIM 项目进度
 
+## 2026-12-29 · V4.1 主服（`127.0.0.1:25565`）实机对话全链路验收通过：农夫乐事烤鸡自取料→工作台合成→交付→自动结算
+
+在正式运行中的主服（`D:\Games\MinecraftServers\1.21.1-NeoForge-FD`，端口 `25565` + `SIM-Bridge 4319` + 真实 `deepseek/deepseek-chat`）上，使用授权玩家 `Doctor_Pepper` 直接向在线 `SIMCompanion` 发送游戏内聊天指令完成实机验收，暴露并根治了 3 项真服运行时缺陷：
+
+- **① LLM 超时与诊断静默**（[llm.ts](src/llm.ts)、[agent-brain.ts](src/agent-brain.ts)、[agent-loop.ts](src/agent-loop.ts)）：将主模型默认超时由 `15s`/`20s` 提升至 `45s`（`simpleTimeoutMs` 保持 `15s`），并在 `AgentLoop.call` 失败时显式发射 `model/error` 诊断事件，消除首轮长上下文 15s 被腰斩导致“刚刚走神了没反应过来”的问题。
+- **② 死亡重生后永久 `not_ready` 锁死**（[actions.ts](src/actions.ts)）：分离 `death` 与 `end`/`kicked` 断连态，监听 `respawn` 并允许同维度重生后由 `health > 0` 恢复 `alive`，避免死亡后陷入 `not_ready` 死循环（新增单测 [actions.test.ts](test/actions.test.ts)）。
+- **③ 交付丢出后误判卡住循环**（[agent-context.ts](src/agent-context.ts)、[agent-loop.ts](src/agent-loop.ts)）：当目标已产出真实制作/交付回执且所有程序化验收条件均已成立时，在 `buildDecisionContext` 中显式提供 `criteriaStatus.allProgrammaticChecksMet: true` 引导模型当拍调用 `finish`；同时在 `no_progress` / `paused_readonly` 暂停门禁前优先触发带回执要求的 `tryAutoSettleGoal`，杜绝“已把物品丢给玩家又报自己卡住/背包为空”的回归（新增单测 [acceptance-engine.test.ts](test/acceptance-engine.test.ts)）。
+- **主服实机端到端验证（`127.0.0.1:25565` + `ws://127.0.0.1:4319` + 在线 `SIMCompanion`）**：
+  - 初始条件：`SIMCompanion` 空背包站在箱子 `(-27, 66, 148)` 旁（箱内补齐缺失的鸡蛋与熟鸡肉，其余原有材料保留；工作台位于 `(-25, 63, 154)`；世界切至白天和平避免夜间骷髅打断）。
+  - 实机对话：`<Doctor_Pepper> 帮我再做一盘农夫乐事烤鸡并交给我，材料全在 (-27, 66, 148) 的箱子里`。
+  - 27 秒全自动完成闭环：开箱取齐 7 种材料 → 程序预检拦截模型一次误选厨锅后模型自纠改调 `craft_item` → 真实工作台合成 `farmersdelight:roast_chicken_block ×1`（`craft_output` 回执 `gained=1`，`recipeRef=050ec2dcecfef5887fb8acea3f6a959601ace8cc5116fa2d46c8440bf613dbc9`）→ 走到 `Doctor_Pepper` 旁执行 `deliver_to_player` 丢出，`Doctor_Pepper` 背包实时计数由 `1 → 2` → 下一拍立即调用 `finish` 正常完结（`status=completed`，0 暂停、0 卡住循环），如实回复“先生，我已朝您脚边丢出了烤鸡（×1）。还没确认是否拾取。”
+- **离线回归与运行核对**：`pnpm build`、`pnpm test` **705/705 全绿**（0 失败、0 跳过），`git diff --check` 通过，`sim-v4-0` 提示词哈希保持 `b76810fee3b540a7b44b97278e63fe38452705cf41502e8b64b2c5c0e85d0505` 不变；主服（`25565`/`4319`）与 `SIMCompanion`（诊断页 `http://127.0.0.1:4318` HTTP 200）保持在线运行，测试客户端已断开。
+
 ## 2026-12-28 · V4.1 农夫乐事取料、合成、交付与厨锅同步实测
 
 在 `feat/sim-v4.1-farmers-delight` 上运行 [独立实机探针](scripts/probe-v41-fd-live.mjs)。本轮使用本机独立超平坦世界、NeoForge 21.1.262 / Minecraft 1.21.1、Farmer’s Delight 1.3.4、SIM-Bridge 0.1.0 与真实 `deepseek-chat`。测试服端口 25566，桥接 4320，测试玩家 SIMV41Player 通过游戏聊天发出指令。最终轮使用主服的同一份桥接 JAR（SHA-256 前缀 `E38C1E5A1EFB`），[本地报告](logs/v41-fd-live/2026-12-28T14-44-51-359Z/report.json) **6/6 通过**，同目录保留每场诊断记录。测试脚本使用已批准提示词并检查批准哈希，RCON 密码从环境注入。探针会重置测试世界原点附近区域，仅适用于专用测试服。

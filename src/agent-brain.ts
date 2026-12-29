@@ -143,15 +143,15 @@ export class AgentBrain {
     let fallbackFromSimple = false;
     if (shouldTrySimple && simple) {
       try {
-        raw = await boundedComplete(simple, request, this.options.simpleTimeoutMs ?? Math.min(12_000, this.options.callTimeoutMs ?? 20_000));
+        raw = await boundedComplete(simple, request, this.options.simpleTimeoutMs ?? Math.min(15_000, this.options.callTimeoutMs ?? 45_000));
         route = 'simple';
       } catch (error) {
         if (signal.aborted) throw new Error('LLM_CANCELLED');
         fallbackFromSimple = true;
-        raw = await boundedComplete(primary, request, this.options.callTimeoutMs ?? 20_000);
+        raw = await boundedComplete(primary, request, this.options.callTimeoutMs ?? 45_000);
       }
     } else {
-      raw = await boundedComplete(primary, request, this.options.callTimeoutMs ?? 20_000);
+      raw = await boundedComplete(primary, request, this.options.callTimeoutMs ?? 45_000);
     }
 
     if (signal.aborted) throw new Error('LLM_CANCELLED');

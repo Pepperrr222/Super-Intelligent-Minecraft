@@ -14,6 +14,7 @@ import type { SkillRegistry } from './skill-runtime.js';
 import type { ActionPort } from './task.js';
 import type { LearnedSkillStore } from './learned-skills.js';
 import { goalReceiptsFromEvents } from './goal-receipts.js';
+import { areAllGoalCriteriaProgrammaticallyMet } from './agent-assessment.js';
 import { buildFactLedger, type FactLedgerInput, type ActiveTarget } from './cognitive/fact-ledger.js';
 import { summarizeLargeBatchEvent, type StrategyGuard } from './cognitive/failure-memory.js';
 import { analyzeSurvivalAffordances } from './cognitive/mc-knowledge.js';
@@ -171,6 +172,39 @@ export function buildDecisionContext(input: RuntimeKnowledgeOptions & {
     return JSON.stringify(c).length > 12000 ? { ...c, data: { omitted: true, instruction: 'read_evidence 或缩小查询分页' } } : c;
   };
   const factLedger = executionLedger(state, latestObsData ?? {}, runningId, containerMemory?.data?.containers, input.targetSource);
+  const criteriaStatus = (() => {
+    if (!goal || goal.status !== 'active' || goal.pendingBatch || runningId || extra.trigger === 'player_message' || !goal.criteria.length) {
+      return undefined;
+    }
+    const cachedActions: Pick<ActionPort, 'query'> = {
+      query: (q: unknown) => {
+        const type = q && typeof q === 'object' ? (q as { type?: unknown }).type : undefined;
+        if (type === 'snapshot') return latestObsData ? { status: 'succeeded', data: latestObsData } : { status: 'failed' };
+        return { status: 'failed' };
+      },
+    };
+    const checked = areAllGoalCriteriaProgrammaticallyMet({
+      goal,
+      events: state.events,
+      actions: cachedActions,
+      controllerBusy: false,
+      tagRegistry: input.tagRegistry,
+    });
+    const hasReceipt = Boolean(
+      checked.receipts.deliveries?.length
+      || checked.receipts.crafts?.length
+      || checked.receipts.smelts?.length
+      || checked.receipts.deposits.length
+      || checked.receipts.follows.length
+      || checked.receipts.builds?.some(b => b.completed),
+    );
+    if (!checked.met || !hasReceipt) return undefined;
+    return {
+      allProgrammaticChecksMet: true as const,
+      criteria: checked.verification.map(v => ({ id: v.criterionId, met: true as const })),
+      note: '全部程序化验收条件已满足（含制作与丢出交付回执）；请直接调用 finish 完成任务并如实说明已丢到玩家身边请拾取，无需反复搜索掉落物或玩家。',
+    };
+  })();
   const affordances = analyzeSurvivalAffordances(latestObsData, containerMemory, goal?.objective, input.tagRegistry);
   const failures = input.strategyGuard?.getPromptDigest();
   const world = input.worldModel;
@@ -248,6 +282,7 @@ export function buildDecisionContext(input: RuntimeKnowledgeOptions & {
     ...(modRecipes.length ? { modRecipes } : {}),
     goal: modelGoal ? projectedGoal : null,
     factLedger,
+    ...(criteriaStatus ? { criteriaStatus } : {}),
     ...(affordances.needs.length || affordances.immediateOptions.length ? { affordances } : {}),
     ...(failures?.recentFailures.length ? { failureDigest: failures.recentFailures, bannedStrategies: failures.bannedStrategies } : {}),
     ...(brief ? { worldBrief: brief, playerContext: brief.player } : {}),

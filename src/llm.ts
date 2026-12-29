@@ -27,7 +27,7 @@ export class OpenAiCompatibleClient implements LlmClient {
   private readonly fetcher: typeof fetch;
 
   constructor(private readonly options: OpenAiCompatibleOptions) {
-    this.timeoutMs = options.timeoutMs ?? 15_000;
+    this.timeoutMs = options.timeoutMs ?? 45_000;
     this.fetcher = options.fetcher ?? fetch;
   }
 
@@ -172,13 +172,13 @@ export function loadLlmFromSecrets(modelVariable = 'LLM_MODEL'): LlmSetup | unde
       || process.env.LLM_MODEL?.trim()
       || (provider === 'intern' ? process.env.INTERN_MODEL?.trim() : undefined)
       || defaults.model;
-    const timeoutMs = Number(process.env.LLM_TIMEOUT_MS ?? 15_000);
+    const timeoutMs = Number(process.env.LLM_TIMEOUT_MS ?? 45_000);
     return {
       client: new OpenAiCompatibleClient({
         apiKey,
         baseUrl,
         model,
-        timeoutMs: Number.isFinite(timeoutMs) ? timeoutMs : 15_000,
+        timeoutMs: Number.isFinite(timeoutMs) ? timeoutMs : 45_000,
       }),
       provider,
       model,

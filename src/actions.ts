@@ -68,16 +68,23 @@ export class MinecraftActions {
   readonly navigator: Navigator;
   readonly combat: CombatEngine;
   private alive: boolean;
-  private deadOrEnded = false;
+  private disconnected = false;
   private disposed = false;
-  private onSpawn = () => { this.observations.clearReferences(); this.deadOrEnded = false; this.alive = true; this.configureMovement(); };
+  private onSpawn = () => {
+    if (this.disconnected || this.disposed) return;
+    this.observations.clearReferences();
+    this.alive = true;
+    this.configureMovement();
+  };
   private onHealth = () => {
-    if (!this.deadOrEnded && !this.disposed && !this.alive && this.bot.entity && this.bot.health > 0) {
+    if (!this.disconnected && !this.disposed && !this.alive && this.bot.entity && typeof this.bot.health === 'number' && this.bot.health > 0) {
+      this.observations.clearReferences();
       this.alive = true;
       this.configureMovement();
     }
   };
-  private onUnavailable = () => { this.observations.clearReferences(); this.deadOrEnded = true; this.alive = false; this.stop('机器人死亡或连接结束'); };
+  private onDeath = () => { this.observations.clearReferences(); this.alive = false; this.stop('机器人死亡或连接结束'); };
+  private onDisconnected = () => { this.observations.clearReferences(); this.disconnected = true; this.alive = false; this.stop('机器人死亡或连接结束'); };
   private dimension?: string;
   private onGame = () => {
     const next = this.bot.game?.dimension;
@@ -101,10 +108,11 @@ export class MinecraftActions {
     this.dimension = bot.game?.dimension;
     this.executor = new ActionExecutor((a, c) => this.run(a, c), () => this.alive && !this.disposed);
     bot.on('spawn', this.onSpawn);
+    bot.on('respawn', this.onSpawn);
     bot.on('health', this.onHealth);
-    bot.on('death', this.onUnavailable);
-    bot.on('end', this.onUnavailable);
-    bot.on('kicked', this.onUnavailable);
+    bot.on('death', this.onDeath);
+    bot.on('end', this.onDisconnected);
+    bot.on('kicked', this.onDisconnected);
     bot.on('game', this.onGame);
     if (this.alive) this.configureMovement();
   }
@@ -125,8 +133,10 @@ export class MinecraftActions {
   dispose() {
     this.stop('动作控制器已释放'); this.disposed = true;
     this.bot.removeListener('spawn', this.onSpawn);
+    this.bot.removeListener('respawn', this.onSpawn);
     this.bot.removeListener('health', this.onHealth);
-    for (const event of ['death', 'end', 'kicked'] as const) this.bot.removeListener(event, this.onUnavailable);
+    this.bot.removeListener('death', this.onDeath);
+    for (const event of ['end', 'kicked'] as const) this.bot.removeListener(event, this.onDisconnected);
     this.bot.removeListener('game', this.onGame);
     this.observations.dispose();
   }

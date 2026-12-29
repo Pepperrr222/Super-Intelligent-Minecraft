@@ -1200,7 +1200,15 @@ export class AgentLoop {
       let response;
       this.llmInFlight = true;
       try { response = await this.brain.infer(role, payload, abort.signal, problem); }
-      catch (error) { this.check(epoch); throw error; }
+      catch (error) {
+        this.options.diagnostics?.emit('model', 'error', `V2 ${role} 调用失败`, {
+          role,
+          attempt,
+          error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+        });
+        this.check(epoch);
+        throw error;
+      }
       finally {
         this.llmInFlight = false;
         if (this.callAbort === abort) this.callAbort = undefined;
@@ -1588,6 +1596,7 @@ export class AgentLoop {
     // The specialized read-only and coordinate guards own their final diagnostic turn.
     const readOnly = (goal.readOnlySteps ?? 0) > 0 && !this.forGoal(goal).guard.getPromptDigest(1).recentFailures.length;
     if (goal.noProgress >= 6 && !positionMovementStalled(goal) && !(readOnly && goal.noProgress <= 8)) {
+      if (this.tryAutoSettleGoal(goal, 'no_progress_already_met', true)) return;
       const failed = this.recentFailureCodes(goal);
       const stallReason = '连续尝试未产生有效进展，已暂停' + (failed.length ? '；最近失败：' + failed.join('、') : '') + '；剩余：' + goal.remaining.join('；');
       const audit = await this.auditContinuation(goal, 'no_progress', stallReason, epoch);
@@ -1645,7 +1654,11 @@ export class AgentLoop {
       this.save();
     }
     const readOnlyGuard = advanceReadOnlyStepGuard(goal, decision);
-    if (readOnlyGuard.exceeded) { this.pause(readOnlyGuard.reason!, 'paused_readonly'); return; }
+    if (readOnlyGuard.exceeded) {
+      if (this.tryAutoSettleGoal(goal, 'readonly_already_met', true)) return;
+      this.pause(readOnlyGuard.reason!, 'paused_readonly');
+      return;
+    }
     if ((decision.kind === 'propose' || decision.kind === 'skill' || decision.kind === 'plan_progress') && decision.speech) {
       this.emitCompanionSpeech(goal.owner, decision.speech, context.factLedger as FactLedger, 'progress');
     }
@@ -2197,7 +2210,7 @@ export class AgentLoop {
    * (with conservation credit for transfers) and a transient model/schema error hits, complete cleanly
    * instead of falsely pausing the finished task.
    */
-  private tryAutoSettleGoal(goal: AgentGoal, reason: string): boolean {
+  private tryAutoSettleGoal(goal: AgentGoal, reason: string, requireReceipts = false): boolean {
     const check = areAllGoalCriteriaProgrammaticallyMet({
       goal,
       events: this.state.events,
@@ -2206,6 +2219,17 @@ export class AgentLoop {
       tagRegistry: this.knowledge.tagRegistry,
     });
     if (!check.met) return false;
+    if (requireReceipts) {
+      const hasReceipt = Boolean(
+        check.receipts.deliveries?.length
+        || check.receipts.crafts?.length
+        || check.receipts.smelts?.length
+        || check.receipts.deposits.length
+        || check.receipts.follows.length
+        || check.receipts.builds?.some(b => b.completed),
+      );
+      if (!hasReceipt) return false;
+    }
     const freshObs = [...this.state.events].reverse().find(e => e.goalId === goal.id && e.kind === 'observation' && (e.data as any)?.status === 'succeeded');
     const summary = this.groundedCompletionMessage(goal, '');
     const assessment: Assessment = {
