@@ -345,6 +345,105 @@ async function navigateToPosition(ctx: SkillContext, position: Point, range: num
   await ctx.execute({ type: 'operate', operation: { type: 'navigate', targetRef: ref, range } }, { timeoutMs });
 }
 
+const RECOVERABLE_NAVIGATION_CODES = new Set(['NO_PATH', 'NAV_NO_PROGRESS', 'GOAL_NOT_REACHED']);
+const NAVIGATION_OBSTACLE_NAMES = new Set(['short_grass', 'tall_grass', 'fern', 'large_fern']);
+const DROP_SWEEP_RADIUS = 6;
+
+function isNavigationObstacle(name: string): boolean {
+  return NAVIGATION_OBSTACLE_NAMES.has(name) || name.endsWith('_leaves');
+}
+
+async function clearNearbyNavigationObstacles(ctx: SkillContext, target: Point, limit = 6): Promise<number> {
+  try {
+    const blocks = findKnownBlocks(ctx, ['#leaves', 'short_grass', 'tall_grass', 'fern', 'large_fern'], 5, 24)
+      .filter(block => block.position
+        && block.diggable !== false
+        && typeof block.name === 'string'
+        && Math.abs(Math.floor(block.position.x) - Math.floor(target.x)) <= 4
+        && Math.abs(Math.floor(block.position.z) - Math.floor(target.z)) <= 4
+        && Math.floor(block.position.y) >= Math.floor(target.y) - 1
+        && Math.floor(block.position.y) <= Math.floor(target.y) + 4)
+      .sort((a, b) => distance(target, a.position!) - distance(target, b.position!));
+    let cleared = 0;
+    for (const candidate of blocks.slice(0, limit)) {
+      ctx.check();
+      let fresh: BlockObservation;
+      try {
+        fresh = ctx.query<BlockObservation>({ type: 'inspect_block', position: candidate.position! });
+      } catch (error) {
+        if (isHardControlFailure(error)) throw error;
+        continue;
+      }
+      if (!isDiggableBlock(fresh) || !isNavigationObstacle(fresh.name)) continue;
+      try {
+        await ctx.execute({ type: 'operate', operation: { type: 'dig', targetRef: fresh.ref } });
+        cleared++;
+      } catch (error) {
+        if (isHardControlFailure(error)) throw error;
+      }
+    }
+    if (cleared > 0) ctx.report('清理附近挡路树叶/高草', { cleared, target });
+    return cleared;
+  } catch (error) {
+    if (isHardControlFailure(error)) throw error;
+    return 0;
+  }
+}
+
+async function navigateWithRecovery(
+  ctx: SkillContext,
+  position: Point,
+  range: number,
+  timeoutMs = 12_000,
+): Promise<void> {
+  try {
+    await navigateToPosition(ctx, position, range, timeoutMs);
+    return;
+  } catch (error) {
+    if (isHardControlFailure(error)) throw error;
+    if (!(error instanceof SkillRunError) || !RECOVERABLE_NAVIGATION_CODES.has(error.code)) throw error;
+    ctx.check();
+    await clearNearbyNavigationObstacles(ctx, position);
+    const base = { x: Math.floor(position.x), y: Math.floor(position.y), z: Math.floor(position.z) };
+    const offsets: ReadonlyArray<readonly [number, number]> = [[1, 0], [0, 1], [-1, 0], [0, -1], [2, 0], [0, 2], [-2, 0], [0, -2]];
+    let lastError: unknown = error;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      ctx.check();
+      const [dx, dz] = offsets[attempt]!;
+      try {
+        await navigateToPosition(ctx, { x: base.x + dx, y: base.y, z: base.z + dz }, Math.max(range, 1), timeoutMs);
+        ctx.report('导航受阻后改用相邻站位', { target: position, fallback: { x: base.x + dx, y: base.y, z: base.z + dz } });
+        return;
+      } catch (fallbackError) {
+        if (isHardControlFailure(fallbackError)) throw fallbackError;
+        if (!(fallbackError instanceof SkillRunError) || !RECOVERABLE_NAVIGATION_CODES.has(fallbackError.code)) throw fallbackError;
+        lastError = fallbackError;
+      }
+    }
+    throw lastError;
+  }
+}
+
+async function stepAsideIfStandingOn(ctx: SkillContext, before: Snapshot, target: Point): Promise<void> {
+  const current = observeWorld(ctx, before);
+  const feet = {
+    x: Math.floor(current.position.x),
+    y: Math.floor(current.position.y),
+    z: Math.floor(current.position.z),
+  };
+  if (feet.x !== Math.floor(target.x) || feet.y !== Math.floor(target.y) || feet.z !== Math.floor(target.z)) return;
+  const offsets: ReadonlyArray<readonly [number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  for (const [dx, dz] of offsets) {
+    ctx.check();
+    try {
+      await navigateWithRecovery(ctx, { x: feet.x + dx, y: feet.y, z: feet.z + dz }, 1, 6_000);
+      return;
+    } catch (error) {
+      if (isHardControlFailure(error)) throw error;
+    }
+  }
+}
+
 async function clearBlockingLeaves(
   ctx: SkillContext,
   leavesType: string,
@@ -514,7 +613,7 @@ export const v2GatherWoodSkill: SkillDefinition<z.infer<typeof gatherWoodParams>
         const groundY = Math.floor(current.position.y);
 
         try {
-          await navigateToPosition(ctx, { x: target.x, y: groundY, z: target.z }, 2, 10_000);
+          await navigateWithRecovery(ctx, { x: target.x, y: groundY, z: target.z }, 2, 10_000);
         } catch (error) {
           if (isHardControlFailure(error)) throw error;
           const blockedByPath = error instanceof SkillRunError
@@ -595,7 +694,7 @@ export const v2GatherWoodSkill: SkillDefinition<z.infer<typeof gatherWoodParams>
         if (afterCount <= beforeCount) {
           const observed = ctx.query<{
             targets?: Array<{ ref: string; entityKind?: string; position: Point; droppedItem?: { known: boolean; name?: string } }>;
-          }>({ type: 'observe_targets', itemNames: [woodType], radius: 8, limit: 8 });
+          }>({ type: 'observe_targets', itemNames: [woodType], radius: DROP_SWEEP_RADIUS, limit: 8 });
           const drops = (observed.targets ?? [])
             .filter(t => t.entityKind === 'item' && t.droppedItem?.known && t.droppedItem.name === woodType)
             .sort((a, b) => distance(target, a.position) - distance(target, b.position));
@@ -667,6 +766,115 @@ const matchesRecipeSelection = (candidateHandle: string, requested?: string) => 
   return requested.length === 64 && candidateHandle === `recipe:${requested.slice(0, 16)}`;
 };
 
+function planksForLogName(name: string): string | undefined {
+  const bare = name.replace(/^minecraft:/, '').replace(/^stripped_/, '');
+  for (const suffix of ['_log', '_wood', '_stem', '_hyphae']) {
+    if (bare.endsWith(suffix)) return `${bare.slice(0, -suffix.length)}_planks`;
+  }
+  return undefined;
+}
+
+async function ensureCraftingTableFromInventory(ctx: SkillContext, before: Snapshot): Promise<boolean> {
+  let current = observeWorld(ctx, before);
+  if (countItem(current, 'crafting_table') >= 1) return true;
+  let planks = countItem(current, '#planks');
+  if (planks < 4) {
+    const logEntry = current.inventory.find(entry => entry.count > 0
+      && matchesDropItemSpec(entry.name, '#logs')
+      && planksForLogName(entry.name));
+    if (!logEntry) return false;
+    const planksName = planksForLogName(logEntry.name)!;
+    const logsNeeded = Math.min(logEntry.count, Math.ceil((4 - planks) / 4));
+    if (logsNeeded < 1) return false;
+    ctx.check();
+    const plankOptions = ctx.query<CraftingOptionsResult>({
+      type: 'crafting_options',
+      goals: [{ item: planksName, count: logsNeeded * 4 }],
+      mode: 'additional',
+      facilities: [],
+      includeDependencies: false,
+    });
+    const plankAlt = plankOptions.goals?.[0]?.alternatives?.find(alt => alt.craftable && alt.recipe.facility === 'inventory')
+      ?? plankOptions.goals?.[0]?.alternatives?.find(alt => alt.craftable);
+    if (!plankAlt) return false;
+    ctx.report(`自动手搓木板 ${planksName}`, { log: logEntry.name, count: logsNeeded * 4 });
+    try {
+      await ctx.execute({
+        type: 'operate',
+        operation: { type: 'craft_output', item: planksName, outputCount: logsNeeded * 4, recipeRef: plankAlt.recipe.recipeRef },
+      });
+    } catch (error) {
+      if (isHardControlFailure(error)) throw error;
+      return false;
+    }
+    current = observeWorld(ctx, before);
+    planks = countItem(current, '#planks');
+    if (planks < 4) return false;
+  }
+  ctx.check();
+  const tableOptions = ctx.query<CraftingOptionsResult>({
+    type: 'crafting_options',
+    goals: [{ item: 'crafting_table', count: 1 }],
+    mode: 'additional',
+    facilities: [],
+    includeDependencies: false,
+  });
+  const tableAlt = tableOptions.goals?.[0]?.alternatives?.find(alt => alt.craftable && alt.recipe.facility === 'inventory')
+    ?? tableOptions.goals?.[0]?.alternatives?.find(alt => alt.craftable);
+  if (!tableAlt) return false;
+  ctx.report('自动手搓工作台', { item: 'crafting_table' });
+  try {
+    await ctx.execute({
+      type: 'operate',
+      operation: { type: 'craft_output', item: 'crafting_table', outputCount: 1, recipeRef: tableAlt.recipe.recipeRef },
+    });
+  } catch (error) {
+    if (isHardControlFailure(error)) throw error;
+    return false;
+  }
+  return countItem(observeWorld(ctx, before), 'crafting_table') >= 1;
+}
+
+type NearbyChestHint = {
+  position: Point;
+  dimension?: string;
+  distance?: number;
+  items: Array<{ item: string; count: number }>;
+};
+
+function queryNearbyChestHints(ctx: SkillContext, itemNames: readonly string[]): NearbyChestHint[] {
+  const names = [...new Set(itemNames.filter(name => typeof name === 'string' && name.length > 0))];
+  if (!names.length) return [];
+  try {
+    const result = ctx.query<{
+      containers?: Array<{
+        position?: Point;
+        dimension?: string;
+        distance?: number;
+        slots?: Array<{ name?: string; count?: number }>;
+      }>;
+    }>({ type: 'container_memory', items: names, limit: 8 });
+    const hints: NearbyChestHint[] = [];
+    for (const container of result.containers ?? []) {
+      if (!container.position) continue;
+      const items = (container.slots ?? [])
+        .filter(slot => typeof slot.name === 'string' && names.includes(slot.name) && typeof slot.count === 'number' && slot.count > 0)
+        .map(slot => ({ item: slot.name!, count: slot.count! }));
+      if (!items.length) continue;
+      hints.push({
+        position: container.position,
+        ...(container.dimension ? { dimension: container.dimension } : {}),
+        ...(typeof container.distance === 'number' ? { distance: container.distance } : {}),
+        items,
+      });
+    }
+    return hints;
+  } catch (error) {
+    if (isHardControlFailure(error)) throw error;
+    return [];
+  }
+}
+
 async function findOrPlaceCraftingTable(
   ctx: SkillContext,
   before: Snapshot,
@@ -681,7 +889,7 @@ async function findOrPlaceCraftingTable(
     const pos = table.position!;
     ctx.report('发现附近工作台，正在前往', { table: pos });
     try {
-      await ctx.execute({ type: 'operate', operation: { type: 'navigate', targetRef: table.ref!, range: 2 } }, { timeoutMs: 12_000 });
+      await navigateWithRecovery(ctx, pos, 2, 12_000);
       const freshTable = ctx.query<BlockObservation>({ type: 'inspect_block', position: pos });
       if (freshTable.known && freshTable.ref && freshTable.name === 'crafting_table') {
         return { ref: freshTable.ref, position: pos, placed: false };
@@ -691,7 +899,11 @@ async function findOrPlaceCraftingTable(
     }
   }
 
-  // If carrying a crafting table, place it on a validated nearby supported air cell.
+  // No nearby table: if inventory has planks/logs, hand-craft a table before giving up.
+  if (countItem(observeWorld(ctx, before), 'crafting_table') < 1) {
+    const crafted = await ensureCraftingTableFromInventory(ctx, before);
+    if (!crafted) return undefined;
+  }
   if (countItem(observeWorld(ctx, before), 'crafting_table') < 1) return undefined;
   let observed = ctx.query<{ targets?: Array<{ kind?: string; ref?: string; position?: Point }> }>({
     type: 'observe_targets', placements: true, radius: 4, limit: 12,
@@ -713,8 +925,8 @@ async function findOrPlaceCraftingTable(
     for (const spot of farPlacements.slice(0, 3)) {
       ctx.check();
       try {
-        ctx.report('移动到附近干燥平地放置熔炉', { position: spot.position });
-        await ctx.execute({ type: 'operate', operation: { type: 'navigate', targetRef: spot.ref!, range: 2 } }, { timeoutMs: 12_000 });
+        ctx.report('移动到附近干燥平地放置工作台', { position: spot.position });
+        await navigateWithRecovery(ctx, spot.position!, 2, 12_000);
         observed = ctx.query<{ targets?: Array<{ kind?: string; ref?: string; position?: Point }> }>({
           type: 'observe_targets', placements: true, radius: 4, limit: 12,
         });
@@ -734,6 +946,8 @@ async function findOrPlaceCraftingTable(
     ctx.check();
     ctx.report('放置背包中的工作台', { position: candidate.position });
     try {
+      await stepAsideIfStandingOn(ctx, before, candidate.position!);
+      ctx.check();
       await ctx.execute({ type: 'operate', operation: { type: 'equip', item: 'crafting_table', destination: 'hand' } });
       await ctx.execute({
         type: 'operate',
@@ -802,7 +1016,7 @@ export const v2CraftItemSkill: SkillDefinition<z.infer<typeof craftItemParams>> 
     const depOps = options.dependencies?.operations ?? [];
     const canRunDependencyChain = !chosen && !params.recipeRef
       && options.dependencies?.status === 'resolved'
-      && depOps.length > 0 && depOps.length <= 8;
+      && depOps.length > 0 && depOps.length <= 16;
 
     if (canRunDependencyChain) {
       ctx.report(`按配方依赖链自动合成 ${params.item}（共 ${depOps.length} 步）`, { steps: depOps.length });
@@ -893,6 +1107,11 @@ export const v2CraftItemSkill: SkillDefinition<z.infer<typeof craftItemParams>> 
       const missingSummary = depMissing.length
         ? depMissing.map(m => `${m.item} 缺 ${m.count}`).join('；')
         : missing.map(m => `${m.item} 缺 ${m.missing}`).join('；');
+      const missingNames = [...new Set([...missing.map(m => m.item), ...depMissing.map(m => m.item)])];
+      const nearbyChestHints = queryNearbyChestHints(ctx, missingNames);
+      const chestSummary = nearbyChestHints
+        .map(hint => `${hint.items.map(i => `${i.item}x${i.count}`).join('、')} 在 (${Math.floor(hint.position.x)},${Math.floor(hint.position.y)},${Math.floor(hint.position.z)})${typeof hint.distance === 'number' ? ` 约${Math.round(hint.distance)}格` : ''}`)
+        .join('；');
       return {
         status: 'blocked',
         output: {
@@ -901,10 +1120,13 @@ export const v2CraftItemSkill: SkillDefinition<z.infer<typeof craftItemParams>> 
           crafted: 0,
           missing,
           dependencyMissing: depMissing,
+          nearbyChestHints,
         },
         error: {
           code: 'INSUFFICIENT_MATERIALS',
-          message: `材料不足：${missingSummary || '前置材料不足'}；请先采集缺少的基础材料，不要原样重试`,
+          message: chestSummary
+            ? `材料不足：${missingSummary || '前置材料不足'}；附近已知箱子有货：${chestSummary}，可先用 fetch_items 取料；请先补齐缺少的材料，不要原样重试`
+            : `材料不足：${missingSummary || '前置材料不足'}；请先采集缺少的基础材料，不要原样重试`,
         },
       };
     }
@@ -1035,6 +1257,7 @@ export const v2FetchItemsSkill: SkillDefinition<z.infer<typeof fetchItemsParams>
       searchRadius: params.searchRadius,
       maxContainers: params.maxContainers,
       countCurrentInventoryTowardTarget: false,
+      navigateTo: (position, range, timeoutMs) => navigateWithRecovery(ctx, position, range, timeoutMs ?? 25_000),
     });
 
     const missing: Array<{ item: string; count: number }> = [];
@@ -1084,17 +1307,18 @@ async function findOrBuildFurnace(
   ctx: SkillContext,
   before: Snapshot,
   searchRadius: number,
+  excludePositions?: ReadonlySet<string>,
 ): Promise<{ ref: string; position: Point; placed: boolean; crafted: boolean } | undefined> {
   const current = observeWorld(ctx, before);
-  const furnaces = findKnownBlocks(ctx, ['furnace'], searchRadius, 8)
-    .filter(block => block.ref && block.position)
+  const furnaces = findKnownBlocks(ctx, ['furnace'], searchRadius, 12)
+    .filter(block => block.ref && block.position && !excludePositions?.has(blockCoordKey(block.position)))
     .sort((a, b) => distance(current.position, a.position!) - distance(current.position, b.position!));
   for (const furnace of furnaces.slice(0, 4)) {
     ctx.check();
     const pos = furnace.position!;
     ctx.report('发现附近熔炉，正在前往', { furnace: pos });
     try {
-      await ctx.execute({ type: 'operate', operation: { type: 'navigate', targetRef: furnace.ref!, range: 2 } }, { timeoutMs: 15_000 });
+      await navigateWithRecovery(ctx, pos, 2, 15_000);
       const fresh = ctx.query<BlockObservation>({ type: 'inspect_block', position: pos });
       if (fresh.known && fresh.ref && fresh.name === 'furnace') {
         return { ref: fresh.ref, position: pos, placed: false, crafted: false };
@@ -1117,7 +1341,7 @@ async function findOrBuildFurnace(
     });
     const direct = options.goals?.[0]?.alternatives?.find(alt => alt.craftable);
     const depOps = options.dependencies?.operations ?? [];
-    const canDep = !direct && options.dependencies?.status === 'resolved' && depOps.length > 0 && depOps.length <= 8;
+    const canDep = !direct && options.dependencies?.status === 'resolved' && depOps.length > 0 && depOps.length <= 16;
     if (!direct && !canDep) return undefined;
 
     let activeTableRef: string | undefined;
@@ -1184,7 +1408,7 @@ async function findOrBuildFurnace(
       ctx.check();
       try {
         ctx.report('移动到附近干燥平地放置熔炉', { position: spot.position });
-        await ctx.execute({ type: 'operate', operation: { type: 'navigate', targetRef: spot.ref!, range: 2 } }, { timeoutMs: 12_000 });
+        await navigateWithRecovery(ctx, spot.position!, 2, 12_000);
         observed = ctx.query<{ targets?: Array<{ kind?: string; ref?: string; position?: Point }> }>({
           type: 'observe_targets', placements: true, radius: 4, limit: 12,
         });
@@ -1204,6 +1428,8 @@ async function findOrBuildFurnace(
     ctx.check();
     ctx.report('放置背包中的熔炉', { position: candidate.position });
     try {
+      await stepAsideIfStandingOn(ctx, before, candidate.position!);
+      ctx.check();
       await ctx.execute({ type: 'operate', operation: { type: 'equip', item: 'furnace', destination: 'hand' } });
       await ctx.execute({
         type: 'operate',
@@ -1218,6 +1444,48 @@ async function findOrBuildFurnace(
     }
   }
   return undefined;
+}
+
+type SmeltingFuelChoice = { item: string; count: number };
+type FurnaceSlots = {
+  input?: { name?: string } | null;
+  fuel?: { name?: string } | null;
+  output?: { name?: string } | null;
+  fuelRemaining?: number | null;
+};
+
+function selectSmeltingFuel(snapshot: Snapshot, smeltCount: number): SmeltingFuelChoice | undefined {
+  const totals = new Map<string, { item: string; normalized: string; count: number }>();
+  for (const entry of snapshot.inventory) {
+    if (!entry.name || !Number.isFinite(entry.count) || entry.count <= 0) continue;
+    const normalized = entry.name.replace(/^minecraft:/, '');
+    const existing = totals.get(entry.name);
+    if (existing) existing.count += entry.count;
+    else totals.set(entry.name, { item: entry.name, normalized, count: entry.count });
+  }
+  const groups: Array<{ match: (name: string) => boolean; perItem: number; minimum?: number }> = [
+    { match: name => name === 'coal', perItem: 8 },
+    { match: name => name === 'charcoal', perItem: 8 },
+    { match: name => name === 'coal_block', perItem: 80 },
+    { match: name => name === 'blaze_rod', perItem: 12 },
+    { match: name => name === 'dried_kelp_block', perItem: 20 },
+    { match: name => name.endsWith('_planks') || name.endsWith('_log') || name.endsWith('_wood'), perItem: 1.5 },
+    { match: name => name === 'stick', perItem: 0.5, minimum: 2 },
+  ];
+  let fallback: SmeltingFuelChoice | undefined;
+  for (const group of groups) {
+    const candidates = [...totals.values()]
+      .filter(entry => group.match(entry.normalized))
+      .sort((a, b) => b.count - a.count);
+    for (const candidate of candidates) {
+      const required = Math.max(group.minimum ?? 1, Math.ceil(smeltCount / group.perItem));
+      if (candidate.count >= required) return { item: candidate.item, count: required };
+      if (!fallback && candidate.count >= (group.minimum ?? 1)) {
+        fallback = { item: candidate.item, count: Math.max(1, Math.min(candidate.count, required)) };
+      }
+    }
+  }
+  return fallback;
 }
 
 export const v2SmeltItemsSkill: SkillDefinition<z.infer<typeof smeltItemsParams>> = {
@@ -1253,32 +1521,61 @@ export const v2SmeltItemsSkill: SkillDefinition<z.infer<typeof smeltItemsParams>
     let furnacePosition: Point | undefined;
     let placedFurnace = false;
     let craftedFurnace = false;
+    let furnace: FurnaceSlots = {};
+    let existingInputName: string | undefined;
+
+    const inspectFurnace = async (ref: string): Promise<FurnaceSlots> => {
+      const result = await ctx.execute({ type: 'operate', operation: { type: 'furnace_inspect', targetRef: ref } });
+      return (result.data ?? {}) as FurnaceSlots;
+    };
 
     if (activeFurnaceRef) {
       ctx.report('前往指定熔炉', { input: params.input, output: params.output, count: params.count });
       await ctx.execute({ type: 'operate', operation: { type: 'navigate', targetRef: activeFurnaceRef, range: 2 } }, { timeoutMs: 15_000 });
+      furnace = await inspectFurnace(activeFurnaceRef);
     } else {
-      const found = await findOrBuildFurnace(ctx, before, params.searchRadius);
-      if (!found) {
+      const visited = new Set<string>();
+      let sawOccupied = false;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        ctx.check();
+        const found = await findOrBuildFurnace(ctx, before, params.searchRadius, visited);
+        if (!found) {
+          if (sawOccupied) {
+            return {
+              status: 'blocked',
+              output: { input: params.input, output: params.output, requested: params.count, smelted: 0, existingInput: existingInputName },
+              error: { code: 'FURNACE_OCCUPIED', message: `附近熔炉输入槽均已被其他物品占用${existingInputName ? `（${existingInputName}）` : ''}，且无法自建新熔炉` },
+            };
+          }
+          return {
+            status: 'blocked',
+            output: { input: params.input, output: params.output, requested: params.count, smelted: 0, requiresFurnace: true },
+            error: { code: 'FURNACE_REQUIRED', message: `附近 ${params.searchRadius} 格内未发现熔炉，且背包缺少熔炉或制作熔炉所需材料（通常需 8 个圆石与工作台）` },
+          };
+        }
+        const inspected = await inspectFurnace(found.ref);
+        if (inspected.input?.name && inspected.input.name !== params.input) {
+          sawOccupied = true;
+          existingInputName = inspected.input.name;
+          visited.add(blockCoordKey(found.position));
+          ctx.report('熔炉输入槽被其他物品占用，尝试其他熔炉或新建熔炉', { furnace: found.position, existingInput: inspected.input.name });
+          continue;
+        }
+        activeFurnaceRef = found.ref;
+        furnacePosition = found.position;
+        placedFurnace = found.placed;
+        craftedFurnace = found.crafted;
+        furnace = inspected;
+        break;
+      }
+      if (!activeFurnaceRef) {
         return {
           status: 'blocked',
-          output: { input: params.input, output: params.output, requested: params.count, smelted: 0, requiresFurnace: true },
-          error: { code: 'FURNACE_REQUIRED', message: `附近 ${params.searchRadius} 格内未发现熔炉，且背包缺少熔炉或制作熔炉所需材料（通常需 8 个圆石与工作台）` },
+          output: { input: params.input, output: params.output, requested: params.count, smelted: 0, existingInput: existingInputName },
+          error: { code: 'FURNACE_OCCUPIED', message: `附近熔炉输入槽均已被其他物品占用${existingInputName ? `（${existingInputName}）` : ''}` },
         };
       }
-      activeFurnaceRef = found.ref;
-      furnacePosition = found.position;
-      placedFurnace = found.placed;
-      craftedFurnace = found.crafted;
     }
-
-    const inspectResult = await ctx.execute({ type: 'operate', operation: { type: 'furnace_inspect', targetRef: activeFurnaceRef } });
-    const furnace = (inspectResult.data ?? {}) as {
-      input?: { name?: string } | null;
-      fuel?: { name?: string } | null;
-      output?: { name?: string } | null;
-      fuelRemaining?: number | null;
-    };
     if (furnace.input?.name && furnace.input.name !== params.input) {
       return {
         status: 'blocked',
@@ -1286,21 +1583,45 @@ export const v2SmeltItemsSkill: SkillDefinition<z.infer<typeof smeltItemsParams>
         error: { code: 'FURNACE_OCCUPIED', message: `熔炉输入槽已有其他物品（${furnace.input.name}）` },
       };
     }
+
     if (furnace.output?.name && furnace.output.name !== params.output) {
-      return {
-        status: 'blocked',
-        output: { input: params.input, output: params.output, requested: params.count, smelted: 0, existingOutput: furnace.output.name },
-        error: { code: 'FURNACE_OCCUPIED', message: `熔炉输出槽已有其他产物（${furnace.output.name}）` },
-      };
+      const oldOutput = furnace.output.name;
+      ctx.check();
+      ctx.report(`清理熔炉输出槽残留成品 ${oldOutput}`, { existingOutput: oldOutput });
+      try {
+        await ctx.execute({
+          type: 'operate',
+          operation: {
+            type: 'furnace_take',
+            targetRef: activeFurnaceRef,
+            slot: 'output',
+            expectedItem: oldOutput,
+            minCount: 1,
+          },
+        });
+      } catch (error) {
+        if (isHardControlFailure(error)) throw error;
+        return {
+          status: 'blocked',
+          output: { input: params.input, output: params.output, requested: params.count, smelted: 0, existingOutput: oldOutput },
+          error: { code: 'FURNACE_OCCUPIED', message: `熔炉输出槽已有其他产物（${oldOutput}），清理失败` },
+        };
+      }
     }
+
     const hasExistingFuel = Boolean(furnace.fuel?.name) || (typeof furnace.fuelRemaining === 'number' && furnace.fuelRemaining > 0);
-    if (!params.fuel && !hasExistingFuel) {
+    const autoFuel = !params.fuel && !hasExistingFuel
+      ? selectSmeltingFuel(observeWorld(ctx, before), params.count)
+      : undefined;
+    if (!params.fuel && !hasExistingFuel && !autoFuel) {
       return {
         status: 'blocked',
         output: { input: params.input, output: params.output, requested: params.count, smelted: 0 },
         error: { code: 'FURNACE_NO_FUEL', message: '熔炉当前无燃料且未提供 fuel/fuelCount' },
       };
     }
+    const effectiveFuel = params.fuel ?? autoFuel?.item ?? null;
+    const effectiveFuelCount = params.fuelCount ?? autoFuel?.count ?? 0;
 
     await ctx.execute({
       type: 'operate',
@@ -1310,6 +1631,12 @@ export const v2SmeltItemsSkill: SkillDefinition<z.infer<typeof smeltItemsParams>
       await ctx.execute({
         type: 'operate',
         operation: { type: 'furnace_put', targetRef: activeFurnaceRef, slot: 'fuel', item: params.fuel, count: params.fuelCount },
+      });
+    } else if (autoFuel) {
+      ctx.report(`自动选择并装填燃料 ${autoFuel.item} x${autoFuel.count}`, { smeltCount: params.count });
+      await ctx.execute({
+        type: 'operate',
+        operation: { type: 'furnace_put', targetRef: activeFurnaceRef, slot: 'fuel', item: autoFuel.item, count: autoFuel.count },
       });
     }
 
@@ -1329,8 +1656,8 @@ export const v2SmeltItemsSkill: SkillDefinition<z.infer<typeof smeltItemsParams>
       output: params.output,
       requested: params.count,
       smelted,
-      fuel: params.fuel ?? null,
-      fuelCount: params.fuelCount ?? 0,
+      fuel: effectiveFuel,
+      fuelCount: effectiveFuelCount,
       existingOutputMayBeIncluded: true,
       ...(furnacePosition ? { furnace: furnacePosition } : {}),
       ...(placedFurnace ? { placedFurnace: true } : {}),
@@ -2122,7 +2449,7 @@ export const v2MineBlocksSkill: SkillDefinition<z.infer<typeof mineBlocksParams>
             try {
               if (standDist > 1.5 || Math.abs(current.position.y - peel.standSpot.y) > 0.5) {
                 ctx.report(`接近表层覆土以露出 ${params.block}`, { covers: peel.covers, standSpot: peel.standSpot });
-                await navigateToPosition(ctx, peel.standSpot, 1, 10_000);
+                await navigateWithRecovery(ctx, peel.standSpot, 1, 10_000);
               }
               let clearedAny = false;
               for (const coverPos of peel.covers) {
@@ -2182,7 +2509,7 @@ export const v2MineBlocksSkill: SkillDefinition<z.infer<typeof mineBlocksParams>
           if (distance(current.position, standCenter) > 1.5 || Math.abs(current.position.y - bestCandidate.standSpot.y) > 0.5) {
             try {
               ctx.report(`接近目标方块 ${params.block}`, { position: target, standSpot: bestCandidate.standSpot });
-              await navigateToPosition(ctx, bestCandidate.standSpot, 1, 10_000);
+              await navigateWithRecovery(ctx, bestCandidate.standSpot, 1, 10_000);
             } catch (error) {
               if (isHardControlFailure(error)) throw error;
               await yieldAfterTimeout(error);
@@ -2204,13 +2531,13 @@ export const v2MineBlocksSkill: SkillDefinition<z.infer<typeof mineBlocksParams>
           try {
             ctx.report(`接近目标方块 ${params.block}`, { position: target });
             try {
-              await navigateToPosition(ctx, target, 2, 10_000);
+              await navigateWithRecovery(ctx, target, 2, 10_000);
             } catch (firstErr) {
               if (isHardControlFailure(firstErr)) throw firstErr;
               await yieldAfterTimeout(firstErr);
               if (isNavigationTimeoutError(firstErr)) throw firstErr;
               // Recessed wall/ceiling ore may not be standable within 2 blocks, while 3 blocks is still inside 4.5-block dig reach.
-              await navigateToPosition(ctx, target, 3, 10_000);
+              await navigateWithRecovery(ctx, target, 3, 10_000);
             }
           } catch (error) {
             if (isHardControlFailure(error)) throw error;
@@ -2274,7 +2601,7 @@ export const v2MineBlocksSkill: SkillDefinition<z.infer<typeof mineBlocksParams>
             entityKinds: ['item'],
             entities: true,
             ...(concreteDropFilter.length ? { itemNames: concreteDropFilter } : {}),
-            radius: 8,
+            radius: DROP_SWEEP_RADIUS,
             limit: 8,
           });
           const drops = (observed.targets ?? [])

@@ -379,6 +379,7 @@ export async function approachContainer(
     maxHops?: number;
     navTimeoutMs?: number;
     allowApproximateWithin?: number;
+    navigateTo?: (position: Point, range: number, timeoutMs?: number) => Promise<void>;
   },
 ): Promise<ApproachContainerResult> {
   const initialPositions = positionsInput.map(floorPoint);
@@ -529,21 +530,37 @@ export async function approachContainer(
   let lastNavError: string | undefined;
 
   const tryNavPos = async (pos: Point, range: number): Promise<boolean> => {
-    const regRef = tryRegisterPosition(ctx, pos);
-    if (!regRef || opsLeft() < 1) return false;
+    const navigateTo = options?.navigateTo;
+    if (opsLeft() < 1) return false;
+    if (!navigateTo) {
+      const regRef = tryRegisterPosition(ctx, pos);
+      if (!regRef) return false;
+      try {
+        await executeFn({ type: 'operate', operation: { type: 'navigate', targetRef: regRef, range } }, navTimeoutMs);
+        return true;
+      } catch (err) {
+        if (err instanceof SkillRunError && err.code === 'ASCENT_BLOCKED' && opsLeft() >= 1) {
+          try {
+            await executeFn({ type: 'operate', operation: { type: 'navigate', targetRef: regRef, range } }, navTimeoutMs);
+            return true;
+          } catch (err2) {
+            lastNavError = err2 instanceof Error ? err2.message : String(err2);
+            return false;
+          }
+        }
+        lastNavError = err instanceof Error ? err.message : String(err);
+        return false;
+      }
+    }
     try {
-      await executeFn({ type: 'operate', operation: { type: 'navigate', targetRef: regRef, range } }, navTimeoutMs);
+      await navigateTo(pos, range, navTimeoutMs);
       return true;
     } catch (err) {
-      if (err instanceof SkillRunError && err.code === 'ASCENT_BLOCKED' && opsLeft() >= 1) {
-        try {
-          await executeFn({ type: 'operate', operation: { type: 'navigate', targetRef: regRef, range } }, navTimeoutMs);
-          return true;
-        } catch (err2) {
-          lastNavError = err2 instanceof Error ? err2.message : String(err2);
-          return false;
-        }
-      }
+      if (err instanceof SkillRunError && (
+        err.code === 'CANCELLED' || err.code === 'DEADLINE_EXCEEDED'
+        || err.code === 'SKILL_ACTION_LIMIT' || err.code === 'SKILL_ACTION_BUDGET'
+        || err.actionStatus === 'busy'
+      )) throw err;
       lastNavError = err instanceof Error ? err.message : String(err);
       return false;
     }
@@ -787,6 +804,7 @@ export async function withdrawFromContainers(
     maxContainers?: number;
     opsLeft?: () => number;
     countCurrentInventoryTowardTarget?: boolean;
+    navigateTo?: (position: Point, range: number, timeoutMs?: number) => Promise<void>;
   },
 ): Promise<{
   withdrawn: Record<string, number>;
@@ -862,6 +880,7 @@ export async function withdrawFromContainers(
     const approached = await approachContainer(ctx, executeFn, cand.positions, {
       opsLeft,
       navTimeoutMs: 25_000,
+      ...(options?.navigateTo ? { navigateTo: options.navigateTo } : {}),
     });
     if (!approached.ok) {
       skipped.push({ position: cand.positions[0]!, reason: approached.reason });

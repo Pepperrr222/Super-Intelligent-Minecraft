@@ -78,6 +78,8 @@ export type LivingTrigger =
 
 export type LivingCompanionLoopOptions = {
   actions: LivingActionPort;
+  /** Optional lightweight snapshot reader; avoids diagnostic query side effects when provided. */
+  readSnapshot?: () => LivingSnapshot | undefined | Promise<LivingSnapshot | undefined>;
   botName?: string;
   owners?: readonly string[];
   persona?: CompanionPersona | (() => CompanionPersona);
@@ -396,9 +398,13 @@ export class LivingCompanionLoop {
   }
 
   private async readSnapshot(): Promise<LivingSnapshot | undefined> {
-    const query = this.options.actions.query;
-    if (!query) return undefined;
     try {
+      if (this.options.readSnapshot) {
+        const snapshot = await Promise.resolve(this.options.readSnapshot());
+        return snapshot && typeof snapshot === 'object' ? snapshot : undefined;
+      }
+      const query = this.options.actions.query;
+      if (!query) return undefined;
       const result = await Promise.resolve(query({ type: 'snapshot', radius: 32 }));
       if (!result || result.status !== 'succeeded' || !result.data || typeof result.data !== 'object') return undefined;
       return result.data as LivingSnapshot;
@@ -816,7 +822,6 @@ export class LivingCompanionLoop {
     snapshot: LivingSnapshot,
     botPos: LivingVec3 | undefined,
     players: LivingPlayerSample[],
-    world: LivingWorldSample | undefined,
     now: number,
     gen: number,
     signal: AbortSignal,
@@ -840,9 +845,6 @@ export class LivingCompanionLoop {
     if (!this.allowed(gen, signal)) return true;
     if (!isOperationSucceeded(result)) return false;
     this.applyLivingEvent({ type: 'wander', at: now }, now);
-    if (nearest && this.canChat(now)) {
-      await this.speak('casual_stroll', nearest, snapshot, botPos, world, now, gen, signal);
-    }
     return true;
   }
 
@@ -901,7 +903,7 @@ export class LivingCompanionLoop {
       }
 
       // 6. Casual short stroll after a quiet idle period.
-      if (await this.handleCasualStroll(snapshot, botPos, players, world, now, gen, signal)) return;
+      if (await this.handleCasualStroll(snapshot, botPos, players, now, gen, signal)) return;
     } finally {
       if (this.currentAbort === controller) this.currentAbort = undefined;
       this.inFlight = false;

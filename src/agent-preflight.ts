@@ -64,6 +64,50 @@ export function handPrerequisite(operations: BasicOperation[], snapshot: any): s
   return undefined;
 }
 
+const ALWAYS_CONSUMABLE_ITEMS = new Set([
+  'golden_apple', 'enchanted_golden_apple', 'chorus_fruit', 'milk_bucket', 'honey_bottle', 'potion',
+  'suspicious_stew', 'farmersdelight:milk_bottle', 'farmersdelight:apple_cider',
+  'farmersdelight:hot_cocoa', 'farmersdelight:melon_juice',
+]);
+
+function normalizeItemName(name: string): string {
+  return name.startsWith('minecraft:') ? name.slice('minecraft:'.length) : name;
+}
+
+function isAlwaysConsumable(name: string): boolean {
+  const normalized = normalizeItemName(name);
+  return ALWAYS_CONSUMABLE_ITEMS.has(normalized) || ALWAYS_CONSUMABLE_ITEMS.has(name);
+}
+
+/** Contract preflight for consume at full hunger: ordinary food cannot be eaten and should be naturally declined. */
+export function consumePrerequisite(decision: AgentDecision, snapshot: any): string | undefined {
+  if (!snapshot || typeof snapshot !== 'object' || typeof snapshot.food !== 'number' || snapshot.food < 20) return undefined;
+  const step = decision.kind === 'goal' ? decision.firstStep : decision;
+  if (step?.kind === 'skill' && step.invocation.id === 'run_script') {
+    const code = step.invocation.params.code;
+    const eatMatch = /\bsim\.eat\s*\(\s*(?:['"`]([^'"`]+)['"`])?/u.exec(code);
+    if (eatMatch) {
+      const targetItem = eatMatch[1]?.trim();
+      if (!targetItem || !isAlwaysConsumable(targetItem)) {
+        return 'FACT_CONFLICT: 当前饱食度已满（20/20），普通食物无法在满饱食度下食用（也不要靠瞎跑/跳水去耗饱食度）；请直接用 respond 自然婉拒并说明先收着等饿了再吃。';
+      }
+    }
+  }
+  const operations = step?.kind === 'propose' ? step.operations : undefined;
+  if (!operations || !operations.some(op => op.type === 'consume')) return undefined;
+  let held: string | undefined = typeof snapshot.heldItem?.name === 'string' ? snapshot.heldItem.name : undefined;
+  for (const op of operations) {
+    if (op.type === 'equip' && (op.destination ?? 'hand') === 'hand') {
+      held = op.item;
+    } else if (op.type === 'consume') {
+      if (!held || !isAlwaysConsumable(held)) {
+        return 'FACT_CONFLICT: 当前饱食度已满（20/20），普通食物无法在满饱食度下食用（也不要靠瞎跑/跳水去耗饱食度）；请直接用 respond 自然婉拒并说明先收着等饿了再吃，不要继续调用 consume。';
+      }
+    }
+  }
+  return undefined;
+}
+
 /** Stable facts, excluding query receipts/short-lived references that change on every read. */
 export function stableFacts(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stableFacts);

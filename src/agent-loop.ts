@@ -6,11 +6,11 @@ import { randomUUID } from 'node:crypto';
 import { boundedComplete, parseJsonObject, type LlmClient } from './llm.js';
 import type { BasicOperation } from './schema.js';
 import { availableOperations } from './basic-operations.js';
-import { handPrerequisite, stationProblem, stableFacts } from './agent-preflight.js';
+import { consumePrerequisite, handPrerequisite, stationProblem, stableFacts } from './agent-preflight.js';
 import { StrategyGuard, ThreeTierProgress, computeStrategySignature, type StrategyContext } from './cognitive/failure-memory.js';
 import { WorldModel, type WorldObservation, type PlayerDetails } from './cognitive/world-model.js';
 import { verifySpeechAgainstFacts, type FactLedger } from './cognitive/fact-ledger.js';
-import { classifyPlayerMessageFast, formatSteeringAck, deterministicSocialReply, SocialResponder } from './cognitive/social-stream.js';
+import { classifyPlayerMessageFast, formatSteeringAck, deterministicSocialReply, localizeItemName, SocialResponder } from './cognitive/social-stream.js';
 import { matchesItemSpec, verifyGoalCheck } from './goal-verification.js';
 import { goalReceiptsFromEvents } from './goal-receipts.js';
 import { buildDecisionContext, executionLedger, summarizedBatch, packAgentContext } from './agent-context.js';
@@ -1256,7 +1256,7 @@ export class AgentLoop {
       });
       if (response.result.ok) {
         const decision = response.result.value;
-        const hint = stationProblem(decision, this.knowledge, this.options.learnedSkills) ?? semanticCheck?.(decision);
+        const hint = stationProblem(decision, this.knowledge, this.options.learnedSkills) ?? consumePrerequisite(decision, this.latestSnapshot()) ?? semanticCheck?.(decision);
         if (!hint) return response.result.value;
         if (attempt === 0) {
           problem = hint;
@@ -1265,6 +1265,13 @@ export class AgentLoop {
         }
         if (hint.startsWith('FACT_CONFLICT')) {
           this.record('error', { code: 'FACT_CONFLICT', reason: hint });
+          if (/饱食度已满/.test(hint)) {
+            const owner = this.state.goal?.owner ?? (payload as { player?: string })?.player;
+            const text = (this.options.persona
+              ? formatCompanionNotice('food_full', hint, this.options.persona, this.state.companionMemory, owner)
+              : null) ?? '我现在饱得慌（20/20），实在塞不下啦，先揣兜里等饿了再吃。';
+            return { kind: 'respond', text } as BrainResult<R>;
+          }
           return { kind: 'respond', text: '这件事我还没法确认。' } as BrainResult<R>;
         }
         this.record('error', { code: 'UNCOMMITTED_ACTION_REPLY', reason: hint });
@@ -2075,7 +2082,7 @@ export class AgentLoop {
       }
       const hasPossibleWorldWrite = (t: TaskSnapshot | undefined): boolean => {
         const NON_MUTATING_OPS = new Set(['navigate', 'look', 'look_at', 'look_at_entity', 'wait', 'wait_ticks', 'move', 'move_ticks']);
-        const ZERO_WRITE_ERRORS = new Set(['GOAL_NOT_REACHED', 'NO_PATH', 'NAV_NO_PROGRESS', 'NAV_SEARCH_TIMEOUT', 'OUT_OF_REACH', 'TARGET_NOT_FOUND', 'ENTITY_NOT_FOUND', 'BLOCK_NOT_OBSERVED', 'POSITION_NOT_OBSERVED', 'UNLOADED_BLOCK', 'CANNOT_DIG', 'INVALID_ARGUMENT', 'UNKNOWN_ITEM', 'UNKNOWN_BLOCK', 'MISSING_REQUIRED_TOOL']);
+        const ZERO_WRITE_ERRORS = new Set(['GOAL_NOT_REACHED', 'NO_PATH', 'NAV_NO_PROGRESS', 'NAV_SEARCH_TIMEOUT', 'OUT_OF_REACH', 'TARGET_NOT_FOUND', 'ENTITY_NOT_FOUND', 'BLOCK_NOT_OBSERVED', 'POSITION_NOT_OBSERVED', 'UNLOADED_BLOCK', 'CANNOT_DIG', 'INVALID_ARGUMENT', 'UNKNOWN_ITEM', 'UNKNOWN_BLOCK', 'MISSING_REQUIRED_TOOL', 'FOOD_FULL']);
         for (const step of t?.stepResults ?? []) {
           const index = /^op-\d+$/.test(step.stepId) ? Number(step.stepId.slice(3)) : -1;
           for (const eff of step.partialEffects ?? []) {
@@ -2263,7 +2270,7 @@ export class AgentLoop {
       const formal = preset === 'jarvis' || preset === 'knight';
       const ownerLabel = formal ? '您' : '你';
       const transfers = deliveries.map(d => {
-        const itemName = this.knowledge.tagRegistry.getDisplayName('item', d.item) ?? d.item;
+        const itemName = localizeItemName(d.item, this.knowledge.tagRegistry);
         const recipient = d.player.toLowerCase() === goal.owner.toLowerCase() ? ownerLabel : d.player;
         return formal
           ? `${itemName}（×${d.count}）已放在${recipient}脚边`
@@ -2275,12 +2282,12 @@ export class AgentLoop {
     }
     if (receipts.smelts?.length) {
       const latest = receipts.smelts.at(-1)!;
-      const itemName = this.knowledge.tagRegistry.getDisplayName('item', latest.item) ?? latest.item;
+      const itemName = localizeItemName(latest.item, this.knowledge.tagRegistry);
       return `${lead}${itemName}（×${latest.count}）已经烧好了。`;
     }
     if (receipts.crafts?.length) {
       const latest = receipts.crafts.at(-1)!;
-      const itemName = this.knowledge.tagRegistry.getDisplayName('item', latest.item) ?? latest.item;
+      const itemName = localizeItemName(latest.item, this.knowledge.tagRegistry);
       return `${lead}${itemName}（×${latest.count}）已经做好了。`;
     }
     return `${lead}这件事已经办妥了，您核实一下。`;

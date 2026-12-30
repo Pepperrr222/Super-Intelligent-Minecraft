@@ -1,5 +1,20 @@
 # SIM 项目进度
 
+## 2026-12-30 · SIM V5.1 执行可靠性加固（离线单测 741/741 全绿 + 主服实机 R1/R2/R3 全部通过）
+
+在分支 `feat/sim-v5-living-companion` 按 [docs/v5.1-reliability-rfc.md](docs/v5.1-reliability-rfc.md) 完成 V5.1 五项核心执行可靠性加固与两项实机体验打磨，离线单测与正式主服实机回归均通过：
+
+- **① 空闲诊断零膨胀与静默漫步（[src/living/living-loop.ts](src/living/living-loop.ts)、[src/runtime.ts](src/runtime.ts)）**：`LivingCompanionLoop` 改用轻量直读 `readSnapshot`（不走 `actions.query` 写总线），tick 周期调整为 `3500ms`，并将 `casual_stroll` 改为静默记录不再每 3 分钟刷聊天，彻底消除 V5 夜间挂机诊断日志暴涨问题。
+- **② 熔炉烧炼自动选燃料与旧槽位清理（[src/companion-work-skills.ts](src/companion-work-skills.ts)、[src/companion-skills.ts](src/companion-skills.ts)）**：`smelt_items` 未显式指定燃料时按优先级（`coal` → `charcoal` → `coal_block` → `blaze_rod` → `dried_kelp_block` → 木板/原木/木头 → `stick`）自动匹配并按最小所需数量投放；开炉后自动用 `furnace_take` 清理滞留的旧成品槽；遇到输入槽被占用的熔炉自动跳过并寻找备用炉/新炉；同步提高 `smelt_items` 动作预算。
+- **③ 合成自补工作台、16 步依赖链与箱子缺料提示（[src/companion-work-skills.ts](src/companion-work-skills.ts)、[src/companion-skills.ts](src/companion-skills.ts)、[src/containers.ts](src/containers.ts)）**：`craft_item` 依赖链上限由 `8` 提升至 `16`（预算提升至 `24`）；需要工作台时支持从原木/木板自动手搓木板与工作台，放桌前若站在放置格上自动侧步避让，且同样覆盖模组工作台配方（如 `farmersdelight:roast_chicken_block`）；缺料时附带记忆箱子坐标与库存线索 `nearbyChestHints`。
+- **④ 导航降级恢复、掉落物稳定收集与取消租约守卫（[src/companion-work-skills.ts](src/companion-work-skills.ts)、[src/navigation/navigator.ts](src/navigation/navigator.ts)）**：新增 `navigateWithRecovery`（面对 `NO_PATH` / `NAV_NO_PROGRESS` / `GOAL_NOT_REACHED` 最多做 2 次可取消降级恢复：清障树叶/杂草或尝试相邻可达站位）并接入 `gather_wood`、`mine_blocks`、`findOrPlaceCraftingTable`、`findOrBuildFurnace`、`fetch_items`；统一掉落物拾取扫描半径 `DROP_SWEEP_RADIUS = 6`；`navigator.ts` 在取消时等待底层 `pathfinder.goto` 结算后再释放单一控制权。
+- **⑤ 满饱食度前置零写拦截与中文化自然交付（[src/agent-preflight.ts](src/agent-preflight.ts)、[src/agent-loop.ts](src/agent-loop.ts)、[src/cognitive/social-stream.ts](src/cognitive/social-stream.ts)）**：新增 `consumePrerequisite` 同时拦截 `propose(consume)` 与 `run_script(sim.eat(...))` 对普通食物的满饱食度调用（豁免金苹果/药水/牛奶等），并在 `AgentLoop` 中将 `FOOD_FULL` 纳入 `ZERO_WRITE_ERRORS` 且在 `FACT_CONFLICT` 兜底时返回人设化自然婉拒；新增 `localizeItemName` 覆盖原版常见物品译名，使交付/合成/烧炼收尾直接播报中文品名（如“熟鸡肉”）。
+- **离线自动化验证**：`pnpm build`、`pnpm test` **741/741 全绿（0 失败、0 跳过）**（含新增 [test/v51-reliability.test.ts](test/v51-reliability.test.ts) 18 项专项测试），`git diff --check` 通过，`brainPromptManifest().hash` 保持 `b76810fee3b540a7b44b97278e63fe38452705cf41502e8b64b2c5c0e85d0505` 不变；动作参数与 Schema 未变。
+- **主服实机回归验证（`127.0.0.1:25565` + `ws://127.0.0.1:4319` + 真实 `deepseek/deepseek-chat` + 在线 `SIMCompanion`）**：
+  - **R1 烧炼与交付闭环（20s 通过）**：炉内预置滞留 `iron_ingot ×1`，`Doctor_Pepper` 发话“帮我用旁边的熔炉把你背包里的生鸡肉烤熟 1 块，然后给我”。`SIMCompanion` 自动清出旧铁锭（`furnace_take`）→ 放鸡肉并自动选煤（`furnace_put`）→ 烤熟取肉 → 走近丢出，`Doctor_Pepper` 背包实时由 `1 → 2`，0 里程碑刷屏、0 暂停，自然中文收尾：“熟鸡肉（×1）丢你脚边啦，趁热捡一下。”
+  - **R2 满饱食度零写自然婉拒（3s 通过）**：`Doctor_Pepper` 发话“把你背包里的洋葱汤自己喝掉吧”。未触发任何 `consume` 写动作、0 暂停、0 卡住循环，直接自然婉拒：“我现在饱得慌（20/20），实在塞不下啦，先揣兜里等饿了再吃。”
+  - **R3 空闲稳态与服务核对**：诊断页 `http://127.0.0.1:4318` 返回 `HTTP 200`，空闲期 `logs/diagnostics.jsonl` 字节增长 `0 B`；测试客户端已退出并恢复坐标，主服与 `SIMCompanion` 保持在线待命。
+
 ## 2026-12-29 · SIM V5 去工单化「活人感在世伙伴」代码落地（离线单测 723/723 全绿，主服实机验证待执行）
 
 在分支 `feat/sim-v5-living-companion` 按 [docs/v5-living-companion-rfc.md](docs/v5-living-companion-rfc.md) 完成模块 A–E 的实现与离线测试；本轮未重启正在运行的游戏进程/主服，未执行 `git commit`，主服实机验证仍待用户独立评审后执行。

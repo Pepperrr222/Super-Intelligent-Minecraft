@@ -514,13 +514,15 @@ test('V2 smelt_items validates furnace occupancy/fuel and completes full smelt c
     assert.equal(occupied.error?.code, 'FURNACE_OCCUPIED');
     inputSlot = null;
 
-    // Missing fuel when furnace has none -> FURNACE_NO_FUEL
+    // No explicit fuel and no usable fuel in inventory -> FURNACE_NO_FUEL
+    putItem(f.bot, f.slots, 'coal', 0);
     const noFuel = await executeSkill(f.actions, {
       id: 'smelt_items',
       params: { furnaceRef, input: 'raw_iron', output: 'iron_ingot', count: 2 },
     }).result;
     assert.equal(noFuel.status, 'blocked');
     assert.equal(noFuel.error?.code, 'FURNACE_NO_FUEL');
+    putItem(f.bot, f.slots, 'coal', 1);
 
     // Full smelt cycle succeeds and verifies inventory gain
     const ok = await executeSkill(f.actions, {

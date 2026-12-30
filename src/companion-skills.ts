@@ -173,10 +173,10 @@ export function companionSkillBudget(skill:CompanionSkillInvocation) {
     case 'approach_player': return 8;
     case 'collect_items': return skill.params.maxTargets * 2;
     case 'gather_wood': return Math.min(64, Math.max(12, skill.params.count * 6 + skill.params.maxTrees * 4));
-    case 'craft_item': return 12;
-    case 'store_items': return skill.params.containerRef ? 4 : skill.params.position ? 8 : Math.min(32, (skill.params.maxContainers ?? 4) * 5 + 4);
-    case 'fetch_items': return Math.min(48, (skill.params.maxContainers ?? 8) * 5 + 4);
-    case 'smelt_items': return skill.params.furnaceRef ? (skill.params.fuel ? 5 : 4) : 12;
+    case 'craft_item': return 24;
+    case 'store_items': return skill.params.containerRef ? 6 : skill.params.position ? 10 : Math.min(36, (skill.params.maxContainers ?? 4) * 6 + 6);
+    case 'fetch_items': return Math.min(60, (skill.params.maxContainers ?? 8) * 6 + 6);
+    case 'smelt_items': return skill.params.furnaceRef ? 10 : 20;
     case 'deliver_to_player': return 8;
     case 'mine_blocks': return Math.min(64, Math.max(8, skill.params.count * 4 + 4));
     case 'explore_for_resource': return Math.min(18, skill.params.maxHops * 2 + 2);

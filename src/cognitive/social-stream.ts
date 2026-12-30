@@ -590,6 +590,16 @@ function isNaturalPersona(persona: SocialResponderDeps['persona']): boolean {
   return (persona as Record<string, unknown>).dialogueMode === 'natural';
 }
 
+export function localizeItemName(
+  name: string,
+  tagRegistry?: Pick<TagRegistry, 'getDisplayName'>,
+): string {
+  const fromTag = tagRegistry?.getDisplayName('item', name);
+  if (fromTag) return fromTag;
+  const short = name.replace(/^minecraft:/, '');
+  return NATURAL_ITEM_NAMES[short] ?? name;
+}
+
 function formatSocialItem(name: string, natural: boolean): string {
   if (!natural) return name;
   return NATURAL_ITEM_NAMES[name.replace(/^minecraft:/, '')] ?? '其他物品';

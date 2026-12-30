@@ -204,11 +204,17 @@ export class Navigator {
       onAbort = () => reject(ctx.signal.reason);
       ctx.signal.addEventListener('abort', onAbort, { once: true });
     });
+    const gotoPromise = b.pathfinder.goto(goal as any);
     try {
-      await Promise.race([b.pathfinder.goto(goal as any), aborted]);
+      await Promise.race([gotoPromise, aborted]);
       return {};
     } catch (err) {
-      if (ctx.signal.aborted) throw err;
+      if (ctx.signal.aborted) {
+        // The action result is returned promptly by the executor's abort race; keep this work
+        // promise pending until the native goto settles so the shared lease is not released early.
+        try { await gotoPromise; } catch { /* native failure after abort is expected */ }
+        throw err;
+      }
       return { error: err as Error, ...outcome };
     } finally {
       clearInterval(timer);

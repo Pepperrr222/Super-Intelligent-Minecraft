@@ -306,6 +306,8 @@ export class CompanionRuntime {
       proactiveLlm,
       coactivityIdleMs: 25_000,
       say: (player, text) => { this.transport.send(player, text); },
+      tickMs: 3500,
+      readSnapshot: () => this.actions.isReady ? this.actions.observations.snapshot(32) as any : undefined,
       getWorld: () => {
         const b = bot as Bot & { time?: { timeOfDay?: number }; isRaining?: boolean; thunderState?: number };
         return {

@@ -486,6 +486,26 @@ test('V5 LivingLoop casual_stroll only moves after idle threshold and picks safe
   assert.ok(h.loop.livingState.recentMoments.some(m => /溜达/.test(m.text)));
   assert.equal(h.said.length, 0, 'no player nearby means no ambient chatter during stroll');
 
+  // Stroll remains silent even when an authorized player is nearby and chat is available.
+  const nearby = makeHarness({
+    snapshot: snapshotWith({ entities: [playerEntity('alice', botPos(4, 64, 0), 7, 20)] }),
+    overrides: {
+      idleStrollMs: 5000,
+      coactivityIdleMs: 9000,
+      rng: () => 0,
+      isSafeDestination: () => true,
+    },
+  });
+  nearby.clock.value = 6000;
+  await nearby.loop.tick();
+  assert.equal(nearby.calls.length, 1);
+  assert.equal((nearby.calls[0]!.action as any).type, 'navigate');
+  assert.ok(Math.hypot((nearby.calls[0]!.action as any).position.x - 4, (nearby.calls[0]!.action as any).position.z) <= 8);
+  assert.equal(nearby.said.length, 0, 'silent stroll must not chat-spam with a player nearby');
+  assert.equal(nearby.loop.livingState.activity, 'wandering');
+  assert.equal(nearby.loop.livingState.lastSelfActivityAt, 6000);
+  assert.ok(nearby.loop.livingState.recentMoments.some(m => /溜达/.test(m.text)));
+
   const lava = makeHarness({
     snapshot: snapshotWith({ inLava: true }),
     overrides: { idleStrollMs: 0 },
