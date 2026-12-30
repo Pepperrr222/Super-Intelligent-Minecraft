@@ -89,6 +89,7 @@ public final class SimBridge {
             if (method.equals("bridge.handshake")) {
                 result.addProperty("protocolVersion", 1);
                 result.addProperty("machineInspection", true);
+                result.addProperty("machineConfiguration", true);
                 JsonObject channels = networkChannels();
                 if (channels != null) result.add("networkChannels", channels);
             } else {
@@ -100,6 +101,7 @@ public final class SimBridge {
         if (player == null || player.isRemoved() || !player.isAlive()) throw new BridgeRpc.Failure("Player unavailable");
         if (method.equals("world.interact_face")) return FaceInteraction.use(player, params);
         if (method.equals("machine.inspect")) return MachineInspect.inspect(player, params);
+        if (method.equals("machine.configure")) return MachineSideConfig.configure(player, params);
         return Windows.handle(player, method, params);
     }
 

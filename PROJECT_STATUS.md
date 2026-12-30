@@ -1,5 +1,30 @@
 # SIM 项目进度
 
+## 2026-12-30 · V6.1/V6.2 机器侧面配置、全自动灌注合金产线实机通过 + 1.21.1 实用便利模组部署
+
+在分支 `feat/sim-v5.2-mekanism` 上完成 V6.1 Mekanism 机器侧面配置与自动输出（`machine.configure` / `mek_configure_machine`）、V6.2 全自动灌注合金产线（`mek_alloy_factory`），以及主服与 PrismLauncher 客户端便利模组的安装与实机联调：
+
+- **V6.1 Java `SIM-Bridge` 机器侧面读写升级（[MachineSideConfig.java](mods/sim-bridge-neoforge-1.21.1/src/main/java/org/simbridge/MachineSideConfig.java)、[MachineInspect.java](mods/sim-bridge-neoforge-1.21.1/src/main/java/org/simbridge/MachineInspect.java)、[BridgeRpc.java](mods/sim-bridge-neoforge-1.21.1/src/main/java/org/simbridge/BridgeRpc.java)、[SimBridge.java](mods/sim-bridge-neoforge-1.21.1/src/main/java/org/simbridge/SimBridge.java)）**：
+  - `machine.inspect` 扩展导出 `sideConfig`（`item` / `energy` / `chemical` / `fluid` 各传输类型 6 世界朝向 `DataType` 与 `canEject`/`ejecting` 状态）。
+  - 新增 JSON-RPC 写方法 `machine.configure`（`bridge.handshake` 暴露 `capabilities.machineConfiguration: true`），通过 Mekanism `TileComponentConfig` / `ConfigInfo` / `RelativeSide` 在修改前完整校验全部朝向与模式，并在单次服务端主线程调用内执行 `setDataType`、`sideChanged`、`setEjecting`、`markForSave` 与 `sendUpdatePacket`。
+  - 离线 JDK 21 + Gradle 8.14.3 构建并运行 `protocolTest` 通过，产出 `sim-bridge-neoforge-1.21.1-0.1.0.jar`（60,595 B）。
+- **V6.1/V6.2 TypeScript 协议、产线规划、技能与严格回执（[bridge-protocol.ts](src/modding/bridge-protocol.ts)、[power-line.ts](src/planning/power-line.ts)、[mekanism-power.ts](src/modding/skills/mekanism-power.ts)、[mekanism-params.ts](src/modding/skills/mekanism-params.ts)、[goal-receipts.ts](src/goal-receipts.ts)、[goal-verification.ts](src/goal-verification.ts)、[agent-context.ts](src/agent-context.ts)、[docs/mekanism-skills.schema.json](docs/mekanism-skills.schema.json)、[docs/actions.md](docs/actions.md)）**：
+  - `machine.configure` 纳入 `isBridgeWrite` 与单一 `ActionExecutor.executeBridge` 写租约，配面后经 `settleWrites()` 落盘。
+  - `mek_configure_machine` 与 `mek_alloy_factory` 仅在服务端握手声明 `machineConfiguration: true` 时动态挂载；基础 `sim-v4-0` 提示词哈希保持 `b76810fee3b540a7b44b97278e63fe38452705cf41502e8b64b2c5c0e85d0505` 不变。
+  - `planAlloyFactory` 规划 6 格基底全自动灌注合金产线：风力发电机 → 通用线缆 → 冶金灌注机 → 基础物流管道 → 成品木桶，灌注机正上方铜锭木桶+漏斗（`up = input`），正交侧红石木桶+漏斗+基础物流管道（`extra`），成品侧（`output`）开启 `ejecting: true`；`mode: "plan"` 零写算料，`mode: "build"` 完成 10 格施工、断路 `0 J` 基线与风电增量核验、侧面配置、仅向双原料木桶投料（成品桶严格只读）并等待 `count` 个 `mekanism:alloy_infused` 自动灌注并经管道弹出入桶。
+  - `factoryFromStep` 严格要求同目标全部 10 格放置回执、风电增量、侧面 `input`/`extra`/`output`+`ejecting: true`、恰好两次原料投料、前后容器只读查验（双原料桶归零 + 成品桶到货），方签发 `blueprint_completed`（`blueprintId: "mek_alloy_factory"`）回执。
+- **独立超平坦测试服实机验证（NeoForge 21.1.262 / MC 1.21.1 + Mekanism 10.7.20.86 + V6.1 `SIM-Bridge`，[probe-v62-alloy-factory-live.mjs](scripts/probe-v62-alloy-factory-live.mjs)，测试服已保存并关闭）**：
+  - **直连技能探针 PASS**（[report.json](logs/v62-factory-live/2026-12-30T15-09-31-045Z/report.json)）：`plan` 零写通过，`build` 产出 `3 × mekanism:alloy_infused`、风电储能由 `0 J → 4,800 J`（完产时满充 `20,000 J`）；RCON 独立审计确认铜桶/红石桶/双漏斗全空，成品桶实有 `[{count: 3, Slot: 0b, id: "mekanism:alloy_infused"}]`。
+  - **真实模型中文指令探针 PASS**（TokensAnywhere `deepseek-flash`，[report.json](logs/v62-factory-live/2026-12-30T15-13-44-250Z/report.json)）：玩家 `SIMV52Player` 发送中文全自动建线指令，伙伴自主接单、规划并建造全自动产线，约 42 秒内完成 3 个灌注合金自动生产入桶并自然回复，任务到达 `completed`（`CHAT RESULT: completed 3 4800`），RCON 独立审计全部通过。
+- **便利模组部署（NeoForge 1.21.1，主服 + PrismLauncher 客户端 `1.21.1-FD-SIM` 同步安装）**：
+  - 双端模组：Jade 15.11.0（玉）+ JadeAddons 6.1.2、AppleSkin 3.0.9、FTB Ultimine 2101.1.17（连锁挖掘）+ FTB Library 2101.1.41 + Architectury 13.0.12、JEI 19.70.0.468 + mezz_config 0.6.8。
+  - 客户端专用模组：Xaero's Minimap 26.6.0 + Xaero's World Map 1.47.0（含内置 JarInJar `xaerolib`）、MouseTweaks 2.26.1。
+  - 全部 14 个服务端模组（12 config + 100 play 通道）由通用 NeoForge 通道协商自动兼容。
+- **离线回归与主服部署**：
+  - `pnpm build`、`pnpm schema`、`pnpm test` **766/766 全绿（0 失败、0 跳过）**（含新增 [test/v62-alloy-factory.test.ts](test/v62-alloy-factory.test.ts) 4 项专项单测），`git diff --check` 通过。
+  - 已在主服无真实玩家在线时保存停服、备份 V6.0 桥接 JAR 至 `D:\Games\MinecraftServers\mod-staging\sim-bridge-neoforge-1.21.1-0.1.0.v60.bak.jar`、部署 V6.1 `sim-bridge-neoforge-1.21.1-0.1.0.jar`（60,595 B）并重启主服（`25565`/`4319`，`machineInspection: true`、`machineConfiguration: true`、14 模组全部加载）与 `SIMCompanion`（`tokensanywhere/deepseek-flash`，`http://127.0.0.1:4318` 返回 `HTTP 200`）。
+  - **未宣称完成项**：真实起伏地形跨层产线规划与主服实战建造（V6.3）、更多多机种串联工厂蓝图（V6.4–V6.5）保留在 [路线图](docs/ROADMAP.md)。
+
 ## 2026-12-30 · V6.0 工业自动化起步：机器能源读数、供电线与基础物流线实机验收通过
 
 在分支 `feat/sim-v5.2-mekanism` 上完成 V6.0 电力连线（风力发电机 → 基础通用线缆 → 冶金灌注机）与基础物品物流线（进料木桶 → 漏斗 → 基础物流管道 → 出料木桶）的规划、施工、服务端/容器真实回执验收，并将升级后的 `SIM-Bridge` 部署到主服：

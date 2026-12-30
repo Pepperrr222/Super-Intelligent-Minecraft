@@ -63,6 +63,14 @@ public final class ProtocolChecks {
         expect("machine.inspect", "{\"position\":{\"x\":2147483648,\"y\":70,\"z\":0}}", -32602);
         expect("machine.inspect", "{\"position\":[]}", -32602);
         expect("machine.inspect", "{}", -32602);
+        expect("machine.configure", machine + ",\"transmission\":\"item\",\"sides\":{\"up\":\"input\",\"east\":\"output\"},\"ejecting\":true}", 0);
+        expect("machine.configure", machine + ",\"transmission\":\"energy\",\"sides\":{\"west\":\"input\"}}", 0);
+        expect("machine.configure", machine + ",\"transmission\":\"item\",\"ejecting\":false}", 0);
+        expect("machine.configure", machine + ",\"transmission\":\"item\"}", -32602);
+        expect("machine.configure", machine + ",\"transmission\":\"item\",\"sides\":{}}", -32602);
+        expect("machine.configure", machine + ",\"transmission\":\"heat\",\"ejecting\":true}", -32602);
+        expect("machine.configure", machine + ",\"transmission\":\"item\",\"sides\":{\"up\":\"invalid\"}}", -32602);
+        expect("machine.configure", machine + ",\"transmission\":\"item\",\"sides\":{\"center\":\"input\"}}", -32602);
         energyProbe();
         expect("bridge.handshake", "{\"protocolVersion\":2}", -32602);
         expect("bridge.handshake", "{\"protocolVersion\":\"1\"}", -32602);

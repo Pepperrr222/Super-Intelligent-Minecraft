@@ -189,8 +189,10 @@ export function companionSkillBudget(skill:CompanionSkillInvocation) {
     case 'run_learned_skill': return Math.min(48, Math.max(4, skill.params.maxOps ?? 24));
     case 'mek_metallurgic_infuse': return 12;
     case 'mek_inspect_machine': return 1;
+    case 'mek_configure_machine': return 2;
     case 'mek_power_line': return skill.params.mode === 'plan' ? 1 : 20;
     case 'mek_logistics_line': return skill.params.mode === 'plan' ? 1 : 34;
+    case 'mek_alloy_factory': return skill.params.mode === 'plan' ? 1 : 48;
     default: return 1;
   }
 }

@@ -1,6 +1,6 @@
 import type { ActionResult } from './schema.js';
 import { machineStateSchema } from './modding/bridge-protocol.js';
-import { CABLE, INFUSER, POWER_BLUEPRINT, WIND, LOGISTICS_BLUEPRINT, PIPE } from './planning/power-line.js';
+import { CABLE, INFUSER, POWER_BLUEPRINT, WIND, LOGISTICS_BLUEPRINT, FACTORY_BLUEPRINT, ALLOY_INFUSED, PIPE } from './planning/power-line.js';
 
 export type FollowReceipt = { player: string; targetRef: string; durationMs: number; elapsedMs: number };
 export type DepositReceipt = {
@@ -22,6 +22,7 @@ export type BlueprintReceipt = {
   completed: boolean;
   charge?: { gained: number; unit: 'J' | 'FE'; receiver: Point; dimension: string };
   transport?: { item: string; arrived: number; destination: Point; dimension: string };
+  production?: { item: string; produced: number; outputBarrel: Point; energyGained: number; unit: 'J' | 'FE'; dimension: string };
 };
 /** Derived from successful program receipts; never accepted from model prose. */
 export type GoalReceipts = {
@@ -199,11 +200,85 @@ function powerFromStep(step: StepLike, output: Record<string, any>): BlueprintRe
     charge: { receiver: infuser, gained: output.gained, unit: after.energy.unit, dimension: source.dimension } };
 }
 
+function factoryFromStep(step: StepLike, output: Record<string, any>): BlueprintReceipt | undefined {
+  if (step.status !== 'ok' || output.built !== true || output.evidence !== 'factory_auto_production'
+      || output.outputItem !== ALLOY_INFUSED || !positiveCount(output.produced)
+      || output.remainingCopper !== 0 || output.remainingRedstone !== 0) return;
+  const plan = output.plan;
+  if (!plan || !point(plan.generator) || !point(plan.cable) || !point(plan.infuser)
+      || !point(plan.copperHopper) || !point(plan.copperBarrel)
+      || !point(plan.redstonePipe) || !point(plan.redstoneHopper) || !point(plan.redstoneBarrel)
+      || !point(plan.outputPipe) || !point(plan.outputBarrel)
+      || plan.count !== output.produced) return;
+  const placements: Array<[Point, string]> = [
+    [plan.generator, WIND], [plan.cable, CABLE], [plan.infuser, INFUSER],
+    [plan.outputPipe, PIPE], [plan.outputBarrel, 'barrel'],
+    [plan.redstonePipe, PIPE], [plan.redstoneHopper, 'hopper'], [plan.redstoneBarrel, 'barrel'],
+    [plan.copperHopper, 'hopper'], [plan.copperBarrel, 'barrel'],
+  ];
+  if (!placements.every(([pos, blk]) => placed(step, pos, blk))) return;
+  const [source, isolated, before, after] = [output.source, output.isolated, output.before, output.after]
+    .map(s => machineStateSchema.safeParse(s).data);
+  if (!source || source.block !== WIND || !equal(source.position, plan.generator)
+      || !isolated?.energy || !before?.energy || !after?.energy
+      || isolated.gameTime >= before.gameTime || before.gameTime >= after.gameTime
+      || isolated.energy.stored !== before.energy.stored || after.energy.stored <= before.energy.stored
+      || after.energy.stored - before.energy.stored !== output.energyGained) return;
+  const itemCfg = output.sideConfig?.item;
+  if (!itemCfg?.ejecting || itemCfg.sides?.[plan.faces?.copper] !== 'input'
+      || itemCfg.sides?.[plan.faces?.redstone] !== 'extra'
+      || itemCfg.sides?.[plan.faces?.output] !== 'output') return;
+  const effects = step.partialEffects ?? [];
+  const transfers = effects.filter(e => operation(e) === 'container_transfer');
+  if (transfers.length !== 2) return;
+  const deposits = transfers.map(depositFromEffect).filter((d): d is DepositReceipt => Boolean(d));
+  const copperDep = deposits.find(d => equal(d.position, plan.copperBarrel) && d.item === 'copper_ingot' && d.count === output.produced);
+  const redstoneDep = deposits.find(d => equal(d.position, plan.redstoneBarrel) && d.item === 'redstone' && d.count === output.produced);
+  if (!copperDep || !redstoneDep) return;
+  const firstTransferIdx = Math.min(effects.indexOf(transfers[0]), effects.indexOf(transfers[1]));
+  const lastTransferIdx = Math.max(effects.indexOf(transfers[0]), effects.indexOf(transfers[1]));
+  const observed = (afterTransfers: boolean, position: Point, itemName: string, expectedCount: number) =>
+    effects.some((e, j) => {
+      if (afterTransfers ? j <= lastTransferIdx : j >= firstTransferIdx) return false;
+      if (e.status !== 'succeeded' || operation(e) !== 'container_inspect') return false;
+      const d = record(e.data);
+      if (d?.evidence !== 'client_window' || !point(d.position) || !equal(d.position, position)
+          || !Array.isArray(d.items) || d.items.length !== 27) return false;
+      const items = d.items.filter(slot => slot?.item);
+      if (items.some(slot => slot.item.name !== itemName)) return false;
+      const sum = items.reduce((n, slot) => n + (Number(slot.item.count) || 0), 0);
+      return sum === expectedCount;
+    });
+  if (!observed(false, plan.outputBarrel, ALLOY_INFUSED, 0)
+      || !observed(false, plan.copperBarrel, 'copper_ingot', 0)
+      || !observed(false, plan.redstoneBarrel, 'redstone', 0)
+      || !observed(true, plan.copperBarrel, 'copper_ingot', 0)
+      || !observed(true, plan.redstoneBarrel, 'redstone', 0)
+      || !observed(true, plan.outputBarrel, ALLOY_INFUSED, output.produced)) return;
+  return {
+    blueprintId: FACTORY_BLUEPRINT,
+    origin: plan.infuser,
+    rotation: ['north', 'east', 'south', 'west'].indexOf(plan.facing) * 90,
+    totalBlocks: placements.length,
+    doneBlocks: placements.length,
+    completed: true,
+    production: {
+      item: ALLOY_INFUSED,
+      produced: output.produced,
+      outputBarrel: plan.outputBarrel,
+      energyGained: output.energyGained,
+      unit: after.energy.unit,
+      dimension: source.dimension,
+    },
+  };
+}
+
 function buildFromStep(step: StepLike | undefined): BlueprintReceipt | undefined {
   if (!step || !['ok', 'partial'].includes(step.status ?? '')) return undefined;
   const data = record(step.data);
   if (data?.skillId === POWER_BLUEPRINT) return powerFromStep(step, record(data.output) ?? {});
   if (data?.skillId === LOGISTICS_BLUEPRINT) return logisticsFromStep(step, record(data.output) ?? {});
+  if (data?.skillId === FACTORY_BLUEPRINT) return factoryFromStep(step, record(data.output) ?? {});
   if (data?.skillId !== 'build_blueprint') return undefined;
   const output = record(data.output) ?? data;
   const progress = record(output.progress);

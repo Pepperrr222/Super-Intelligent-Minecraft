@@ -190,7 +190,9 @@ export class AgentBrain {
     const id = step?.invocation?.id;
     const isFarmerSkill = (id === 'fd_cook_pot' || id === 'fd_cut_board')
       && this.options.skills?.get('fd_cook_pot') && this.options.skills.get('fd_cut_board');
-    const isMekanismSkill = (id === 'mek_metallurgic_infuse' || id === 'mek_inspect_machine' || id === 'mek_power_line' || id === 'mek_logistics_line')
+    const isMekanismSkill = (id === 'mek_metallurgic_infuse' || id === 'mek_inspect_machine'
+      || id === 'mek_configure_machine' || id === 'mek_power_line'
+      || id === 'mek_logistics_line' || id === 'mek_alloy_factory')
       && this.options.skills?.get(id);
     const schema = isFarmerSkill
       ? farmersDecisionSchema.options[nested ? 2 : 1]

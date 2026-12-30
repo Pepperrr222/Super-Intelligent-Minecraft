@@ -395,7 +395,7 @@ export class CompanionRuntime {
         item, expected, check, lease, 'POT', knowledge),
       currentPotWindowId: () => bot.currentWindow?.type === 'farmersdelight:cooking_pot' ? bot.currentWindow.id : undefined,
     });
-    if (handshake.machineInspection) registerPowerSkills(registry, bridge, loadedMods);
+    if (handshake.machineInspection) registerPowerSkills(registry, bridge, loadedMods, Boolean(handshake.machineConfiguration));
     registerMekanismSkills(registry, {
       ...knowledge, modBridge: bridge,
       syncMekInventory: (item, expected, check, lease) => syncBridgeInventory(

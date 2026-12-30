@@ -244,6 +244,8 @@ function truncateChars(value: string, max: number): string {
 }
 
 const SKILL_GOAL_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
+  mek_alloy_factory: ['产线', '工厂', '全自动', '自动产出', '灌注合金', 'alloy factory'],
+  mek_configure_machine: ['侧面', '配面', '配置面', '自动输出', 'side config', 'configure machine'],
   mek_power_line: ['供电', '通电', '排线', '布线', '线缆', '电缆', '接电', 'power line'],
   mek_inspect_machine: ['机器状态', '储能', '电量', '能量读数', 'machine status'],
   mek_logistics_line: ['物流', '物品管道', '运输线', '输送线', 'logistics'],

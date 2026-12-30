@@ -120,6 +120,164 @@
       "properties": {
         "id": {
           "type": "string",
+          "const": "mek_configure_machine"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "position": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "y": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "z": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "x",
+                "y",
+                "z"
+              ],
+              "additionalProperties": false
+            },
+            "transmission": {
+              "type": "string",
+              "enum": [
+                "item",
+                "energy",
+                "chemical",
+                "fluid"
+              ]
+            },
+            "sides": {
+              "type": "object",
+              "properties": {
+                "north": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "input",
+                    "input_1",
+                    "input_2",
+                    "output",
+                    "output_1",
+                    "output_2",
+                    "input_output",
+                    "energy",
+                    "extra"
+                  ]
+                },
+                "south": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "input",
+                    "input_1",
+                    "input_2",
+                    "output",
+                    "output_1",
+                    "output_2",
+                    "input_output",
+                    "energy",
+                    "extra"
+                  ]
+                },
+                "east": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "input",
+                    "input_1",
+                    "input_2",
+                    "output",
+                    "output_1",
+                    "output_2",
+                    "input_output",
+                    "energy",
+                    "extra"
+                  ]
+                },
+                "west": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "input",
+                    "input_1",
+                    "input_2",
+                    "output",
+                    "output_1",
+                    "output_2",
+                    "input_output",
+                    "energy",
+                    "extra"
+                  ]
+                },
+                "up": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "input",
+                    "input_1",
+                    "input_2",
+                    "output",
+                    "output_1",
+                    "output_2",
+                    "input_output",
+                    "energy",
+                    "extra"
+                  ]
+                },
+                "down": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "input",
+                    "input_1",
+                    "input_2",
+                    "output",
+                    "output_1",
+                    "output_2",
+                    "input_output",
+                    "energy",
+                    "extra"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "ejecting": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "position",
+            "transmission"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
           "const": "mek_power_line"
         },
         "params": {
@@ -265,6 +423,42 @@
                 "z"
               ],
               "additionalProperties": false
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "const": "mek_alloy_factory"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "plan",
+                "build"
+              ]
+            },
+            "count": {
+              "default": 3,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8
             }
           },
           "required": [

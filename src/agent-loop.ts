@@ -2041,9 +2041,12 @@ export class AgentLoop {
   private skillOperations(skill: CompanionSkillInvocation): string[] {
     switch (skill.id) {
       case 'mek_inspect_machine': return [];
+      case 'mek_configure_machine': return ['mek_configure_machine'];
       case 'mek_power_line': return skill.params.mode === 'build' ? ['equip', 'place'] : [];
       case 'mek_logistics_line': return skill.params.mode === 'build'
         ? ['equip', 'place', 'container_inspect', 'container_transfer'] : [];
+      case 'mek_alloy_factory': return skill.params.mode === 'build'
+        ? ['equip', 'place', 'container_inspect', 'container_transfer', 'mek_configure_machine'] : [];
       case 'fd_cut_board':
       case 'fd_cook_pot': return [skill.id];
       case 'mek_metallurgic_infuse': return [skill.id, 'navigate', 'equip', 'place'];
@@ -2067,7 +2070,8 @@ export class AgentLoop {
     goal.reconciliationFailures = 0;
     this.record('submitted', goal.pendingBatch); // Durable intent BEFORE any write.
     this.check(epoch);
-    this.scheduler.submit({ id, goal: goal.objective, deadline: Math.min(goal.deadline,stageDeadline ?? Infinity, Date.now() + Math.min(120_000, goal.budget.activeMs)),
+    const batchCapMs = skill?.id === 'mek_alloy_factory' ? 180_000 : 120_000;
+    this.scheduler.submit({ id, goal: goal.objective, deadline: Math.min(goal.deadline,stageDeadline ?? Infinity, Date.now() + Math.min(batchCapMs, goal.budget.activeMs)),
       steps: skill ? [{id:'skill-0',actions:[],skill,idempotent:false,operationPolicy:{maxActions:reservedActions,
         allowed:this.skillOperations(skill)}}]
         : operations.map((operation, i) => ({ id: `op-${i}`, actions: [{ type: 'operate', operation }], idempotent: false })),

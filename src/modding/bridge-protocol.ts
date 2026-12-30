@@ -41,13 +41,43 @@ export type InteractFaceParams = z.infer<typeof interactFaceParamsSchema>;
 export type InteractFaceResult = z.infer<typeof interactFaceResultSchema>;
 
 const machinePosition = z.strictObject({ x: z.int(), y: z.int(), z: z.int() });
+const machineFace = z.enum(['north','south','east','west','up','down']);
+const machineTransmission = z.enum(['item','energy','chemical','fluid']);
+const machineSideMode = z.enum(['none','input','input_1','input_2','output','output_1','output_2','input_output','energy','extra']);
+const sideConfigEntry = z.strictObject({
+  canEject: z.boolean(),
+  ejecting: z.boolean(),
+  sides: z.strictObject({
+    north: machineSideMode, south: machineSideMode, east: machineSideMode,
+    west: machineSideMode, up: machineSideMode, down: machineSideMode,
+  }),
+});
+const sideConfigSidesPatch = z.strictObject({
+  north: machineSideMode.optional(), south: machineSideMode.optional(), east: machineSideMode.optional(),
+  west: machineSideMode.optional(), up: machineSideMode.optional(), down: machineSideMode.optional(),
+}).refine(s => Object.values(s).some(v => v !== undefined), 'At least one side must be provided');
+export const machineConfigureParamsSchema = z.strictObject({
+  position: machinePosition,
+  dimension: resourceIdSchema.optional(),
+  transmission: machineTransmission,
+  sides: sideConfigSidesPatch.optional(),
+  ejecting: z.boolean().optional(),
+}).refine(p => p.sides !== undefined || p.ejecting !== undefined, 'Provide sides or ejecting');
+export type MachineConfigureParams = z.infer<typeof machineConfigureParamsSchema>;
 export const machineStateSchema = z.strictObject({
   position: machinePosition, dimension: resourceIdSchema, block: resourceIdSchema,
-  gameTime: z.int().nonnegative(), facing: z.enum(['north','south','east','west','up','down']).optional(),
+  gameTime: z.int().nonnegative(), facing: machineFace.optional(),
   active: z.boolean().optional(),
   energy: z.strictObject({
     stored: z.int().nonnegative(), capacity: z.int().nonnegative(), unit: z.enum(['J', 'FE']),
   }).refine(e => e.stored <= e.capacity, 'Stored energy exceeds capacity').optional(),
+  sideConfig: z.strictObject({
+    item: sideConfigEntry.optional(),
+    energy: sideConfigEntry.optional(),
+    chemical: sideConfigEntry.optional(),
+    fluid: sideConfigEntry.optional(),
+    heat: sideConfigEntry.optional(),
+  }).optional(),
 });
 export type MachineState = z.infer<typeof machineStateSchema>;
 
@@ -64,11 +94,16 @@ export const bridgeMethods = {
     result: z.strictObject({
       protocolVersion: z.literal(1), loadedMods: modRegistrySnapshotSchema.shape.loadedMods,
       networkChannels: networkChannelsSchema.optional(), machineInspection: z.boolean().optional(),
+      machineConfiguration: z.boolean().optional(),
     }),
   },
   'registry.snapshot': { params: empty, result: modRegistrySnapshotSchema },
   'machine.inspect': {
     params: z.strictObject({ position: machinePosition, dimension: resourceIdSchema.optional() }),
+    result: machineStateSchema,
+  },
+  'machine.configure': {
+    params: machineConfigureParamsSchema,
     result: machineStateSchema,
   },
   'window.inspect': { params: windowParams.partial(), result: genericWindowStateSchema },
@@ -88,7 +123,8 @@ function requestSchema<M extends BridgeMethod>(method: M) {
 }
 export const bridgeRequestSchema = z.discriminatedUnion('method', [
   requestSchema('bridge.handshake'), requestSchema('registry.snapshot'), requestSchema('window.inspect'),
-  requestSchema('window.click'), requestSchema('window.close'), requestSchema('world.interact_face'), requestSchema('machine.inspect'),
+  requestSchema('window.click'), requestSchema('window.close'), requestSchema('world.interact_face'),
+  requestSchema('machine.inspect'), requestSchema('machine.configure'),
 ]);
 export type BridgeRequest = z.infer<typeof bridgeRequestSchema>;
 const error = z.strictObject({ code: z.int(), message: z.string(), data: z.json().optional() });
@@ -99,7 +135,7 @@ export const bridgeResponseSchema = z.union([
 export type BridgeResponse = z.infer<typeof bridgeResponseSchema>;
 
 export function isBridgeWrite(method: BridgeMethod) {
-  return method === 'world.interact_face' || method === 'window.click' || method === 'window.close';
+  return method === 'world.interact_face' || method === 'window.click' || method === 'window.close' || method === 'machine.configure';
 }
 
 export interface ModBridgeTransport {
@@ -189,6 +225,9 @@ export class ModBridgeClient {
   inspectMachine(params: BridgeParams<'machine.inspect'>, signal?: AbortSignal) {
     return this.request('machine.inspect', params, signal);
   }
+  configureMachine(params: BridgeParams<'machine.configure'>, signal?: AbortSignal) {
+    return this.request('machine.configure', params, signal);
+  }
   inspectWindow(params: BridgeParams<'window.inspect'> = {}, signal?: AbortSignal) {
     return this.request('window.inspect', params, signal);
   }
@@ -250,6 +289,7 @@ export class InMemoryModBridge implements ModBridgeTransport {
       case 'bridge.handshake': return { protocolVersion: 1, loadedMods: this.snapshot.loadedMods };
       case 'registry.snapshot': return this.snapshot;
       case 'machine.inspect': throw new Error('No machine telemetry in this fixture');
+      case 'machine.configure': throw new Error('No machine configuration in this fixture');
       case 'world.interact_face': return this.cut(request.params);
     }
     const window = this.window;

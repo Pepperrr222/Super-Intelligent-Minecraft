@@ -6,9 +6,15 @@ export const INFUSER = 'mekanism:metallurgic_infuser';
 export const CABLE = 'mekanism:basic_universal_cable';
 export const POWER_BLUEPRINT = 'mek_power_line';
 export const LOGISTICS_BLUEPRINT = 'mek_logistics_line';
+export const FACTORY_BLUEPRINT = 'mek_alloy_factory';
+export const ALLOY_INFUSED = 'mekanism:alloy_infused';
 export const PIPE = 'mekanism:basic_logistical_transporter';
 const directions = { north: [0, -1], east: [1, 0], south: [0, 1], west: [-1, 0] } as const;
 type Direction = keyof typeof directions;
+const opposite: Record<Direction, Direction> = { north: 'south', south: 'north', east: 'west', west: 'east' };
+const orthogonal: Record<Direction, readonly [Direction, Direction]> = {
+  north: ['west', 'east'], south: ['east', 'west'], east: ['north', 'south'], west: ['south', 'north'],
+};
 const faces = Object.keys(directions) as Direction[];
 const key = (p: GridPoint) => [p.x, p.y, p.z].join(',');
 const offset = (p: GridPoint, d: Direction) =>
@@ -116,4 +122,105 @@ export function planLogisticsLine(grid: LocalSceneSnapshot, player: GridPoint,
   return { source: { ...base, y: base.y + 2 }, hopper: { ...base, y: base.y + 1 },
     pipes, destination: path.point, turns: path.turns,
     materials: { barrel: 2, hopper: 1, [PIPE]: pipes.length, cobblestone: 1 } };
+}
+
+export type AlloyFactoryPlan = {
+  generator: GridPoint;
+  cable: GridPoint;
+  infuser: GridPoint;
+  copperHopper: GridPoint;
+  copperBarrel: GridPoint;
+  redstonePipe: GridPoint;
+  redstoneHopper: GridPoint;
+  redstoneBarrel: GridPoint;
+  outputPipe: GridPoint;
+  outputBarrel: GridPoint;
+  facing: Direction;
+  faces: { power: Direction; copper: 'up'; redstone: Direction; output: Direction };
+  count: number;
+  materials: Record<string, number>;
+};
+
+/**
+ * Compact 6-floor-cell automated Mekanism Infused Alloy factory:
+ * Wind Generator -> Universal Cable -> Metallurgic Infuser -> Logistical Transporter -> Output Barrel
+ * with Copper Barrel -> Hopper into Infuser TOP (input)
+ * and Redstone Barrel -> Hopper -> Logistical Transporter into Infuser side (extra).
+ */
+export function planAlloyFactory(grid: LocalSceneSnapshot, player: GridPoint, count = 3): AlloyFactoryPlan | undefined {
+  const { center, radius, botFeet } = grid;
+  const read = ({ x, y, z }: GridPoint) => {
+    const symbol = grid.layers.find(l => l.y === y)?.rows[z - center.z + radius]?.[x - center.x + radius];
+    return symbol === '@' ? grid.botFeetBlock : symbol && grid.legend[symbol];
+  };
+  const horiz = (p: GridPoint) => Math.hypot(p.x + 0.5 - player.x, p.z + 0.5 - player.z);
+  const eyeDist = (p: GridPoint) => Math.hypot(p.x + 0.5 - player.x, p.y + 0.5 - (player.y + 1.62), p.z + 0.5 - player.z);
+  const floorOk = (p: GridPoint) =>
+    key(p) !== key(botFeet)
+    && horiz(p) >= 0.91 && horiz(p) <= 3.1
+    && read(p) === 'air'
+    && powerFloor.has(read({ ...p, y: p.y - 1 }) ?? '')
+    && read({ ...p, y: p.y + 1 }) === 'air';
+
+  let best: { score: number; plan: AlloyFactoryPlan } | undefined;
+  for (let x = center.x - radius; x <= center.x + radius; x++) {
+    for (let z = center.z - radius; z <= center.z + radius; z++) {
+      const infuser: GridPoint = { x, y: botFeet.y, z };
+      if (!floorOk(infuser)) continue;
+      for (const dir of faces) {
+        const cable = offset(infuser, opposite[dir]);
+        const generator = offset(cable, opposite[dir]);
+        const outputPipe = offset(infuser, dir);
+        const outputBarrel = offset(outputPipe, dir);
+        if (![cable, generator, outputPipe, outputBarrel].every(floorOk)) continue;
+        // Wind generator requires 4-block vertical clearance above base.
+        if (![2, 3, 4].every(dy => read({ ...generator, y: generator.y + dy }) === 'air')) continue;
+        // Infuser column holds copperHopper (y+1) + copperBarrel (y+2) + air (y+3).
+        if (![1, 2, 3].every(dy => read({ ...infuser, y: infuser.y + dy }) === 'air')) continue;
+
+        for (const sideDir of orthogonal[dir]) {
+          const redstonePipe = offset(infuser, sideDir);
+          if (!floorOk(redstonePipe)) continue;
+          if (![1, 2, 3].every(dy => read({ ...redstonePipe, y: redstonePipe.y + dy }) === 'air')) continue;
+
+          const floorCells = [generator, cable, infuser, outputPipe, outputBarrel, redstonePipe];
+          const footprint = new Set(floorCells.map(key));
+          // Prevent accidental connection to any pre-existing external machines/cables/pipes.
+          const isolated = floorCells.every(cell => faces.every(f => {
+            const nb = offset(cell, f);
+            if (footprint.has(key(nb))) return true;
+            const name = read(nb);
+            return name === 'air' || powerFloor.has(name ?? '');
+          }));
+          if (!isolated) continue;
+
+          const copperHopper = { ...infuser, y: infuser.y + 1 };
+          const copperBarrel = { ...infuser, y: infuser.y + 2 };
+          const redstoneHopper = { ...redstonePipe, y: redstonePipe.y + 1 };
+          const redstoneBarrel = { ...redstonePipe, y: redstonePipe.y + 2 };
+          if ([copperBarrel, redstoneBarrel, outputBarrel, generator, infuser].some(p => eyeDist(p) > 4.2)) continue;
+
+          const score = floorCells.reduce((s, c) => s + horiz(c), 0) + eyeDist(copperBarrel) + eyeDist(redstoneBarrel);
+          if (best && score >= best.score) continue;
+          best = {
+            score,
+            plan: {
+              generator, cable, infuser,
+              copperHopper, copperBarrel,
+              redstonePipe, redstoneHopper, redstoneBarrel,
+              outputPipe, outputBarrel,
+              facing: dir,
+              faces: { power: opposite[dir], copper: 'up', redstone: sideDir, output: dir },
+              count,
+              materials: {
+                [WIND]: 1, [INFUSER]: 1, [CABLE]: 1, [PIPE]: 2,
+                barrel: 3, hopper: 2, copper_ingot: count, redstone: count,
+              },
+            },
+          };
+        }
+      }
+    }
+  }
+  return best?.plan;
 }

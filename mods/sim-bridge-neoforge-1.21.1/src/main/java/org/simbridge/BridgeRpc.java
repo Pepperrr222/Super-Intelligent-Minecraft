@@ -17,6 +17,9 @@ import java.util.regex.Pattern;
 final class BridgeRpc {
     private static final Pattern RESOURCE = Pattern.compile("(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+");
     private static final Set<String> FACES = Set.of("up", "down", "north", "south", "west", "east");
+    private static final Set<String> TRANSMISSIONS = Set.of("item", "energy", "chemical", "fluid");
+    private static final Set<String> SIDE_MODES = Set.of(
+            "none", "input", "input_1", "input_2", "output", "output_1", "output_2", "input_output", "energy", "extra");
     private static final BigDecimal MAX_ID = BigDecimal.valueOf(9007199254740991L);
     private final BiFunction<String, JsonObject, JsonObject> dispatch;
 
@@ -176,6 +179,23 @@ final class BridgeRpc {
                 fields(o, "position", "dimension");
                 blockPosition(o.get("position"));
                 if (o.has("dimension")) resource(o.get("dimension"));
+            }
+            case "machine.configure" -> {
+                fields(o, "position", "dimension", "transmission", "sides", "ejecting");
+                blockPosition(o.get("position"));
+                if (o.has("dimension")) resource(o.get("dimension"));
+                require(string(o.get("transmission")) && TRANSMISSIONS.contains(o.get("transmission").getAsString()));
+                require(o.has("sides") || o.has("ejecting"));
+                if (o.has("sides")) {
+                    require(o.get("sides") instanceof JsonObject);
+                    JsonObject sides = o.getAsJsonObject("sides");
+                    require(sides.size() > 0);
+                    for (var entry : sides.entrySet()) {
+                        require(FACES.contains(entry.getKey()));
+                        require(string(entry.getValue()) && SIDE_MODES.contains(entry.getValue().getAsString()));
+                    }
+                }
+                flag(o, "ejecting");
             }
             default -> throw new Failure(-32601, "Method not found");
         }

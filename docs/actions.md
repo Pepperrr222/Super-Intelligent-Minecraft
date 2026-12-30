@@ -19,6 +19,16 @@
 
 技能对照机器输出槽及玩家栏增量，按 `inventory_delta` 记录产物。丢出成品只证明伙伴库存减少，玩家拾取需另查收件人背包。制作发电机不验证发电功率。
 
+当 SIM-Bridge 握手声明 `machineInspection: true`（及 `machineConfiguration: true`）时，会话还会按需挂载工业规划与配置技能（参数均在 [mekanism-skills.schema.json](mekanism-skills.schema.json)）：
+
+| 技能 | 模式/参数 | 验收与边界 |
+| --- | --- | --- |
+| `mek_inspect_machine` | `position` | 只读查询机器朝向、储能（`stored`/`capacity`/`unit`）与侧面配置 `sideConfig` |
+| `mek_configure_machine` | `position`, `transmission`, `sides?`, `ejecting?` | 经 `ActionExecutor.executeBridge` 单写者租约配置 Mekanism 机器各世界朝向模式与自动输出开关，写前校验全部参数 |
+| `mek_power_line` | `mode: "plan" \| "build"`, 可选 `generator`/`infuser` | `plan` 零写算料；`build` 施工并核验断路 `0` → 接通后服务端储能正增长 |
+| `mek_logistics_line` | `mode: "plan" \| "build"`, 可选 `source`/`destination` | `plan` 零写算料；`build` 建桶/漏斗/物流管线并仅向进料桶投 `1× cobblestone`，只读核验出料桶到货 |
+| `mek_alloy_factory` | `mode: "plan" \| "build"`, `count` (1–8, 默认 3) | `plan` 零写算料；`build` 建风力供电 + 铜/红石双进料塔 + 配置灌注机侧面与自动输出 + 物流管至成品桶，仅向进料桶投料并只读核验成品桶自动产出 `count× mekanism:alloy_infused` |
+
 2026-12-24：在本机原版 Minecraft 1.21.1 离线服完成更新后的全量五阶段实机探针，**287/287 通过、0 失败、0 跳过、0 协议告警**（聚焦 8、原生动作/查询 130、模型操作 93、V2 技能/调度 41、Agent/反射 15），覆盖全部 **48 个动作 Schema 条目（含 `engage_entity` 与 `operate` 网关）**、**47 种模型操作**、**16 种只读查询（含 `scan_surroundings` / `inspect_local_grid`）**，汇总证据见 `logs/all-live/all-current/all-live.{csv,jsonl}`。同期修复：`place` 自定义朝向等待 100ms 刷新服务端转向包、双层半砖合块验收 `reference` 状态变化、`equip` 对已装备目标槽位幂等返回、`targets.ts` 排除掉落物/经验球误占格。三种酿造动作在 1.21.1 仍只验证 `VERSION_MISMATCH` 拒绝，1.21.6 酿造与新输入包下乘仍未实测。
 
 2026-11-25：在本机 Minecraft 1.21.1 离线服完成当前工作区全量原生动作/查询探针，**110/110 通过、0 失败、0 跳过**，覆盖 47 个动作 Schema 条目（含 operate 网关）和 14 种查询，证据见 `logs/all-live/2026-11-25T12-27-47-541Z/native.{jsonl,csv}`；全阶段原始汇总见 `logs/all-live/all-current/all-live.{csv,jsonl}`。三种酿造动作在该版本只验证了 `VERSION_MISMATCH` 拒绝，不代表酿造玩法通过；`vehicle_control` 只证明持续发送输入，不证明船的实际路线位移；`dismount` 未验证安全落地。运行仍出现 Mineflayer/protodef 的 `SlotComponent → ArmorTrimMaterial` 非致命 `PartialReadError`，不能据此宣称协议零告警。附魔就绪后若用户所选候选为 0 级，产品返回 `INSUFFICIENT_LEVEL`；测试驱动可重新观察并显式换选，产品不会静默改选。成功回执的 `requiredLevel` 在请求发出前复制，避免 Mineflayer 清窗时把报价对象原位改成 0。

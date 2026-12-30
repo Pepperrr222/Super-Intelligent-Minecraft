@@ -50,6 +50,8 @@ final class MachineInspect {
         if (energy != null) result.add("energy", energy);
         Boolean active = active(state, entity);
         if (active != null) result.addProperty("active", active);
+        JsonObject sideConfig = MachineSideConfig.read(entity);
+        if (sideConfig != null) result.add("sideConfig", sideConfig);
         return result;
     }
 

@@ -54,13 +54,13 @@ export function stationProblem(decision: AgentDecision, knowledge: RuntimeKnowle
   const step = decision.kind === 'goal' ? decision.firstStep : decision;
   if (step?.kind !== 'skill') return;
   const { invocation } = step;
-  if (decision.kind === 'goal' && (invocation.id === 'mek_power_line' || invocation.id === 'mek_logistics_line')
+  if (decision.kind === 'goal' && (invocation.id === 'mek_power_line' || invocation.id === 'mek_logistics_line' || invocation.id === 'mek_alloy_factory')
       && invocation.params.mode === 'build' && !decision.criteria.some(c => c.checks?.some(
         check => check.kind === 'blueprint_completed' && check.blueprintId === invocation.id))) {
-    return `FACT_CONFLICT: 新建线路的放置与试运由同一个 checks=[{"kind":"blueprint_completed","blueprintId":"${invocation.id}"}] 核验。自动选址时不要猜坐标，管道到货不属于伙伴直接存入。`;
+    return `FACT_CONFLICT: 新建线路或自动产线的放置与试运由同一个 checks=[{"kind":"blueprint_completed","blueprintId":"${invocation.id}"}] 核验。自动选址时不要猜坐标，管道到货或自动产出不属于伙伴直接存入。`;
   }
   if (invocation.id === 'run_script') {
-    const call = /\bsim\.callSkill\s*\(\s*['"\x60](fd_cut_board|fd_cook_pot|mek_metallurgic_infuse|mek_inspect_machine|mek_power_line|mek_logistics_line)['"\x60]/u.exec(invocation.params.code);
+    const call = /\bsim\.callSkill\s*\(\s*['"\x60](fd_cut_board|fd_cook_pot|mek_metallurgic_infuse|mek_inspect_machine|mek_configure_machine|mek_power_line|mek_logistics_line|mek_alloy_factory)['"\x60]/u.exec(invocation.params.code);
     if (call && !learned?.get(call[1])) {
       return `FACT_CONFLICT: sim.callSkill 仅能调用已学技能，${call[1]} 是独立内置技能，使用 kind=skill 和 invocation。`;
     }

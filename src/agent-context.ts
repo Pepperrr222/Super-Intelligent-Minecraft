@@ -222,13 +222,18 @@ export function buildDecisionContext(input: RuntimeKnowledgeOptions & {
   let promptHints = input.loadedMods?.length
     ? (input.modPackRegistry ?? DEFAULT_MOD_PACKS).hints(input.loadedMods) : '';
   // The player-message turn defines the goal checks before full skill cards are available.
-  const power = skills?.get('mek_power_line');
   const lineText = [state.recent.at(-1)?.text, goal?.objective].join(' ');
-  if (power && /供电|通电|布线|排线|线缆|接电|充电|充上电|power line/iu.test(lineText)) {
+  const factory = skills?.get('mek_alloy_factory');
+  const factoryMatch = Boolean(factory && /产线|工厂|全自动.*合金|自动.*灌注合金|alloy[_ ]?factory/iu.test(lineText));
+  if (factory && factoryMatch) {
+    promptHints += '\nmek_alloy_factory ' + factory.description + ' 施工调用 {"id":"mek_alloy_factory","params":{"mode":"build","count":3}}，仅规划用 mode=plan。';
+  }
+  const power = skills?.get('mek_power_line');
+  if (power && !factoryMatch && /供电|通电|布线|排线|线缆|接电|充电|充上电|power line/iu.test(lineText)) {
     promptHints += '\nmek_power_line ' + power.description + ' 施工调用 {"id":"mek_power_line","params":{"mode":"build"}}，仅规划用 mode=plan。';
   }
   const logistics = skills?.get('mek_logistics_line');
-  if (logistics && /物流|物品管道|运输线|输送线|logistics/iu.test(lineText)) {
+  if (logistics && !factoryMatch && /物流|物品管道|运输线|输送线|logistics/iu.test(lineText)) {
     promptHints += '\nmek_logistics_line ' + logistics.description + ' 施工调用 {"id":"mek_logistics_line","params":{"mode":"build"}}，仅规划用 mode=plan。';
   }
   const modRecipes: string[] = [];
