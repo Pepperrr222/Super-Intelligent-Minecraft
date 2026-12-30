@@ -77,6 +77,10 @@ final class Windows {
                     return provider.getDisplayName().getString();
             } catch (ReflectiveOperationException ignored) { }
         }
+        try {
+            if (menu.getClass().getMethod("getTileEntity").invoke(menu) instanceof MenuProvider provider)
+                return provider.getDisplayName().getString();
+        } catch (ReflectiveOperationException | RuntimeException ignored) { }
         for (Slot slot : menu.slots) {
             if (!(slot.container instanceof Inventory) && slot.container instanceof MenuProvider provider)
                 return provider.getDisplayName().getString();
@@ -87,11 +91,30 @@ final class Windows {
     private static String role(String type, int index, Slot slot) {
         if (slot.container instanceof Inventory) return "player";
         if (POT.equals(type) && index < 9) return index < 6 ? "input" : index == 7 ? "catalyst" : "output";
+        String reflected = reflectedSlotRole(slot);
+        if (reflected != null) return reflected;
         if (slot instanceof FurnaceFuelSlot || (type.equals("minecraft:brewing_stand") && index == 4)) return "fuel";
         if (slot instanceof ResultSlot || slot instanceof FurnaceResultSlot) return "output";
         if (!slot.isActive()) return "unknown";
         ItemStack probe = slot.hasItem() ? slot.getItem().copy() : Items.STONE.getDefaultInstance();
         return slot.mayPlace(probe) ? "input" : "output";
+    }
+
+    private static String reflectedSlotRole(Slot slot) {
+        try {
+            Object slotType = slot.getClass().getMethod("getSlotType").invoke(slot);
+            if (slotType != null) {
+                return switch (slotType.toString()) {
+                    case "INPUT", "NORMAL" -> "input";
+                    case "OUTPUT" -> "output";
+                    case "EXTRA" -> "catalyst";
+                    case "POWER" -> "fuel";
+                    case "IGNORED", "VALIDITY" -> "unknown";
+                    default -> null;
+                };
+            }
+        } catch (ReflectiveOperationException | RuntimeException ignored) { }
+        return null;
     }
 
     static String itemId(ItemStack stack) {

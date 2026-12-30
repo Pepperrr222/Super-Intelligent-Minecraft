@@ -2,6 +2,8 @@ import { ModBridgeClient } from './modding/bridge-protocol.js';
 import { WebSocketModBridgeTransport } from './modding/ws-bridge-transport.js';
 import { hydrateMineflayerRegistry } from './modding/hydrate-mineflayer.js';
 import { registerFarmersDelightSkills } from './modding/skills/farmers-delight-skills.js';
+import { registerMekanismSkills } from './modding/skills/mekanism-skills.js';
+import { registerPowerSkills } from './modding/skills/mekanism-power.js';
 import type { SkillRegistry } from './skill-runtime.js';
 import type { RuntimeKnowledgeOptions } from './modding/runtime-knowledge.js';
 import { loadCompanionPersona, saveCompanionPersona, type CompanionPersona } from './companion-persona.js';
@@ -389,25 +391,40 @@ export class CompanionRuntime {
       ...knowledge, modBridge: bridge,
       // Server-initiated closes do not copy a mod menu's player slots in Mineflayer.
       // Use the same native reconciliation as crafting, under the skill's executor lease.
-      syncPotInventory: async (item, expected, check, lease) => {
-        const client = bot as Bot & { _syncWindow?: (window: Bot['inventory']) => Promise<void> };
-        if (!client._syncWindow) return;
-        const count = () => bot.inventory.items().reduce((n, stack) =>
-          n + (knowledge.tagRegistry.matchesItem(stack.name, item) ? stack.count : 0), 0);
+      syncPotInventory: (item, expected, check, lease) => syncBridgeInventory(
+        item, expected, check, lease, 'POT', knowledge),
+      currentPotWindowId: () => bot.currentWindow?.type === 'farmersdelight:cooking_pot' ? bot.currentWindow.id : undefined,
+    });
+    if (handshake.machineInspection) registerPowerSkills(registry, bridge, loadedMods);
+    registerMekanismSkills(registry, {
+      ...knowledge, modBridge: bridge,
+      syncMekInventory: (item, expected, check, lease) => syncBridgeInventory(
+        item, expected, check, lease, 'INFUSER', knowledge),
+      currentMekWindowId: () => typeof bot.currentWindow?.type === 'string'
+        && bot.currentWindow.type.includes('metallurgic_infuser') ? bot.currentWindow.id : undefined,
+    });
+    function syncBridgeInventory(
+      item: string, expected: number, check: () => void, lease: { sleep(ms: number): Promise<void> },
+      label: string, currentKnowledge: typeof knowledge,
+    ) {
+      const syncWindow = (bot as Bot & { _syncWindow?: (window: Bot['inventory']) => Promise<void> })._syncWindow;
+      if (!syncWindow) return Promise.resolve();
+      const count = () => bot.inventory.items().reduce((n, stack) =>
+        n + (currentKnowledge.tagRegistry.matchesItem(stack.name, item) ? stack.count : 0), 0);
+      return (async () => {
         for (let i = 0; i < 10 && (bot.currentWindow || count() < expected); i++) {
           await lease.sleep(25);
           check();
         }
-        if (bot.currentWindow) throw Error('POT_CLOSE_NOT_OBSERVED');
+        if (bot.currentWindow) throw Error(label + '_CLOSE_NOT_OBSERVED');
         if (count() < expected) {
           check();
-          await client._syncWindow(bot.inventory);
+          await syncWindow(bot.inventory);
           check();
-          if (count() < expected) throw Error('POT_INVENTORY_NOT_SYNCED');
+          if (count() < expected) throw Error(label + '_INVENTORY_NOT_SYNCED');
         }
-      },
-      currentPotWindowId: () => bot.currentWindow?.type === 'farmersdelight:cooking_pot' ? bot.currentWindow.id : undefined,
-    });
+      })();
+    }
   }
 
   get living(): LivingCompanionLoop { return this.livingLoop; }

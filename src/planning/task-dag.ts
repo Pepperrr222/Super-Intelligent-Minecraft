@@ -298,14 +298,14 @@ export function compileRecipeDag(options: CompileRecipeDagOptions): TaskDag {
         inputs.set(key, { ...input, count: (prior?.count ?? 0) + input.count });
       }
       const ingredients = [...inputs.values()];
-      if (recipe.recipeId && recipeType === 'minecraft:crafting_shaped') {
+      if (recipe.recipeId && (recipeType === 'minecraft:crafting_shaped' || recipeType === 'mekanism:mek_data')) {
         ingredients.sort((a, b) => b.count - a.count);
       }
       const stations = [facility.requiresHeatSource, facility.kind === 'inventory' ? undefined : facility.blockSpec]
         .filter((s): s is string => !!s).map(normalize);
       const required = ingredients.length + stations.length + Number(!!facility.toolSpec);
       if (end - nodes.length < required) throw new Error('Invalid recipe budget reservation');
-      const craft = ['minecraft:crafting', 'minecraft:crafting_shaped', 'minecraft:crafting_shapeless'].includes(recipeType);
+      const craft = ['minecraft:crafting', 'minecraft:crafting_shaped', 'minecraft:crafting_shapeless', 'mekanism:mek_data'].includes(recipeType);
       action.kind = craft ? 'craft' : facility.kind === 'world_interact' ? 'interact' : 'process';
       action.recipeRef = recipe.recipeRef;
       action.stationSpec = facility.blockSpec;

@@ -40,12 +40,37 @@ export const interactFaceResultSchema = z.strictObject({
 export type InteractFaceParams = z.infer<typeof interactFaceParamsSchema>;
 export type InteractFaceResult = z.infer<typeof interactFaceResultSchema>;
 
+const machinePosition = z.strictObject({ x: z.int(), y: z.int(), z: z.int() });
+export const machineStateSchema = z.strictObject({
+  position: machinePosition, dimension: resourceIdSchema, block: resourceIdSchema,
+  gameTime: z.int().nonnegative(), facing: z.enum(['north','south','east','west','up','down']).optional(),
+  active: z.boolean().optional(),
+  energy: z.strictObject({
+    stored: z.int().nonnegative(), capacity: z.int().nonnegative(), unit: z.enum(['J', 'FE']),
+  }).refine(e => e.stored <= e.capacity, 'Stored energy exceeds capacity').optional(),
+});
+export type MachineState = z.infer<typeof machineStateSchema>;
+
+const networkChannelSchema = z.strictObject({
+  id: z.string().min(1), version: z.string(), flow: z.union([z.literal(0), z.literal(1)]).optional(), optional: z.boolean(),
+});
+export const networkChannelsSchema = z.strictObject({
+  configuration: z.array(networkChannelSchema).default([]),
+  play: z.array(networkChannelSchema).default([]),
+});
 export const bridgeMethods = {
   'bridge.handshake': {
     params: z.strictObject({ protocolVersion: z.literal(1) }),
-    result: z.strictObject({ protocolVersion: z.literal(1), loadedMods: modRegistrySnapshotSchema.shape.loadedMods }),
+    result: z.strictObject({
+      protocolVersion: z.literal(1), loadedMods: modRegistrySnapshotSchema.shape.loadedMods,
+      networkChannels: networkChannelsSchema.optional(), machineInspection: z.boolean().optional(),
+    }),
   },
   'registry.snapshot': { params: empty, result: modRegistrySnapshotSchema },
+  'machine.inspect': {
+    params: z.strictObject({ position: machinePosition, dimension: resourceIdSchema.optional() }),
+    result: machineStateSchema,
+  },
   'window.inspect': { params: windowParams.partial(), result: genericWindowStateSchema },
   'window.click': {
     params: windowParams.extend({ slot: index, button: z.enum(['left', 'right']).optional(), shift: z.boolean().optional() }),
@@ -63,7 +88,7 @@ function requestSchema<M extends BridgeMethod>(method: M) {
 }
 export const bridgeRequestSchema = z.discriminatedUnion('method', [
   requestSchema('bridge.handshake'), requestSchema('registry.snapshot'), requestSchema('window.inspect'),
-  requestSchema('window.click'), requestSchema('window.close'), requestSchema('world.interact_face'),
+  requestSchema('window.click'), requestSchema('window.close'), requestSchema('world.interact_face'), requestSchema('machine.inspect'),
 ]);
 export type BridgeRequest = z.infer<typeof bridgeRequestSchema>;
 const error = z.strictObject({ code: z.int(), message: z.string(), data: z.json().optional() });
@@ -161,6 +186,9 @@ export class ModBridgeClient {
   }
   handshake(signal?: AbortSignal) { return this.request('bridge.handshake', { protocolVersion: 1 }, signal); }
   snapshot(signal?: AbortSignal) { return this.request('registry.snapshot', {}, signal); }
+  inspectMachine(params: BridgeParams<'machine.inspect'>, signal?: AbortSignal) {
+    return this.request('machine.inspect', params, signal);
+  }
   inspectWindow(params: BridgeParams<'window.inspect'> = {}, signal?: AbortSignal) {
     return this.request('window.inspect', params, signal);
   }
@@ -221,6 +249,7 @@ export class InMemoryModBridge implements ModBridgeTransport {
     switch (request.method) {
       case 'bridge.handshake': return { protocolVersion: 1, loadedMods: this.snapshot.loadedMods };
       case 'registry.snapshot': return this.snapshot;
+      case 'machine.inspect': throw new Error('No machine telemetry in this fixture');
       case 'world.interact_face': return this.cut(request.params);
     }
     const window = this.window;

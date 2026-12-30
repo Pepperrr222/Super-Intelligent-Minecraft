@@ -28,7 +28,7 @@ export class ModPackRegistry {
     for (const plugin of this.plugins) {
       if (!loadedMods.includes(plugin.modId)) continue;
       const next = [text, plugin.promptHints].filter(Boolean).join('\n');
-      if (Buffer.byteLength(next) < 400 && Buffer.byteLength(JSON.stringify({ promptHints: next })) < 500) text = next;
+      if (Buffer.byteLength(next) < 750 && Buffer.byteLength(JSON.stringify({ promptHints: next })) < 900) text = next;
     }
     return text;
   }

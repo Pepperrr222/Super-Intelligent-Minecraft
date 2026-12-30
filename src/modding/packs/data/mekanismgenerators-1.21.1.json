@@ -1,0 +1,1342 @@
+{
+  "alternatives": {},
+  "langZhCn": {
+    "block.mekanismgenerators.advanced_solar_generator": "高级太阳能发电机",
+    "block.mekanismgenerators.bio_generator": "生物能发电机",
+    "block.mekanismgenerators.bioethanol": "生物乙醇",
+    "block.mekanismgenerators.control_rod_assembly": "控制棒组件",
+    "block.mekanismgenerators.deuterium": "液态氘",
+    "block.mekanismgenerators.electromagnetic_coil": "电磁线圈",
+    "block.mekanismgenerators.fission_fuel_assembly": "裂变燃料组件",
+    "block.mekanismgenerators.fission_reactor_casing": "裂变反应堆外壳",
+    "block.mekanismgenerators.fission_reactor_logic_adapter": "裂变反应堆逻辑适配器",
+    "block.mekanismgenerators.fission_reactor_port": "裂变反应堆端口",
+    "block.mekanismgenerators.fusion_fuel": "液态氘氚燃料",
+    "block.mekanismgenerators.fusion_reactor_controller": "聚变反应堆控制器",
+    "block.mekanismgenerators.fusion_reactor_frame": "聚变反应堆框架",
+    "block.mekanismgenerators.fusion_reactor_logic_adapter": "聚变反应堆逻辑适配器",
+    "block.mekanismgenerators.fusion_reactor_port": "聚变反应堆端口",
+    "block.mekanismgenerators.gas_burning_generator": "燃气发电机",
+    "block.mekanismgenerators.heat_generator": "热力发电机",
+    "block.mekanismgenerators.laser_focus_matrix": "激光聚焦矩阵",
+    "block.mekanismgenerators.reactor_glass": "反应堆玻璃",
+    "block.mekanismgenerators.rotational_complex": "复合旋钮装置",
+    "block.mekanismgenerators.saturating_condenser": "饱和冷凝器",
+    "block.mekanismgenerators.solar_generator": "太阳能发电机",
+    "block.mekanismgenerators.tritium": "液态氚",
+    "block.mekanismgenerators.turbine_casing": "涡轮外壳",
+    "block.mekanismgenerators.turbine_rotor": "涡轮转子",
+    "block.mekanismgenerators.turbine_valve": "涡轮阀门",
+    "block.mekanismgenerators.turbine_vent": "涡轮排气口",
+    "block.mekanismgenerators.wind_generator": "风力发电机",
+    "item.mekanismgenerators.bioethanol_bucket": "生物乙醇桶",
+    "item.mekanismgenerators.deuterium_bucket": "液态氘桶",
+    "item.mekanismgenerators.fusion_fuel_bucket": "液态氘氚燃料桶",
+    "item.mekanismgenerators.hohlraum": "黑体辐射腔",
+    "item.mekanismgenerators.solar_panel": "太阳能板",
+    "item.mekanismgenerators.tritium_bucket": "液态氚桶",
+    "item.mekanismgenerators.turbine_blade": "涡轮叶片"
+  },
+  "mcVersion": "1.21.1",
+  "modId": "mekanismgenerators",
+  "modVersion": "10.7.20",
+  "recipes": [
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        "#c:ingots/steel",
+        "#c:ingots/gold",
+        "#c:ingots/steel",
+        "#c:ingots/gold",
+        "mekanism:energy_tablet",
+        "#c:ingots/gold",
+        "#c:ingots/steel",
+        "#c:ingots/gold",
+        "#c:ingots/steel"
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 4,
+          "spec": "#c:ingots/steel"
+        },
+        {
+          "count": 4,
+          "spec": "#c:ingots/gold"
+        },
+        {
+          "count": 1,
+          "spec": "mekanism:energy_tablet"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 1,
+          "item": "mekanismgenerators:electromagnetic_coil"
+        }
+      ],
+      "recipeId": "mekanismgenerators:electromagnetic_coil",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        null,
+        "#c:ingots/lead",
+        null,
+        "#c:ingots/lead",
+        "mekanism:steel_casing",
+        "#c:ingots/lead",
+        null,
+        "#c:ingots/lead",
+        null
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 4,
+          "spec": "#c:ingots/lead"
+        },
+        {
+          "count": 1,
+          "spec": "mekanism:steel_casing"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 4,
+          "item": "mekanismgenerators:fission_reactor_casing"
+        }
+      ],
+      "recipeId": "mekanismgenerators:fission_reactor/casing",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        "#c:ingots/lead",
+        "#c:circuits/elite",
+        "#c:ingots/lead",
+        "#c:ingots/steel",
+        "#c:ingots/lead",
+        "#c:ingots/steel",
+        "#c:ingots/steel",
+        "#c:ingots/lead",
+        "#c:ingots/steel"
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 4,
+          "spec": "#c:ingots/lead"
+        },
+        {
+          "count": 1,
+          "spec": "#c:circuits/elite"
+        },
+        {
+          "count": 4,
+          "spec": "#c:ingots/steel"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 1,
+          "item": "mekanismgenerators:control_rod_assembly"
+        }
+      ],
+      "recipeId": "mekanismgenerators:fission_reactor/control_rod_assembly",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        "#c:ingots/lead",
+        "#c:ingots/steel",
+        "#c:ingots/lead",
+        "#c:ingots/lead",
+        "mekanism:basic_chemical_tank",
+        "#c:ingots/lead",
+        "#c:ingots/lead",
+        "#c:ingots/steel",
+        "#c:ingots/lead"
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 6,
+          "spec": "#c:ingots/lead"
+        },
+        {
+          "count": 2,
+          "spec": "#c:ingots/steel"
+        },
+        {
+          "count": 1,
+          "spec": "mekanism:basic_chemical_tank"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 1,
+          "item": "mekanismgenerators:fission_fuel_assembly"
+        }
+      ],
+      "recipeId": "mekanismgenerators:fission_reactor/fuel_assembly",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        null,
+        "#c:dusts/redstone",
+        null,
+        "#c:dusts/redstone",
+        "mekanismgenerators:fission_reactor_casing",
+        "#c:dusts/redstone",
+        null,
+        "#c:dusts/redstone",
+        null
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 4,
+          "spec": "#c:dusts/redstone"
+        },
+        {
+          "count": 1,
+          "spec": "mekanismgenerators:fission_reactor_casing"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 1,
+          "item": "mekanismgenerators:fission_reactor_logic_adapter"
+        }
+      ],
+      "recipeId": "mekanismgenerators:fission_reactor/logic_adapter",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        null,
+        "mekanismgenerators:fission_reactor_casing",
+        null,
+        "mekanismgenerators:fission_reactor_casing",
+        "#c:circuits/elite",
+        "mekanismgenerators:fission_reactor_casing",
+        null,
+        "mekanismgenerators:fission_reactor_casing",
+        null
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 4,
+          "spec": "mekanismgenerators:fission_reactor_casing"
+        },
+        {
+          "count": 1,
+          "spec": "#c:circuits/elite"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 2,
+          "item": "mekanismgenerators:fission_reactor_port"
+        }
+      ],
+      "recipeId": "mekanismgenerators:fission_reactor/port",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        "mekanismgenerators:solar_generator",
+        "#mekanism:alloys/infused",
+        "mekanismgenerators:solar_generator",
+        "mekanismgenerators:solar_generator",
+        "#mekanism:alloys/infused",
+        "mekanismgenerators:solar_generator",
+        "#c:ingots/iron",
+        "#c:ingots/iron",
+        "#c:ingots/iron"
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 4,
+          "spec": "mekanismgenerators:solar_generator"
+        },
+        {
+          "count": 2,
+          "spec": "#mekanism:alloys/infused"
+        },
+        {
+          "count": 3,
+          "spec": "#c:ingots/iron"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 1,
+          "item": "mekanismgenerators:advanced_solar_generator"
+        }
+      ],
+      "recipeId": "mekanismgenerators:generator/advanced_solar",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        "#c:dusts/redstone",
+        "#mekanism:alloys/infused",
+        "#c:dusts/redstone",
+        "#c:fuels/bio",
+        "#c:circuits/basic",
+        "#c:fuels/bio",
+        "#c:ingots/iron",
+        "#mekanism:alloys/infused",
+        "#c:ingots/iron"
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 2,
+          "spec": "#c:dusts/redstone"
+        },
+        {
+          "count": 2,
+          "spec": "#mekanism:alloys/infused"
+        },
+        {
+          "count": 2,
+          "spec": "#c:fuels/bio"
+        },
+        {
+          "count": 1,
+          "spec": "#c:circuits/basic"
+        },
+        {
+          "count": 2,
+          "spec": "#c:ingots/iron"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 1,
+          "item": "mekanismgenerators:bio_generator"
+        }
+      ],
+      "recipeId": "mekanismgenerators:generator/bio",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        "#c:ingots/osmium",
+        "#mekanism:alloys/infused",
+        "#c:ingots/osmium",
+        "mekanism:steel_casing",
+        "mekanism:electrolytic_core",
+        "mekanism:steel_casing",
+        "#c:ingots/osmium",
+        "#mekanism:alloys/infused",
+        "#c:ingots/osmium"
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 4,
+          "spec": "#c:ingots/osmium"
+        },
+        {
+          "count": 2,
+          "spec": "#mekanism:alloys/infused"
+        },
+        {
+          "count": 2,
+          "spec": "mekanism:steel_casing"
+        },
+        {
+          "count": 1,
+          "spec": "mekanism:electrolytic_core"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 1,
+          "item": "mekanismgenerators:gas_burning_generator"
+        }
+      ],
+      "recipeId": "mekanismgenerators:generator/gas_burning",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        "#c:ingots/iron",
+        "#c:ingots/iron",
+        "#c:ingots/iron",
+        "#minecraft:planks",
+        "#c:ingots/osmium",
+        "#minecraft:planks",
+        "#c:ingots/copper",
+        "furnace",
+        "#c:ingots/copper"
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 3,
+          "spec": "#c:ingots/iron"
+        },
+        {
+          "count": 2,
+          "spec": "#minecraft:planks"
+        },
+        {
+          "count": 1,
+          "spec": "#c:ingots/osmium"
+        },
+        {
+          "count": 2,
+          "spec": "#c:ingots/copper"
+        },
+        {
+          "count": 1,
+          "spec": "furnace"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 1,
+          "item": "mekanismgenerators:heat_generator"
+        }
+      ],
+      "recipeId": "mekanismgenerators:generator/heat",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        "mekanismgenerators:solar_panel",
+        "mekanismgenerators:solar_panel",
+        "mekanismgenerators:solar_panel",
+        "#mekanism:alloys/infused",
+        "#c:ingots/iron",
+        "#mekanism:alloys/infused",
+        "#c:ingots/osmium",
+        "mekanism:energy_tablet",
+        "#c:ingots/osmium"
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 3,
+          "spec": "mekanismgenerators:solar_panel"
+        },
+        {
+          "count": 2,
+          "spec": "#mekanism:alloys/infused"
+        },
+        {
+          "count": 1,
+          "spec": "#c:ingots/iron"
+        },
+        {
+          "count": 2,
+          "spec": "#c:ingots/osmium"
+        },
+        {
+          "count": 1,
+          "spec": "mekanism:energy_tablet"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 1,
+          "item": "mekanismgenerators:solar_generator"
+        }
+      ],
+      "recipeId": "mekanismgenerators:generator/solar",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        null,
+        "#c:ingots/osmium",
+        null,
+        "#c:ingots/osmium",
+        "#mekanism:alloys/infused",
+        "#c:ingots/osmium",
+        "mekanism:energy_tablet",
+        "#c:circuits/basic",
+        "mekanism:energy_tablet"
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 3,
+          "spec": "#c:ingots/osmium"
+        },
+        {
+          "count": 1,
+          "spec": "#mekanism:alloys/infused"
+        },
+        {
+          "count": 2,
+          "spec": "mekanism:energy_tablet"
+        },
+        {
+          "count": 1,
+          "spec": "#c:circuits/basic"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 1,
+          "item": "mekanismgenerators:wind_generator"
+        }
+      ],
+      "recipeId": "mekanismgenerators:generator/wind",
+      "recipeType": "mekanism:mek_data",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "cookingtime": 200,
+      "ingredients": [
+        {
+          "count": 4,
+          "spec": "#c:dusts/gold"
+        },
+        {
+          "count": 1,
+          "role": "catalyst",
+          "spec": "#minecraft:coals"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 1,
+          "item": "mekanismgenerators:hohlraum"
+        }
+      ],
+      "recipeId": "mekanismgenerators:hohlraum",
+      "recipeType": "mekanism:metallurgic_infusing",
+      "station": {
+        "blockSpec": "mekanism:metallurgic_infuser",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        null,
+        "mekanismgenerators:reactor_glass",
+        null,
+        "mekanismgenerators:reactor_glass",
+        "#c:storage_blocks/redstone",
+        "mekanismgenerators:reactor_glass",
+        null,
+        "mekanismgenerators:reactor_glass",
+        null
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 4,
+          "spec": "mekanismgenerators:reactor_glass"
+        },
+        {
+          "count": 1,
+          "spec": "#c:storage_blocks/redstone"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 2,
+          "item": "mekanismgenerators:laser_focus_matrix"
+        }
+      ],
+      "recipeId": "mekanismgenerators:laser_focus_matrix",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        "#c:alloys/elite",
+        "mekanismgenerators:heat_generator",
+        "#c:alloys/elite",
+        "#c:alloys/elite",
+        "mekanism:module_base",
+        "#c:alloys/elite",
+        "#c:pellets/polonium",
+        "#c:pellets/polonium",
+        "#c:pellets/polonium"
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 4,
+          "spec": "#c:alloys/elite"
+        },
+        {
+          "count": 1,
+          "spec": "mekanismgenerators:heat_generator"
+        },
+        {
+          "count": 1,
+          "spec": "mekanism:module_base"
+        },
+        {
+          "count": 3,
+          "spec": "#c:pellets/polonium"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 1,
+          "item": "mekanismgenerators:module_geothermal_generator_unit"
+        }
+      ],
+      "recipeId": "mekanismgenerators:module_geothermal_generator_unit",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        "#c:alloys/elite",
+        "mekanismgenerators:advanced_solar_generator",
+        "#c:alloys/elite",
+        "#c:alloys/elite",
+        "mekanism:module_base",
+        "#c:alloys/elite",
+        "#c:pellets/polonium",
+        "#c:pellets/polonium",
+        "#c:pellets/polonium"
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 4,
+          "spec": "#c:alloys/elite"
+        },
+        {
+          "count": 1,
+          "spec": "mekanismgenerators:advanced_solar_generator"
+        },
+        {
+          "count": 1,
+          "spec": "mekanism:module_base"
+        },
+        {
+          "count": 3,
+          "spec": "#c:pellets/polonium"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 1,
+          "item": "mekanismgenerators:module_solar_recharging_unit"
+        }
+      ],
+      "recipeId": "mekanismgenerators:module_solar_recharging_unit",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        "#c:circuits/ultimate",
+        "#c:glass_panes",
+        "#c:circuits/ultimate",
+        "mekanismgenerators:fusion_reactor_frame",
+        "mekanism:basic_chemical_tank",
+        "mekanismgenerators:fusion_reactor_frame",
+        "mekanismgenerators:fusion_reactor_frame",
+        "mekanismgenerators:fusion_reactor_frame",
+        "mekanismgenerators:fusion_reactor_frame"
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 2,
+          "spec": "#c:circuits/ultimate"
+        },
+        {
+          "count": 1,
+          "spec": "#c:glass_panes"
+        },
+        {
+          "count": 5,
+          "spec": "mekanismgenerators:fusion_reactor_frame"
+        },
+        {
+          "count": 1,
+          "spec": "mekanism:basic_chemical_tank"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 1,
+          "item": "mekanismgenerators:fusion_reactor_controller"
+        }
+      ],
+      "recipeId": "mekanismgenerators:reactor/controller",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        "#c:alloys/ultimate",
+        "#c:pellets/polonium",
+        "#c:alloys/ultimate",
+        "#c:pellets/polonium",
+        "mekanism:steel_casing",
+        "#c:pellets/polonium",
+        "#c:alloys/ultimate",
+        "#c:pellets/polonium",
+        "#c:alloys/ultimate"
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 4,
+          "spec": "#c:alloys/ultimate"
+        },
+        {
+          "count": 4,
+          "spec": "#c:pellets/polonium"
+        },
+        {
+          "count": 1,
+          "spec": "mekanism:steel_casing"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 4,
+          "item": "mekanismgenerators:fusion_reactor_frame"
+        }
+      ],
+      "recipeId": "mekanismgenerators:reactor/frame",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        "mekanism:enriched_iron",
+        "#c:ingots/lead",
+        "mekanism:enriched_iron",
+        "#c:ingots/lead",
+        "#c:glass_blocks/cheap",
+        "#c:ingots/lead",
+        "mekanism:enriched_iron",
+        "#c:ingots/lead",
+        "mekanism:enriched_iron"
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 4,
+          "spec": "mekanism:enriched_iron"
+        },
+        {
+          "count": 4,
+          "spec": "#c:ingots/lead"
+        },
+        {
+          "count": 1,
+          "spec": "#c:glass_blocks/cheap"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 4,
+          "item": "mekanismgenerators:reactor_glass"
+        }
+      ],
+      "recipeId": "mekanismgenerators:reactor/glass",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        null,
+        "#c:dusts/redstone",
+        null,
+        "#c:dusts/redstone",
+        "mekanismgenerators:fusion_reactor_frame",
+        "#c:dusts/redstone",
+        null,
+        "#c:dusts/redstone",
+        null
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 4,
+          "spec": "#c:dusts/redstone"
+        },
+        {
+          "count": 1,
+          "spec": "mekanismgenerators:fusion_reactor_frame"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 1,
+          "item": "mekanismgenerators:fusion_reactor_logic_adapter"
+        }
+      ],
+      "recipeId": "mekanismgenerators:reactor/logic_adapter",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        null,
+        "mekanismgenerators:fusion_reactor_frame",
+        null,
+        "mekanismgenerators:fusion_reactor_frame",
+        "#c:circuits/ultimate",
+        "mekanismgenerators:fusion_reactor_frame",
+        null,
+        "mekanismgenerators:fusion_reactor_frame",
+        null
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 4,
+          "spec": "mekanismgenerators:fusion_reactor_frame"
+        },
+        {
+          "count": 1,
+          "spec": "#c:circuits/ultimate"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 2,
+          "item": "mekanismgenerators:fusion_reactor_port"
+        }
+      ],
+      "recipeId": "mekanismgenerators:reactor/port",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        "#c:ingots/steel",
+        "#mekanism:alloys/infused",
+        "#c:ingots/steel",
+        "#c:circuits/advanced",
+        "#mekanism:alloys/infused",
+        "#c:circuits/advanced",
+        "#c:ingots/steel",
+        "#mekanism:alloys/infused",
+        "#c:ingots/steel"
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 4,
+          "spec": "#c:ingots/steel"
+        },
+        {
+          "count": 3,
+          "spec": "#mekanism:alloys/infused"
+        },
+        {
+          "count": 2,
+          "spec": "#c:circuits/advanced"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 1,
+          "item": "mekanismgenerators:rotational_complex"
+        }
+      ],
+      "recipeId": "mekanismgenerators:rotational_complex",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        "#c:ingots/steel",
+        "#c:ingots/tin",
+        "#c:ingots/steel",
+        "#c:ingots/tin",
+        "bucket",
+        "#c:ingots/tin",
+        "#c:ingots/steel",
+        "#c:ingots/tin",
+        "#c:ingots/steel"
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 4,
+          "spec": "#c:ingots/steel"
+        },
+        {
+          "count": 4,
+          "spec": "#c:ingots/tin"
+        },
+        {
+          "count": 1,
+          "spec": "bucket"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 1,
+          "item": "mekanismgenerators:saturating_condenser"
+        }
+      ],
+      "recipeId": "mekanismgenerators:saturating_condenser",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        "#c:glass_panes",
+        "#c:glass_panes",
+        "#c:glass_panes",
+        "#c:dusts/redstone",
+        "#mekanism:alloys/infused",
+        "#c:dusts/redstone",
+        "#c:ingots/osmium",
+        "#c:ingots/osmium",
+        "#c:ingots/osmium"
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 3,
+          "spec": "#c:glass_panes"
+        },
+        {
+          "count": 2,
+          "spec": "#c:dusts/redstone"
+        },
+        {
+          "count": 1,
+          "spec": "#mekanism:alloys/infused"
+        },
+        {
+          "count": 3,
+          "spec": "#c:ingots/osmium"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 1,
+          "item": "mekanismgenerators:solar_panel"
+        }
+      ],
+      "recipeId": "mekanismgenerators:solar_panel",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        null,
+        "#c:ingots/steel",
+        null,
+        "#c:ingots/steel",
+        "#mekanism:alloys/infused",
+        "#c:ingots/steel",
+        null,
+        "#c:ingots/steel",
+        null
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 4,
+          "spec": "#c:ingots/steel"
+        },
+        {
+          "count": 1,
+          "spec": "#mekanism:alloys/infused"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 1,
+          "item": "mekanismgenerators:turbine_blade"
+        }
+      ],
+      "recipeId": "mekanismgenerators:turbine/blade",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        null,
+        "#c:ingots/steel",
+        null,
+        "#c:ingots/steel",
+        "#c:ingots/osmium",
+        "#c:ingots/steel",
+        null,
+        "#c:ingots/steel",
+        null
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 4,
+          "spec": "#c:ingots/steel"
+        },
+        {
+          "count": 1,
+          "spec": "#c:ingots/osmium"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 4,
+          "item": "mekanismgenerators:turbine_casing"
+        }
+      ],
+      "recipeId": "mekanismgenerators:turbine/casing",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        "#c:ingots/steel",
+        "#mekanism:alloys/infused",
+        "#c:ingots/steel",
+        "#c:ingots/steel",
+        "#mekanism:alloys/infused",
+        "#c:ingots/steel",
+        "#c:ingots/steel",
+        "#mekanism:alloys/infused",
+        "#c:ingots/steel"
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 6,
+          "spec": "#c:ingots/steel"
+        },
+        {
+          "count": 3,
+          "spec": "#mekanism:alloys/infused"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 1,
+          "item": "mekanismgenerators:turbine_rotor"
+        }
+      ],
+      "recipeId": "mekanismgenerators:turbine/rotor",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        null,
+        "mekanismgenerators:turbine_casing",
+        null,
+        "mekanismgenerators:turbine_casing",
+        "#c:circuits/advanced",
+        "mekanismgenerators:turbine_casing",
+        null,
+        "mekanismgenerators:turbine_casing",
+        null
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 4,
+          "spec": "mekanismgenerators:turbine_casing"
+        },
+        {
+          "count": 1,
+          "spec": "#c:circuits/advanced"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 2,
+          "item": "mekanismgenerators:turbine_valve"
+        }
+      ],
+      "recipeId": "mekanismgenerators:turbine/valve",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    },
+    {
+      "gridHeight": 3,
+      "gridSlots": [
+        null,
+        "mekanismgenerators:turbine_casing",
+        null,
+        "mekanismgenerators:turbine_casing",
+        "iron_bars",
+        "mekanismgenerators:turbine_casing",
+        null,
+        "mekanismgenerators:turbine_casing",
+        null
+      ],
+      "gridWidth": 3,
+      "ingredients": [
+        {
+          "count": 4,
+          "spec": "mekanismgenerators:turbine_casing"
+        },
+        {
+          "count": 1,
+          "spec": "iron_bars"
+        }
+      ],
+      "outputs": [
+        {
+          "count": 2,
+          "item": "mekanismgenerators:turbine_vent"
+        }
+      ],
+      "recipeId": "mekanismgenerators:turbine/vent",
+      "recipeType": "minecraft:crafting_shaped",
+      "station": {
+        "blockSpec": "crafting_table",
+        "kind": "block_gui"
+      }
+    }
+  ],
+  "skipped": {
+    "mekanismgenerators:activating/tritium": "mekanism:activating",
+    "mekanismgenerators:chemical_infusing/fusion_fuel": "mekanism:chemical_infusing",
+    "mekanismgenerators:rotary/deuterium": "mekanism:rotary",
+    "mekanismgenerators:rotary/fusion_fuel": "mekanism:rotary",
+    "mekanismgenerators:rotary/tritium": "mekanism:rotary",
+    "mekanismgenerators:separator/heavy_water": "mekanism:separating"
+  },
+  "sourceJar": "MekanismGenerators-1.21.1-10.7.20.86.jar",
+  "tags": {
+    "block": {
+      "#c:relocation_not_supported": [
+        "mekanismgenerators:advanced_solar_generator",
+        "mekanismgenerators:wind_generator"
+      ],
+      "#framedblocks:blockentity_whitelisted": [
+        "mekanismgenerators:laser_focus_matrix",
+        "mekanismgenerators:reactor_glass"
+      ],
+      "#framedblocks:frameable": [
+        "mekanismgenerators:laser_focus_matrix",
+        "mekanismgenerators:reactor_glass"
+      ],
+      "#minecraft:impermeable": [
+        "mekanismgenerators:reactor_glass"
+      ],
+      "#minecraft:mineable/pickaxe": [
+        "mekanismgenerators:advanced_solar_generator",
+        "mekanismgenerators:bio_generator",
+        "mekanismgenerators:control_rod_assembly",
+        "mekanismgenerators:electromagnetic_coil",
+        "mekanismgenerators:fission_fuel_assembly",
+        "mekanismgenerators:fission_reactor_casing",
+        "mekanismgenerators:fission_reactor_logic_adapter",
+        "mekanismgenerators:fission_reactor_port",
+        "mekanismgenerators:fusion_reactor_controller",
+        "mekanismgenerators:fusion_reactor_frame",
+        "mekanismgenerators:fusion_reactor_logic_adapter",
+        "mekanismgenerators:fusion_reactor_port",
+        "mekanismgenerators:gas_burning_generator",
+        "mekanismgenerators:heat_generator",
+        "mekanismgenerators:laser_focus_matrix",
+        "mekanismgenerators:reactor_glass",
+        "mekanismgenerators:rotational_complex",
+        "mekanismgenerators:saturating_condenser",
+        "mekanismgenerators:solar_generator",
+        "mekanismgenerators:turbine_casing",
+        "mekanismgenerators:turbine_rotor",
+        "mekanismgenerators:turbine_valve",
+        "mekanismgenerators:turbine_vent",
+        "mekanismgenerators:wind_generator"
+      ],
+      "#minecraft:replaceable": [
+        "mekanismgenerators:bioethanol",
+        "mekanismgenerators:deuterium",
+        "mekanismgenerators:fusion_fuel",
+        "mekanismgenerators:tritium"
+      ],
+      "#minecraft:snow_layer_cannot_survive_on": [
+        "mekanismgenerators:control_rod_assembly",
+        "mekanismgenerators:electromagnetic_coil",
+        "mekanismgenerators:fission_fuel_assembly",
+        "mekanismgenerators:fission_reactor_casing",
+        "mekanismgenerators:fission_reactor_logic_adapter",
+        "mekanismgenerators:fission_reactor_port",
+        "mekanismgenerators:fusion_reactor_controller",
+        "mekanismgenerators:fusion_reactor_frame",
+        "mekanismgenerators:fusion_reactor_logic_adapter",
+        "mekanismgenerators:fusion_reactor_port",
+        "mekanismgenerators:laser_focus_matrix",
+        "mekanismgenerators:reactor_glass",
+        "mekanismgenerators:rotational_complex",
+        "mekanismgenerators:saturating_condenser",
+        "mekanismgenerators:turbine_casing",
+        "mekanismgenerators:turbine_rotor",
+        "mekanismgenerators:turbine_valve",
+        "mekanismgenerators:turbine_vent"
+      ],
+      "#neoforge:enderman_place_on_blacklist": [
+        "mekanismgenerators:control_rod_assembly",
+        "mekanismgenerators:electromagnetic_coil",
+        "mekanismgenerators:fission_fuel_assembly",
+        "mekanismgenerators:fission_reactor_casing",
+        "mekanismgenerators:fission_reactor_logic_adapter",
+        "mekanismgenerators:fission_reactor_port",
+        "mekanismgenerators:fusion_reactor_controller",
+        "mekanismgenerators:fusion_reactor_frame",
+        "mekanismgenerators:fusion_reactor_logic_adapter",
+        "mekanismgenerators:fusion_reactor_port",
+        "mekanismgenerators:laser_focus_matrix",
+        "mekanismgenerators:reactor_glass",
+        "mekanismgenerators:rotational_complex",
+        "mekanismgenerators:saturating_condenser",
+        "mekanismgenerators:turbine_casing",
+        "mekanismgenerators:turbine_rotor",
+        "mekanismgenerators:turbine_valve",
+        "mekanismgenerators:turbine_vent"
+      ]
+    },
+    "entity": {},
+    "item": {
+      "#c:buckets/bioethanol": [
+        "mekanismgenerators:bioethanol_bucket"
+      ],
+      "#c:buckets/deuterium": [
+        "mekanismgenerators:deuterium_bucket"
+      ],
+      "#c:buckets/fusion_fuel": [
+        "mekanismgenerators:fusion_fuel_bucket"
+      ],
+      "#c:buckets/tritium": [
+        "mekanismgenerators:tritium_bucket"
+      ],
+      "#mekanism:unit": [
+        "mekanismgenerators:module_geothermal_generator_unit",
+        "mekanismgenerators:module_solar_recharging_unit"
+      ]
+    }
+  }
+}

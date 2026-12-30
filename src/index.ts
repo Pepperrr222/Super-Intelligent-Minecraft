@@ -102,6 +102,7 @@ export { CompanionRuntime } from './runtime.js';
 export type { CompanionLlmInfo, CompanionRuntimeOptions } from './runtime.js';
 export {
   backoffDelayMs,
+  fetchModBridgeNetworkChannels,
   formatConnectionFailure,
   isNonRetryableConnectionError,
   startCompanionSupervisor,

@@ -1,5 +1,42 @@
 # SIM 项目进度
 
+## 2026-12-30 · V6.0 工业自动化起步：机器能源读数、供电线与基础物流线实机验收通过
+
+在分支 `feat/sim-v5.2-mekanism` 上完成 V6.0 电力连线（风力发电机 → 基础通用线缆 → 冶金灌注机）与基础物品物流线（进料木桶 → 漏斗 → 基础物流管道 → 出料木桶）的规划、施工、服务端/容器真实回执验收，并将升级后的 `SIM-Bridge` 部署到主服：
+
+- **Java `SIM-Bridge` 机器自省升级（[EnergyProbe.java](mods/sim-bridge-neoforge-1.21.1/src/main/java/org/simbridge/EnergyProbe.java)、[MachineInspect.java](mods/sim-bridge-neoforge-1.21.1/src/main/java/org/simbridge/MachineInspect.java)、[BridgeRpc.java](mods/sim-bridge-neoforge-1.21.1/src/main/java/org/simbridge/BridgeRpc.java)）**：新增只读 JSON-RPC 方法 `machine.inspect`（`bridge.handshake` 返回 `machineInspection: true`），读取 Mekanism 机器朝向、游戏刻与储能（`stored`/`capacity`/`unit`），并通过离线 Gradle + JDK 21 构建与 `protocolTest` 协议测试。
+- **确定性空间规划与有界施工技能（[power-line.ts](src/planning/power-line.ts)、[mekanism-power.ts](src/modding/skills/mekanism-power.ts)、[mekanism-params.ts](src/modding/skills/mekanism-params.ts)）**：
+  - `mek_inspect_machine`：只读查询指定坐标机器的实时储能与朝向。
+  - `mek_power_line`：支持 `mode: "plan"` 零写预览与 `mode: "build"` 有界施工；使用同层有界 A\* 绕障排线、核查风力发电机 4 格净空与周边防串网，先留断路核验灌注机储能 `0 J`，接通线缆后按真实储能增量验收。
+  - `mek_logistics_line`：支持 `mode: "plan"` / `"build"`，为进料木桶+漏斗+管道塔校验高度净空与沿地面绕障管路，按管长安排等待窗口；试运时伙伴仅向进料桶存入 `1× cobblestone`，出料桶只读查验，防止伙伴直接搬运冒充管道运输。
+- **严格回执与蓝图核验（[goal-receipts.ts](src/goal-receipts.ts)、[goal-verification.ts](src/goal-verification.ts)、[agent-preflight.ts](src/agent-preflight.ts)、[docs/mekanism-skills.schema.json](docs/mekanism-skills.schema.json)）**：`mek_power_line` 与 `mek_logistics_line` 均要求同目标逐格放置回执 + 服务端储能增量 / 进出料容器前后只读查验与单次进料存入回执，普通同名蓝图或跳过试运无法通过 `blueprint_completed` 验收；基础 `sim-v4-0` 提示词哈希保持 `b76810fee3b540a7b44b97278e63fe38452705cf41502e8b64b2c5c0e85d0505` 不变。
+- **独立超平坦测试服实机验证（NeoForge 21.1.262 / MC 1.21.1 + Mekanism 10.7.20.86 + 新版 `SIM-Bridge`，[probe-v60-power-live.mjs](scripts/probe-v60-power-live.mjs)，测试服已正常保存并关闭）**：
+  - **供电线技能实测**：自动选址直连（1 根线缆）与指定端点绕障（5 根线缆、2 个弯）双布局全部通过；断路时两次读数均为 `0 J`，接通后升至 `3,840 J`，随后仅提供 `1× redstone`（仅够催化、无多余红石供电）仍成功在灌注机产出 `1× mekanism:alloy_infused`。
+  - **供电线真实模型中文指令实测（TokensAnywhere `deepseek-flash`）**：玩家 `SIMV52Player` 发送中文委托，伙伴自主选用 `mek_power_line` 施工并由真实储能增量验收，任务到达 `completed`。
+  - **物流线技能实测**：直连（1 段管）与绕障（6 段管、2 个弯）双布局全部通过，RCON 独立核验进料桶与漏斗为空、出料桶收到 `1× cobblestone`。
+  - **物流线真实模型中文指令实测（TokensAnywhere `deepseek-flash`）**：32 秒内自主完成规划、搭线与圆石试运（报告 `logs/v60-power-live/2026-12-30T11-26-47-773Z/report.json`），RCON 核验进料桶/漏斗为空、出料桶有 `1× cobblestone`、背包材料消耗归零，任务到达 `completed`。
+- **离线验证与主服部署**：
+  - `pnpm build`、`pnpm schema`、`pnpm test` **762/762 全绿（0 失败、0 跳过）**（含 [test/v52-mekanism.test.ts](test/v52-mekanism.test.ts) 与 [test/v60-power.test.ts](test/v60-power.test.ts) 电力与物流线专项单测），`git diff --check` 通过。
+  - 已在主服无真实玩家在线时执行 `save-all` / `stop`、备份旧版桥接 JAR 至 `D:\Games\MinecraftServers\mod-staging\sim-bridge-neoforge-1.21.1-0.1.0.v52.bak.jar`、安装 V6.0 `sim-bridge-neoforge-1.21.1-0.1.0.jar`（54,459 B）并重启主服（`25565`/`4319`，`bridge.handshake` 返回 `machineInspection: true`、`12` config + `66` play 通道）与 `SIMCompanion`（`tokensanywhere/deepseek-flash`，诊断端口 `http://127.0.0.1:4318` 返回 `HTTP 200`）。
+  - **未宣称完成项**：机器侧面配置/自动输出、完整灌注合金自动生产线（V6.2）、复杂真实地形跨层布线（V6.3）与主服实战建造尚未验收，保留在 [路线图](docs/ROADMAP.md)。
+
+## 2026-12-30 · V5.2 Mekanism 发电机制作与交付
+
+在 `feat/sim-v5.2-mekanism` 接入 NeoForge 1.21.1 的 Mekanism 和 MekanismGenerators 10.7.20.86。SIM-Bridge 握手返回模组通道，窗口导出灌注机槽位角色。配方插件提供中文名称、工作台网格和灌注原料。已审阅 [独立技能契约](docs/mekanism-skills.schema.json) 及其挂载条件，原版动作、查询和决策 Schema 保持不变。新增的模组配方提示和动态技能独立于基础提示词哈希。技能参数与取消边界见 [动作目录](docs/actions.md)。
+
+### 实机证据
+
+- **独立平坦世界，真实 TokensAnywhere `deepseek-flash`**。在 `127.0.0.1:25566` 和 `ws://127.0.0.1:4320`，测试账号 `SIMV52Bot` 收到铁、铜、金、锇锭各 8，红石粉 48、圆石 20、橡木原木 6。起始 32 格内未观测到工作台或冶金灌注机。玩家只要求制作一台风力发电机并交付。
+- **第三轮通过，耗时 116.937 秒**。伙伴制作并放置工作台，制作 2 个熔炉并合成、放置冶金灌注机。灌注合金共 5 个（3 + 1 + 1），基础控制电路 1 个，工作台产出能量板 2 个及风力发电机 1 台。中途 3 次缺料被拦截，模型根据反馈补料。丢出回执只证明伙伴减少 1 台，另由 `SIMV52Player` 客户端确认背包从 0 增至 1。丢出后出现一次 `NAV_NO_PROGRESS`，目标最终为 `completed`。见 [报告](logs/v52-mekanism-live/2026-12-30T08-44-15-080Z/report.json) 和 [诊断记录](logs/v52-mekanism-live/2026-12-30T08-44-15-080Z/diagnostics.jsonl)。
+- [第一轮](logs/v52-mekanism-live/2026-12-30T08-37-51-401Z/report.json) 在补充合金后被重复策略保护误拦。现将模组配方的匹配输入数量纳入策略判断，拾取无关物品仍不能解除限制。[第二轮](logs/v52-mekanism-live/2026-12-30T08-40-52-651Z/report.json) 在灌注 3 个合金后遇到两次 45 秒模型超时。第三轮探针把单次模型等待上限调至 90 秒，整轮上限 480 秒。不同版本和超时配置的样本不能推算成功率。
+- **主服历史核对**。本机 `logs/diagnostics.jsonl` 的 #393507、#393532 记录热力发电机制作与丢出，#394322、#394348 记录风力发电机制作与丢出。16:29 的 `Doctor_Pepper` 玩家存档相对上次保存多出风力发电机 1 台，已有热力发电机 1 台。这轮主服复用了已有灌注机，新制机器留在伙伴背包。发电机放置、实际发电与负载供电均未验收。
+
+### 运行与复测
+
+- 离线检查通过 `pnpm build`、`pnpm schema`、`pnpm test`（[754/754](logs/v52-verified-test.log)，0 跳过）和 `git diff --check`。一次并行运行中旧的周边扫描耗时断言超标（42.3 ms，要求小于 30 ms），单独运行及最终全套复测均通过，未放宽阈值。新测试覆盖三批供电与催化剂分配、占用槽位保护、指定坐标、取消期间独占控制和补料后重新提交。
+- 主服 `SIMCompanion` 已重启并出生，控制者沿用本地配置 `Doctor_Pepper`，主模型与主动搭话使用 `tokensanywhere/deepseek-flash`。诊断端口 4318 返回 HTTP 200，同进程连接 Minecraft 25565 和 SIM-Bridge 4319。独立探针服已保存并停止。
+- [独立实机脚本](scripts/probe-v52-mekanism-live.mjs) 只用于空的专用平坦测试服。设置游戏端口 25566、RCON 端口 25576、桥接端口 4320、桥接玩家 `SIMV52Bot`，安装上述模组和新版 SIM-Bridge。设置 `RCON_PASSWORD`、`LLM_PROVIDER=tokensanywhere`、`LLM_TIMEOUT_MS=90000` 后执行 `pnpm build` 和 `node scripts/probe-v52-mekanism-live.mjs`。探针会重置原点附近 17×17 区域和两个测试账号的物品栏，并调用真实模型。
+
 ## 2026-12-30 · SIM V5.1 执行可靠性加固（离线单测 741/741 全绿 + 主服实机 R1/R2/R3 全部通过）
 
 在分支 `feat/sim-v5-living-companion` 按 [docs/v5.1-reliability-rfc.md](docs/v5.1-reliability-rfc.md) 完成 V5.1 五项核心执行可靠性加固与两项实机体验打磨，离线单测与正式主服实机回归均通过：

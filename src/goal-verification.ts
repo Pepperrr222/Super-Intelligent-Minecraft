@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { conditionSchema } from './schema.js';
 import type { ActionPort, QueryOutcome } from './task.js';
 import type { GoalReceipts } from './goal-receipts.js';
+import { POWER_BLUEPRINT, LOGISTICS_BLUEPRINT } from './planning/power-line.js';
 
 const coordinate = z.number().finite();
 const position = z.object({ x: coordinate, y: coordinate, z: coordinate }).strict();
@@ -154,14 +155,17 @@ export function verifyGoalCheck(check: GoalCheck, actions: Pick<ActionPort,'quer
         return expectedTokens.every(tok => actualNorm.includes(tok));
       };
       const matching = (receipts.builds ?? []).filter(r =>
-        matchesBpId(r.blueprintId)
+        (expectedNorm === POWER_BLUEPRINT ? Boolean(r.charge) && r.blueprintId === POWER_BLUEPRINT
+          : expectedNorm === LOGISTICS_BLUEPRINT ? Boolean(r.transport) && r.blueprintId === LOGISTICS_BLUEPRINT
+          : !r.charge && !r.transport && matchesBpId(r.blueprintId))
         && (!check.origin || (r.origin.x === check.origin.x && r.origin.y === check.origin.y && r.origin.z === check.origin.z))
         && (check.rotation === undefined || r.rotation === check.rotation),
       );
       const latest = matching.at(-1);
       return {
         value: Boolean(latest && latest.completed === true && latest.doneBlocks >= latest.totalBlocks),
-        observed: latest ? { blueprintId: latest.blueprintId, doneBlocks: latest.doneBlocks, totalBlocks: latest.totalBlocks, completed: latest.completed, rotation: latest.rotation } : null,
+        observed: latest ? { blueprintId: latest.blueprintId, doneBlocks: latest.doneBlocks, totalBlocks: latest.totalBlocks, completed: latest.completed, rotation: latest.rotation,
+          ...(latest.charge ? { charge: latest.charge } : {}), ...(latest.transport ? { transport: latest.transport } : {}) } : null,
       };
     }
     if (check.kind === 'inventory_at_most' ||

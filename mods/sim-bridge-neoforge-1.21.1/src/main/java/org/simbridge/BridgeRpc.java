@@ -126,6 +126,17 @@ final class BridgeRpc {
         require(string(v) && RESOURCE.matcher(v.getAsString()).matches());
     }
 
+    private static void blockPosition(JsonElement v) {
+        require(v instanceof JsonObject);
+        JsonObject pos = v.getAsJsonObject();
+        fields(pos, "x", "y", "z");
+        for (String key : Set.of("x", "y", "z")) {
+            JsonElement coordinate = pos.get(key);
+            require(integer(coordinate)
+                    && coordinate.getAsLong() >= Integer.MIN_VALUE && coordinate.getAsLong() <= Integer.MAX_VALUE);
+        }
+    }
+
     private static void validate(String method, JsonObject o) {
         switch (method) {
             case "bridge.handshake" -> {
@@ -160,6 +171,11 @@ final class BridgeRpc {
                 require(o.has("heldItem"));
                 if (!o.get("heldItem").isJsonNull()) resource(o.get("heldItem"));
                 flag(o, "sneaking");
+            }
+            case "machine.inspect" -> {
+                fields(o, "position", "dimension");
+                blockPosition(o.get("position"));
+                if (o.has("dimension")) resource(o.get("dimension"));
             }
             default -> throw new Failure(-32601, "Method not found");
         }

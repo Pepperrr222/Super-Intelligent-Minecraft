@@ -32,13 +32,14 @@ export class OpenAiCompatibleClient implements LlmClient {
   }
 
   async complete(request: LlmRequest): Promise<string> {
-    const maxAttempts = 2;
+    const flash = this.options.model === 'deepseek-flash';
+    const maxAttempts = flash ? 3 : 2;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (request.signal?.aborted) throw new Error('LLM_CANCELLED');
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), this.timeoutMs);
       const abort = () => controller.abort(request.signal?.reason);
-      if (request.signal?.aborted) abort();
-      else request.signal?.addEventListener('abort', abort, { once: true });
+      request.signal?.addEventListener('abort', abort, { once: true });
       try {
         const response = await this.fetcher(
           `${this.options.baseUrl.replace(/\/+$/u, '')}/chat/completions`,
@@ -56,6 +57,7 @@ export class OpenAiCompatibleClient implements LlmClient {
               ],
               temperature: request.temperature ?? 0.2,
               max_tokens: request.maxTokens ?? 800,
+              ...(flash ? { thinking: { type: 'disabled' } } : {}),
               stream: false,
             }),
             signal: controller.signal,
@@ -73,7 +75,13 @@ export class OpenAiCompatibleClient implements LlmClient {
           choices?: Array<{ message?: { content?: unknown } }>;
         };
         const content = data.choices?.[0]?.message?.content;
-        if (typeof content !== 'string' || !content.trim()) throw new Error('LLM_EMPTY_RESPONSE');
+        if (typeof content !== 'string' || !content.trim()) {
+          if (flash && attempt < maxAttempts && !request.signal?.aborted) {
+            await new Promise(resolve => setTimeout(resolve, 400));
+            continue;
+          }
+          throw new Error('LLM_EMPTY_RESPONSE');
+        }
         return content;
       } catch (error) {
         const isAbort = request.signal?.aborted || controller.signal.aborted
@@ -93,7 +101,7 @@ export class OpenAiCompatibleClient implements LlmClient {
   }
 }
 
-export type LlmProvider = 'deepseek' | 'siliconflow' | 'intern';
+export type LlmProvider = 'deepseek' | 'siliconflow' | 'intern' | 'tokensanywhere';
 export type LlmProviderName = LlmProvider | 'simple' | 'proactive' | 'custom';
 
 type ProviderDefaults = {
@@ -130,6 +138,14 @@ const PROVIDERS: Record<LlmProvider, ProviderDefaults> = {
     baseEnvKeys: ['INTERN_BASE_URL'],
     modelEnvKeys: ['INTERN_MODEL'],
   },
+  tokensanywhere: {
+    baseUrl: 'https://tokens-anywhere.com/v1',
+    model: 'deepseek-flash',
+    secret: 'tokensanywhere.key',
+    envKeys: ['TOKENSANYWHERE_API_KEY', 'TOKENS_ANYWHERE_API_KEY'],
+    baseEnvKeys: ['TOKENSANYWHERE_BASE_URL', 'TOKENS_ANYWHERE_BASE_URL'],
+    modelEnvKeys: ['TOKENSANYWHERE_MODEL', 'TOKENS_ANYWHERE_MODEL'],
+  },
 };
 
 export type LlmSetup = {
@@ -160,7 +176,7 @@ function readSecret(provider: LlmProvider, includeShared = true): string | undef
 }
 
 function isBuiltInProvider(value: string | undefined): value is LlmProvider {
-  return value === 'deepseek' || value === 'siliconflow' || value === 'intern';
+  return value === 'deepseek' || value === 'siliconflow' || value === 'intern' || value === 'tokensanywhere';
 }
 
 function isCustomProviderName(value: string | undefined): boolean {
@@ -229,7 +245,7 @@ function toSetup(provider: LlmProviderName, config: { apiKey: string; baseUrl: s
 
 /**
  * Load an OpenAI-compatible provider from environment or .secrets/.
- * Provider order: LLM_PROVIDER, then deepseek, then siliconflow, then intern.
+ * Provider order: LLM_PROVIDER, then deepseek, siliconflow, intern, tokensanywhere.
  * Supports SiliconFlow model ids (Kimi K2, GLM, DeepSeek, Qwen, ...) via LLM_MODEL
  * and custom OpenAI-compatible endpoints via LLM_PROVIDER=custom/openai.
  * The key is read but never returned or printed.
@@ -243,7 +259,7 @@ export function loadLlmFromSecrets(modelVariable = 'LLM_MODEL'): LlmSetup | unde
   }
   const candidates: LlmProvider[] = requested
     ? (isBuiltInProvider(requested) ? [requested] : [])
-    : ['deepseek', 'siliconflow', 'intern'];
+    : ['deepseek', 'siliconflow', 'intern', 'tokensanywhere'];
 
   for (const provider of candidates) {
     const config = resolveProviderConfig(provider, { modelVariable });

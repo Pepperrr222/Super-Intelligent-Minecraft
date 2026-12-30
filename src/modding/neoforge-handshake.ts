@@ -8,9 +8,18 @@ export interface NeoForgeChannelEntry {
   optional: boolean;
 }
 
+export type NeoForgeNetworkChannels = {
+  configuration?: readonly NeoForgeChannelEntry[];
+  play?: readonly NeoForgeChannelEntry[];
+};
+
 export interface NeoForgeCompatOptions {
   /** Extra play-phase mod payload channels beyond NeoForge built-ins. */
   extraPlayChannels?: readonly NeoForgeChannelEntry[];
+  /** Extra configuration-phase mod payload channels beyond NeoForge built-ins. */
+  extraConfigChannels?: readonly NeoForgeChannelEntry[];
+  /** Server-provided channel lists fetched from the bridge handshake. */
+  networkChannels?: NeoForgeNetworkChannels;
 }
 
 const NEOFORGE_CONFIG_CHANNELS: readonly NeoForgeChannelEntry[] = [
@@ -40,6 +49,29 @@ export const FARMERS_DELIGHT_PLAY_CHANNELS: readonly NeoForgeChannelEntry[] = [
   { id: 'farmersdelight:flip_skillet', version: '1', flow: 0, optional: false },
   { id: 'farmersdelight:rich_soil_boost_particles', version: '1', flow: 1, optional: false },
 ];
+
+/** Deduplicate by channel id; later (server-provided) entries replace earlier defaults. */
+export function mergeNeoForgeChannels(
+  defaults: readonly NeoForgeChannelEntry[],
+  extra: readonly NeoForgeChannelEntry[] = [],
+  server: readonly NeoForgeChannelEntry[] = [],
+): NeoForgeChannelEntry[] {
+  const merged = new Map<string, NeoForgeChannelEntry>();
+  for (const entry of [...defaults, ...extra, ...server]) merged.set(entry.id, entry);
+  return [...merged.values()];
+}
+
+export function resolveNeoForgeChannels(options: NeoForgeCompatOptions = {}) {
+  const provided = options.networkChannels;
+  return {
+    configuration: mergeNeoForgeChannels(
+      NEOFORGE_CONFIG_CHANNELS, options.extraConfigChannels ?? [], provided?.configuration ?? []),
+    play: mergeNeoForgeChannels(
+      NEOFORGE_PLAY_CHANNELS,
+      provided ? options.extraPlayChannels ?? [] : options.extraPlayChannels ?? FARMERS_DELIGHT_PLAY_CHANNELS,
+      provided?.play ?? []),
+  };
+}
 
 function encodeVarInt(value: number): Buffer {
   const bytes: number[] = [];
@@ -97,10 +129,10 @@ export function attachNeoForgeProtocolCompat(bot: Bot, options: NeoForgeCompatOp
   const client = (bot as unknown as { _client?: RawClient })._client;
   if (!client || typeof client.on !== 'function' || typeof client.write !== 'function') return;
 
-  const extraPlay = options.extraPlayChannels ?? FARMERS_DELIGHT_PLAY_CHANNELS;
+  const channels = resolveNeoForgeChannels(options);
   const registerReply = encodeNeoForgeRegisterPayload({
-    4: NEOFORGE_CONFIG_CHANNELS,
-    1: [...NEOFORGE_PLAY_CHANNELS, ...extraPlay],
+    4: channels.configuration,
+    1: channels.play,
   });
 
   let sawNeoForge = false;

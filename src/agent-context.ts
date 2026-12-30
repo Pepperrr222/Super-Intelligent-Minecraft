@@ -1,6 +1,6 @@
 import { isWorkbenchUniversalRecipe } from './recipes.js';
 import { DEFAULT_MOD_PACKS, type RuntimeKnowledgeOptions } from './modding/runtime-knowledge.js';
-import { isTagSpec, isValidResourceOrTagSpec, shortResourceId } from './modding/resource-id.js';
+import { isTagSpec, isValidResourceOrTagSpec, resourceNamespace, shortResourceId } from './modding/resource-id.js';
 import { buildPersonaContext, type CompanionPersona } from './companion-persona.js';
 import { operationCatalog } from './basic-operations.js';
 import { publicEvidence, type AgentEvent, type AgentGoal, type AgentState } from './agent-contract.js';
@@ -204,7 +204,9 @@ export function buildDecisionContext(input: RuntimeKnowledgeOptions & {
     return {
       allProgrammaticChecksMet: true as const,
       criteria: checked.verification.map(v => ({ id: v.criterionId, met: true as const })),
-      note: '全部程序化验收条件已满足（含制作与丢出交付回执）；请直接调用 finish 完成任务并如实说明已丢到玩家身边请拾取，无需反复搜索掉落物或玩家。',
+      note: checked.receipts.builds?.some(b => b.charge || b.transport) && !checked.receipts.deliveries?.length
+        ? '工业蓝图已通过放置和试运验收。调用 finish，按实测结果报告。'
+        : '全部程序化验收条件已满足（含制作与丢出交付回执）；请直接调用 finish 完成任务并如实说明已丢到玩家身边请拾取，无需反复搜索掉落物或玩家。',
     };
   })();
   const affordances = analyzeSurvivalAffordances(latestObsData, containerMemory, goal?.objective, input.tagRegistry);
@@ -217,11 +219,22 @@ export function buildDecisionContext(input: RuntimeKnowledgeOptions & {
     registry, goal?.objective, failures?.recentFailures);
   const { inventoryBaseline: _baseline, taskDag, ...projectedGoal } = modelGoal ?? {};
   if (taskDag && 'milestones' in projectedGoal) delete projectedGoal.milestones;
-  const promptHints = input.loadedMods?.length
+  let promptHints = input.loadedMods?.length
     ? (input.modPackRegistry ?? DEFAULT_MOD_PACKS).hints(input.loadedMods) : '';
+  // The player-message turn defines the goal checks before full skill cards are available.
+  const power = skills?.get('mek_power_line');
+  const lineText = [state.recent.at(-1)?.text, goal?.objective].join(' ');
+  if (power && /供电|通电|布线|排线|线缆|接电|充电|充上电|power line/iu.test(lineText)) {
+    promptHints += '\nmek_power_line ' + power.description + ' 施工调用 {"id":"mek_power_line","params":{"mode":"build"}}，仅规划用 mode=plan。';
+  }
+  const logistics = skills?.get('mek_logistics_line');
+  if (logistics && /物流|物品管道|运输线|输送线|logistics/iu.test(lineText)) {
+    promptHints += '\nmek_logistics_line ' + logistics.description + ' 施工调用 {"id":"mek_logistics_line","params":{"mode":"build"}}，仅规划用 mode=plan。';
+  }
   const modRecipes: string[] = [];
   if (input.loadedMods?.length && input.recipeProvider && input.tagRegistry) {
     const tags = input.tagRegistry;
+    const provider = input.recipeProvider;
     const corpusParts: string[] = [];
     if (goal?.objective) corpusParts.push(goal.objective);
     for (const c of goal?.criteria ?? []) {
@@ -248,22 +261,27 @@ export function buildDecisionContext(input: RuntimeKnowledgeOptions & {
       }
     }
     // Mentioning nearby equipment must not displace the actual dish's recipe.
-    const stations = new Set(['farmersdelight:cooking_pot', 'farmersdelight:cutting_board', 'farmersdelight:stove']);
+    const stations = new Set(['farmersdelight:cooking_pot', 'farmersdelight:cutting_board',
+      'farmersdelight:stove', 'mekanism:metallurgic_infuser']);
     const ordered = [...matchedIds].sort((a, b) => Number(stations.has(a)) - Number(stations.has(b)));
-    for (const itemId of ordered) {
-      if (modRecipes.length >= 2) break;
-      if (modRecipes.length && stations.has(itemId) && !lastPlayer?.text.includes(itemId)) continue;
-      const recipes = input.recipeProvider.lookupNonNative(itemId);
-      const r = recipes[0];
-      if (!r) continue;
+    const emitted = new Set<string>();
+    const isMekItem = (id: string) => ['mekanism', 'mekanismgenerators'].includes(resourceNamespace(id));
+    const isTrivialUnpack = (id: string, recipeId?: string) =>
+      id.includes(':ingot_') || Boolean(recipeId && /from_block|from_nugget|unpack/i.test(recipeId));
+    const pushRecipe = (itemId: string, r: NonNullable<ReturnType<typeof provider.lookupNonNative>[number]>) => {
+      if (emitted.has(itemId) || modRecipes.length >= 8) return;
+      emitted.add(itemId);
       const label = tags.getDisplayName('item', itemId);
       const station = isTagSpec(r.station.blockSpec) ? r.station.blockSpec : shortResourceId(r.station.blockSpec);
       const isWorkbench = isWorkbenchUniversalRecipe(r, itemId);
       const invocation = (id: string, params: Record<string, string>) => JSON.stringify({ id, params: { ...params, count: 1 } });
+      const isInfusing = r.recipeType === 'mekanism:metallurgic_infusing';
       const stationLabel = r.recipeType === 'farmersdelight:cooking'
         ? `厨锅(${station})，invocation=${invocation('fd_cook_pot', { output: itemId })}`
         : r.recipeType === 'farmersdelight:cutting' && r.ingredients[0]
           ? `切菜板(${station})，invocation=${invocation('fd_cut_board', { input: r.ingredients[0].spec })}`
+        : isInfusing
+          ? `冶金灌注机(${r.station.blockSpec})，invocation=${invocation('mek_metallurgic_infuse', { output: itemId })}`
           : !isWorkbench ? station
             : `${r.station.kind === 'inventory' ? '背包合成' : '工作台'}(${station})，invocation=${invocation('craft_item', { item: itemId })}`;
       const ings = r.ingredients.map(i => {
@@ -271,11 +289,40 @@ export function buildDecisionContext(input: RuntimeKnowledgeOptions & {
           ? (() => { const m = tags.expandSpec('item', i.spec); return m.length === 1 ? m[0]! : i.spec; })()
           : shortResourceId(i.spec);
         const ingName = !isTagSpec(spec) ? tags.getDisplayName('item', spec) : undefined;
-        return `${ingName ? `${ingName}(${spec})` : spec}×${i.count}${i.role ? `(${i.role === 'catalyst' ? '容器' : i.role})` : ''}`;
+        const role = i.role === 'catalyst' ? (isInfusing ? '催化剂' : '容器') : i.role;
+        return `${ingName ? `${ingName}(${spec})` : spec}×${i.count}${role ? `(${role})` : ''}`;
       }).join('、');
       const heat = r.station.requiresHeatSource ? `；下方需热源(${r.station.requiresHeatSource})` : '';
       const tool = r.station.toolSpec ? `；需工具(${r.station.toolSpec})` : '';
       modRecipes.push(`【${r.source === 'mod_bridge_recipe_manager' ? '服务端配方' : '模组配方'}】${label ? `${label}(${itemId})` : itemId}：工作站=${stationLabel}${heat}${tool}；原料=${ings}`);
+      if (!isMekItem(itemId)) return;
+      if (isInfusing && !isTagSpec(r.station.blockSpec) && isMekItem(r.station.blockSpec) && !emitted.has(r.station.blockSpec)) {
+        const stationRecipe = provider.lookupNonNative(r.station.blockSpec)
+          .find(x => isWorkbenchUniversalRecipe(x, r.station.blockSpec));
+        if (stationRecipe) pushRecipe(r.station.blockSpec, stationRecipe);
+      }
+      for (const ing of r.ingredients) {
+        if (ing.kind && ing.kind !== 'item') continue;
+        const targets = (isTagSpec(ing.spec) ? tags.expandSpec('item', ing.spec) : [ing.spec])
+          .filter(isMekItem);
+        for (const target of targets) {
+          if (emitted.has(target) || modRecipes.length >= 8) continue;
+          const sub = provider.lookupNonNative(target)
+            .find(x => (isWorkbenchUniversalRecipe(x, target) || x.recipeType === 'mekanism:metallurgic_infusing')
+              && !isTrivialUnpack(target, x.recipeId));
+          if (sub) pushRecipe(target, sub);
+        }
+      }
+    };
+    let roots = 0;
+    for (const itemId of ordered) {
+      if (roots >= 2) break;
+      if (roots && stations.has(itemId) && !lastPlayer?.text.includes(itemId)) continue;
+      const recipes = provider.lookupNonNative(itemId);
+      const r = recipes[0];
+      if (!r) continue;
+      roots++;
+      pushRecipe(itemId, r);
     }
   }
   return {

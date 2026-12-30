@@ -1,4 +1,7 @@
 import type { DiagnosticBus } from './diagnostics.js';
+import { ModBridgeClient } from './modding/bridge-protocol.js';
+import { WebSocketModBridgeTransport } from './modding/ws-bridge-transport.js';
+import type { NeoForgeNetworkChannels } from './modding/neoforge-handshake.js';
 
 export interface ManagedBot {
   on(event: 'spawn', listener: () => void): unknown;
@@ -53,7 +56,7 @@ export type CompanionSupervisor = {
 
 export type CompanionRunnerOptions<TBot extends ManagedBot, TRuntime extends ManagedRuntime> = ReconnectPolicy & {
   target: CompanionTarget;
-  createBot: () => TBot;
+  createBot: () => TBot | Promise<TBot>;
   createRuntime: (bot: TBot) => TRuntime;
   diagnostics?: DiagnosticBus;
   onSpawn?: (context: { bot: TBot; runtime: TRuntime; attempt: number }) => void;
@@ -120,6 +123,23 @@ export function backoffDelayMs(retryIndex: number, policy: Required<ReconnectPol
   return Math.min(policy.maxDelayMs, Math.round(policy.initialDelayMs * Math.pow(policy.backoffFactor, exponent)));
 }
 
+/** Lightweight pre-connect handshake for NeoForge modded channel lists. Never throws. */
+export async function fetchModBridgeNetworkChannels(
+  url: string,
+  timeoutMs = 3000,
+): Promise<NeoForgeNetworkChannels | undefined> {
+  let client: ModBridgeClient | undefined;
+  try {
+    client = new ModBridgeClient(new WebSocketModBridgeTransport(url), timeoutMs);
+    const handshake = await client.handshake(AbortSignal.timeout(timeoutMs));
+    return handshake.networkChannels;
+  } catch {
+    return undefined;
+  } finally {
+    try { client?.close(); } catch { /* best-effort close */ }
+  }
+}
+
 function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted || ms <= 0) return Promise.resolve();
   return new Promise(resolve => {
@@ -175,9 +195,14 @@ export function startCompanionSupervisor<TBot extends ManagedBot, TRuntime exten
 
     let bot: TBot;
     try {
-      bot = options.createBot();
+      const created = options.createBot();
+      bot = created && typeof (created as Promise<TBot>).then === 'function' ? await created : created as TBot;
     } catch (error) {
       return { kind: 'error', spawned: false, spawnedDurationMs: 0, error };
+    }
+    if (stopped) {
+      try { bot.quit?.('stopped'); } catch { /* already closed */ }
+      return { kind: 'stopped', spawned: false, spawnedDurationMs: 0 };
     }
 
     let runtime: TRuntime | undefined;

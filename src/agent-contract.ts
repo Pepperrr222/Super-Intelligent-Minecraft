@@ -5,6 +5,7 @@ import { resourceMemorySchema } from './resource-memory.js';
 import { stagePlanSchema,stageStateSchema } from './stage-plan.js';
 import { goalCheckSchema } from './goal-verification.js';
 import { farmersSkillSchema } from './modding/skills/farmers-delight-params.js';
+import { mekanismSkillSchema } from './modding/skills/mekanism-params.js';
 import { companionSkillSchema, sessionSkillSchema } from './companion-skills.js';
 import { companionMemoryOpSchema, companionMemorySchema } from './companion-memory.js';
 import {
@@ -110,14 +111,20 @@ export const agentDecisionSchema = z.discriminatedUnion('kind', [
   z.object({kind:z.literal('finish'),assessment:assessmentSchema}).strict().safeExtend(cognitiveFields),
   skillStep.safeExtend({ ...cognitiveFields, speech }),
 ]);
-// The reviewed vanilla contract is unchanged. Only bridge-enabled sessions parse this extension.
+// The reviewed vanilla contract is unchanged. Only bridge-enabled sessions parse these extensions.
 const farmersStep = skillStep.extend({ invocation: farmersSkillSchema });
 export const farmersDecisionSchema = z.union([
   agentDecisionSchema,
   farmersStep.safeExtend({ ...cognitiveFields, speech }),
   routeSchema.options[0].extend({ firstStep: farmersStep.extend(shortPurpose) }).safeExtend(cognitiveFields),
 ]);
-type SessionDecision = z.infer<typeof farmersDecisionSchema>;
+const mekanismStep = skillStep.extend({ invocation: mekanismSkillSchema });
+export const mekanismDecisionSchema = z.union([
+  agentDecisionSchema,
+  mekanismStep.safeExtend({ ...cognitiveFields, speech }),
+  routeSchema.options[0].extend({ firstStep: mekanismStep.extend(shortPurpose) }).safeExtend(cognitiveFields),
+]);
+type SessionDecision = z.infer<typeof farmersDecisionSchema> | z.infer<typeof mekanismDecisionSchema>;
 export type AgentDecision = Exclude<SessionDecision, { kind: 'skill' }>
   | (Omit<Extract<SessionDecision, { kind: 'skill' }>, 'invocation'> & { invocation: z.infer<typeof sessionSkillSchema> });
 

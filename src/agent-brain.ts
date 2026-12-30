@@ -3,7 +3,7 @@ import { boundedComplete, parseJsonObject, type LlmClient, type LlmRequest } fro
 import { buildCompactSchemaGuide, packCognitiveContext, type ContextTrigger } from './cognitive/context-projector.js';
 import { SYSTEM_TEMPLATE, SOCIAL_SYSTEM_MAX_BYTES, SOCIAL_USER_MAX_BYTES } from './cognitive/social-stream.js';
 import { inputJsonSchema, basicOperationSchema } from './schema.js';
-import { agentDecisionSchema, farmersDecisionSchema, type AgentDecision } from './agent-contract.js';
+import { agentDecisionSchema, farmersDecisionSchema, mekanismDecisionSchema, type AgentDecision } from './agent-contract.js';
 import { AGENT_PROMPT_VERSION, AGENT_DECISION_PROMPT } from './agent-prompts.js';
 import { QUERY_CONTRACTS } from './tool-contracts.js';
 
@@ -190,7 +190,13 @@ export class AgentBrain {
     const id = step?.invocation?.id;
     const isFarmerSkill = (id === 'fd_cook_pot' || id === 'fd_cut_board')
       && this.options.skills?.get('fd_cook_pot') && this.options.skills.get('fd_cut_board');
-    const schema = isFarmerSkill ? farmersDecisionSchema.options[nested ? 2 : 1] : roles[role].schema;
+    const isMekanismSkill = (id === 'mek_metallurgic_infuse' || id === 'mek_inspect_machine' || id === 'mek_power_line' || id === 'mek_logistics_line')
+      && this.options.skills?.get(id);
+    const schema = isFarmerSkill
+      ? farmersDecisionSchema.options[nested ? 2 : 1]
+      : isMekanismSkill
+        ? mekanismDecisionSchema.options[nested ? 2 : 1]
+        : roles[role].schema;
     let parsed = schema.safeParse(candidate);
     if (!parsed.success && correction && candidate && typeof candidate === 'object' && !Array.isArray(candidate)
       && (candidate as Record<string, unknown>).kind === 'goal'

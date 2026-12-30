@@ -1,4 +1,6 @@
 import type { ActionResult } from './schema.js';
+import { machineStateSchema } from './modding/bridge-protocol.js';
+import { CABLE, INFUSER, POWER_BLUEPRINT, WIND, LOGISTICS_BLUEPRINT, PIPE } from './planning/power-line.js';
 
 export type FollowReceipt = { player: string; targetRef: string; durationMs: number; elapsedMs: number };
 export type DepositReceipt = {
@@ -18,6 +20,8 @@ export type BlueprintReceipt = {
   doneBlocks: number;
   totalBlocks: number;
   completed: boolean;
+  charge?: { gained: number; unit: 'J' | 'FE'; receiver: Point; dimension: string };
+  transport?: { item: string; arrived: number; destination: Point; dimension: string };
 };
 /** Derived from successful program receipts; never accepted from model prose. */
 export type GoalReceipts = {
@@ -95,7 +99,8 @@ function smeltFromEffect(effect: EffectLike): SmeltReceipt | undefined {
 
 function craftFromEffect(effect: EffectLike): CraftReceipt | undefined {
   const op = operation(effect);
-  if (effect.status !== 'succeeded' || (op !== 'craft_output' && op !== 'craft' && op !== 'fd_cook_pot' && op !== 'fd_cut_board')) return undefined;
+  if (effect.status !== 'succeeded' || (op !== 'craft_output' && op !== 'craft' && op !== 'fd_cook_pot'
+    && op !== 'fd_cut_board' && op !== 'mek_metallurgic_infuse')) return undefined;
   const data = record(effect.data);
   if (!data || data.evidence !== 'inventory_delta' || !name(data.item) || !positiveCount(data.gained)) return undefined;
   return { item: data.item, count: data.gained };
@@ -117,9 +122,88 @@ function deliveryFromStep(step: StepLike | undefined): DeliveryReceipt | undefin
   return { player: delivery.player, item: delivery.item, count: delivery.count, recipientConfirmed: false };
 }
 
+const equal = (a: Point, b: Point) => a.x === b.x && a.y === b.y && a.z === b.z;
+function placed(step: StepLike, pos: Point, block: string) {
+  return step.partialEffects?.some(e => {
+    const d = record(e.data);
+    return e.status === 'succeeded' && operation(e) === 'place' && d?.block === block &&
+      d.item === block && d.evidence === 'client_block_changed' && point(d.position) && equal(d.position, pos);
+  });
+}
+function connected(path: Point[]) {
+  return path.every((pos, i) => {
+    const prev = path[i - 1];
+    return (!prev || (prev.y === pos.y && Math.abs(prev.x - pos.x) + Math.abs(prev.z - pos.z) === 1))
+      && !path.slice(0, i).some(other => equal(other, pos));
+  });
+}
+
+function logisticsFromStep(step: StepLike, output: Record<string, any>): BlueprintReceipt | undefined {
+  if (step.status !== 'ok' || output.built !== true || output.evidence !== 'barrel_transfer' ||
+      output.item !== 'cobblestone' || output.arrived !== 1 || output.remaining !== 0) return;
+  const { source, hopper, pipes, destination } = output.plan ?? {};
+  if (!point(source) || !point(hopper) || !point(destination) || !Array.isArray(pipes) || !pipes.length ||
+      pipes.length > 9 || !pipes.every(point) || !connected([...pipes, destination]) ||
+      !equal({ ...source, y: source.y - 1 }, hopper) || !equal({ ...hopper, y: hopper.y - 1 }, pipes[0]) ||
+      !placed(step, source, 'barrel') || !placed(step, destination, 'barrel') || !placed(step, hopper, 'hopper')
+      || !pipes.every(p => placed(step, p, PIPE))) return;
+  const effects = step.partialEffects ?? [];
+  const transfers = effects.filter(e => operation(e) === 'container_transfer');
+  if (transfers.length !== 1) return;
+  const deposit = depositFromEffect(transfers[0]);
+  if (!deposit || !equal(deposit.position, source) || deposit.item !== output.item || deposit.count !== 1) return;
+  const i = effects.indexOf(transfers[0]);
+  const observed = (after: boolean, position: Point, count: number) => effects.some((e, j) => {
+    if ((j > i) !== after || e.status !== 'succeeded' || operation(e) !== 'container_inspect') return false;
+    const d = record(e.data);
+    if (d?.evidence !== 'client_window' || !point(d.position) || !equal(d.position, position)
+        || !Array.isArray(d.items) || d.items.length !== 27) return false;
+    const items = d.items.filter(slot => slot?.item);
+    return items.length === count && (!count || (items[0].item.name === output.item && items[0].item.count === 1));
+  });
+  if (!observed(false, source, 0) || !observed(false, destination, 0) ||
+      !observed(true, source, 0) || !observed(true, destination, 1)) return;
+  return { blueprintId: LOGISTICS_BLUEPRINT, origin: source, rotation: 0, totalBlocks: pipes.length + 3,
+    doneBlocks: pipes.length + 3, completed: true,
+    transport: { item: output.item, arrived: 1, destination, dimension: deposit.dimension } };
+}
+
+// A procedural blueprint has no static file. Require every placement and the server's
+// open-circuit and loaded measurements before issuing a completion receipt.
+function powerFromStep(step: StepLike, output: Record<string, any>): BlueprintReceipt | undefined {
+  if (step.status !== 'ok' || output.built !== true || output.evidence !== 'receiver_energy_delta') return;
+  const { generator, cables, infuser, facing } = output.plan ?? {};
+  if (!point(generator) || !point(infuser) || !Array.isArray(cables) || !cables.length ||
+      cables.length > 8 || !cables.every(point)) return;
+  const path = [generator, ...cables, infuser];
+  if (!connected(path)) return;
+  for (const [i, pos] of path.entries()) {
+    const block = i === 0 ? WIND : i === path.length - 1 ? INFUSER : CABLE;
+    if (!placed(step, pos, block)) return;
+  }
+  const [source, isolated, before, after] = [output.source, output.isolated, output.before, output.after]
+    .map(s => machineStateSchema.safeParse(s).data);
+  const direction = cables[0].x > generator.x ? 'east' : cables[0].x < generator.x ? 'west'
+    : cables[0].z > generator.z ? 'south' : 'north';
+  if (!source || source.block !== WIND || !equal(source.position, generator) || source.facing !== direction ||
+      facing !== direction || !isolated?.energy || !before?.energy || !after?.energy ||
+      isolated.gameTime >= before.gameTime || before.gameTime >= after.gameTime ||
+      isolated.energy.stored !== before.energy.stored || after.energy.stored <= before.energy.stored ||
+      after.energy.stored - before.energy.stored !== output.gained || after.energy.unit !== output.unit) return;
+  for (const read of [isolated, before, after]) {
+    if (read.block !== INFUSER || !equal(read.position, infuser) || read.dimension !== source.dimension ||
+        read.energy?.unit !== after.energy.unit || read.energy.capacity !== after.energy.capacity) return;
+  }
+  return { blueprintId: POWER_BLUEPRINT, origin: generator, rotation: ['north','east','south','west'].indexOf(direction) * 90,
+    totalBlocks: path.length, doneBlocks: path.length, completed: true,
+    charge: { receiver: infuser, gained: output.gained, unit: after.energy.unit, dimension: source.dimension } };
+}
+
 function buildFromStep(step: StepLike | undefined): BlueprintReceipt | undefined {
   if (!step || !['ok', 'partial'].includes(step.status ?? '')) return undefined;
   const data = record(step.data);
+  if (data?.skillId === POWER_BLUEPRINT) return powerFromStep(step, record(data.output) ?? {});
+  if (data?.skillId === LOGISTICS_BLUEPRINT) return logisticsFromStep(step, record(data.output) ?? {});
   if (data?.skillId !== 'build_blueprint') return undefined;
   const output = record(data.output) ?? data;
   const progress = record(output.progress);

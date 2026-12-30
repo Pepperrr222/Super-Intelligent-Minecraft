@@ -51,6 +51,19 @@ public final class ProtocolChecks {
         expect("world.interact_face", face + ",\"heldItem\":\"farmersdelight:iron_knife\",\"sneaking\":true}", 0);
         expect("world.interact_face", face + "}", -32602);
         expect("world.interact_face", face + ",\"heldItem\":\"#c:tools\"}", -32602);
+        String machine = "{\"position\":{\"x\":0,\"y\":70,\"z\":-5}";
+        expect("machine.inspect", machine + "}", 0);
+        expect("machine.inspect", machine + ",\"dimension\":\"minecraft:overworld\"}", 0);
+        expect("machine.inspect", machine + ",\"extra\":1}", -32602);
+        expect("machine.inspect", machine + ",\"dimension\":1}", -32602);
+        expect("machine.inspect", machine + ",\"dimension\":null}", -32602);
+        expect("machine.inspect", "{\"position\":{\"x\":0,\"y\":70,\"z\":0,\"extra\":1}}", -32602);
+        expect("machine.inspect", "{\"position\":{\"x\":0,\"y\":70}}", -32602);
+        expect("machine.inspect", "{\"position\":{\"x\":0.5,\"y\":70,\"z\":0}}", -32602);
+        expect("machine.inspect", "{\"position\":{\"x\":2147483648,\"y\":70,\"z\":0}}", -32602);
+        expect("machine.inspect", "{\"position\":[]}", -32602);
+        expect("machine.inspect", "{}", -32602);
+        energyProbe();
         expect("bridge.handshake", "{\"protocolVersion\":2}", -32602);
         expect("bridge.handshake", "{\"protocolVersion\":\"1\"}", -32602);
         expect("registry.snapshot", "{\"extra\":1}", -32602);
@@ -237,6 +250,29 @@ public final class ProtocolChecks {
             check(Arrays.equals(read(s, 10), new byte[]{42}));
         }
         System.out.println("4 MiB input boundary and " + reply.length + "-byte snapshot passed");
+    }
+
+    public static final class FakeEnergyContainer {
+        public long getEnergy() { return 1234L; }
+        public long getMaxEnergy() { return 5000L; }
+    }
+
+    public static final class FakeEnergyMachine {
+        private final FakeEnergyContainer container = new FakeEnergyContainer();
+        public FakeEnergyContainer getEnergyContainer() { return container; }
+    }
+
+    public static final class FakeInvalidMachine {
+        public Object getEnergyContainer() { return new Object(); }
+    }
+
+    public static final class FakeNoEnergyMachine { }
+
+    private static void energyProbe() {
+        check(new EnergyProbe.Reading(1234L, 5000L).equals(EnergyProbe.reflect(new FakeEnergyMachine())));
+        check(EnergyProbe.reflect(new FakeInvalidMachine()) == null);
+        check(EnergyProbe.reflect(new FakeNoEnergyMachine()) == null);
+        check(EnergyProbe.reflect(null) == null);
     }
 
     private static void verifyRebind(int port) throws IOException, InterruptedException {

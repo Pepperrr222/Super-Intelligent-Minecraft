@@ -1,5 +1,24 @@
 # 底层动作目录
 
+### 2026-12-30 · Mekanism 会话技能
+
+在 Minecraft 1.21.1 上，连接 SIM-Bridge 且服务端加载 `mekanism` 后，伙伴可使用 [mek_metallurgic_infuse](mekanism-skills.schema.json)。这是动态技能，底层动作与查询 Schema 保持不变。工作台制作冶金灌注机、能量板和发电机仍使用 `craft_item`。发电机配方还需要 `mekanismgenerators`。
+
+```json
+{"id":"mek_metallurgic_infuse","params":{"output":"mekanism:alloy_infused","count":3}}
+```
+
+| 参数 | 约束和含义 |
+| --- | --- |
+| `output` | 必填，匹配冶金灌注配方的产物 ID 或标签 |
+| `count` | 1–64，默认 1，按整批制作，受动作截止时间约束 |
+| `infuserPosition` | 可选，整数坐标 `{x,y,z}`。指定后只使用该处已观测到的冶金灌注机 |
+| `searchRadius` | 2–32，默认 16。未指定坐标时查找附近机器，找不到时可放置背包中的机器 |
+
+技能先检查主料和催化剂，再使用同一 Bot 的执行器导航、装备、放置及操作窗口。默认配置下按每批一份红石粉预留供电，催化剂另计。原料槽、催化剂槽或成品槽已有物品时停止。供电不足或机器停滞可能导致部分物品留在机器内。取消时等待已发出的桥接写操作结算，再清理光标和关窗。
+
+技能对照机器输出槽及玩家栏增量，按 `inventory_delta` 记录产物。丢出成品只证明伙伴库存减少，玩家拾取需另查收件人背包。制作发电机不验证发电功率。
+
 2026-12-24：在本机原版 Minecraft 1.21.1 离线服完成更新后的全量五阶段实机探针，**287/287 通过、0 失败、0 跳过、0 协议告警**（聚焦 8、原生动作/查询 130、模型操作 93、V2 技能/调度 41、Agent/反射 15），覆盖全部 **48 个动作 Schema 条目（含 `engage_entity` 与 `operate` 网关）**、**47 种模型操作**、**16 种只读查询（含 `scan_surroundings` / `inspect_local_grid`）**，汇总证据见 `logs/all-live/all-current/all-live.{csv,jsonl}`。同期修复：`place` 自定义朝向等待 100ms 刷新服务端转向包、双层半砖合块验收 `reference` 状态变化、`equip` 对已装备目标槽位幂等返回、`targets.ts` 排除掉落物/经验球误占格。三种酿造动作在 1.21.1 仍只验证 `VERSION_MISMATCH` 拒绝，1.21.6 酿造与新输入包下乘仍未实测。
 
 2026-11-25：在本机 Minecraft 1.21.1 离线服完成当前工作区全量原生动作/查询探针，**110/110 通过、0 失败、0 跳过**，覆盖 47 个动作 Schema 条目（含 operate 网关）和 14 种查询，证据见 `logs/all-live/2026-11-25T12-27-47-541Z/native.{jsonl,csv}`；全阶段原始汇总见 `logs/all-live/all-current/all-live.{csv,jsonl}`。三种酿造动作在该版本只验证了 `VERSION_MISMATCH` 拒绝，不代表酿造玩法通过；`vehicle_control` 只证明持续发送输入，不证明船的实际路线位移；`dismount` 未验证安全落地。运行仍出现 Mineflayer/protodef 的 `SlotComponent → ArmorTrimMaterial` 非致命 `PartialReadError`，不能据此宣称协议零告警。附魔就绪后若用户所选候选为 0 级，产品返回 `INSUFFICIENT_LEVEL`；测试驱动可重新观察并显式换选，产品不会静默改选。成功回执的 `requiredLevel` 在请求发出前复制，避免 Mineflayer 清窗时把报价对象原位改成 0。

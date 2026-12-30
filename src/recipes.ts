@@ -15,6 +15,7 @@ const WORKBENCH_RECIPE_TYPES = new Set([
   'minecraft:crafting',
   'minecraft:crafting_shaped',
   'minecraft:crafting_shapeless',
+  'mekanism:mek_data',
 ]);
 
 export function isWorkbenchUniversalRecipe(recipe: UniversalRecipe, item: string): boolean {

@@ -1,5 +1,5 @@
 import { queryTaskDag, runtimeKnowledge, type RuntimeKnowledgeOptions, type RuntimeKnowledge } from './modding/runtime-knowledge.js';
-import { isTagSpec, shortResourceId } from './modding/resource-id.js';
+import { isTagSpec, isValidResourceOrTagSpec, shortResourceId } from './modding/resource-id.js';
 import { applyPersonaCommand, buildPersonaContext, formatCompanionNotice, defaultTechnicalPersona, sanitizePlayerSpeech,
   type CompanionPersona, type NoticeKind } from './companion-persona.js';
 import { randomUUID } from 'node:crypto';
@@ -33,6 +33,7 @@ import {
 import { AGENT_PROMPT_VERSION } from './agent-prompts.js';
 import { AgentBrain, type BrainRole, type BrainResult } from './agent-brain.js';
 import { companionSkillBudget, companionSkillCatalog, type CompanionSkillInvocation } from './companion-skills.js';
+import { CABLE, INFUSER, WIND, PIPE } from './planning/power-line.js';
 import type { SkillRegistry } from './skill-runtime.js';
 import { buildReflexSnapshot, SurvivalReflex, type ReflexPlan, type SurvivalConfig } from './survival.js';
 import {
@@ -1393,8 +1394,20 @@ export class AgentLoop {
     const inventory = this.inventoryCounts(snapshot);
     const items = JSON.stringify(decision.kind === 'skill' ? decision.invocation : decision.kind === 'propose' ? decision.operations : {});
     const build = decision.kind === 'skill' && decision.invocation.id === 'build_blueprint';
+    // A recipe invocation names the output, but a shortage is resolved by changes to its inputs.
+    const skill = decision.kind === 'skill' ? decision.invocation : undefined;
+    const output = skill?.id === 'craft_item' ? skill.params.item
+      : skill?.id === 'mek_metallurgic_infuse' ? skill.params.output : undefined;
+    const inputs = output && isValidResourceOrTagSpec(output)
+      ? this.knowledge.recipeProvider.lookupNonNative(output).flatMap(r => r.ingredients) : [];
+    const tags = this.knowledge.tagRegistry;
     const relevantInventory = inventory && Object.fromEntries(Object.entries(inventory).filter(([name]) =>
       (build && /(?:_planks|_log|_stairs|_slab|_brick[s]?|stone|glass|dirt|_door|_fence|scaffolding)$/.test(name))
+      || (skill?.id === 'mek_metallurgic_infuse' && (name === 'redstone' || name === INFUSER))
+      || (skill?.id === 'mek_power_line' && [WIND, INFUSER, CABLE].includes(name))
+      || (skill?.id === 'mek_logistics_line' && [PIPE, 'barrel', 'hopper', 'cobblestone'].includes(name))
+      || inputs.some(i => (!i.kind || i.kind === 'item') && tags.matchesItem(name, i.spec)
+        && (!i.exclude || !tags.matchesItem(name, i.exclude)))
       || items.includes(JSON.stringify(name)) || goal.criteria.some(c => c.checks?.some(check =>
         'item' in check && matchesItemSpec(name, check.item, this.knowledge.tagRegistry)))));
     return { goalId: goal.id, dimension: snapshot?.dimension, botPos: snapshot?.position, targetPositions,
@@ -2025,6 +2038,22 @@ export class AgentLoop {
       this.observe();
     } finally {unsubscribeGuards?.();}
   }
+  private skillOperations(skill: CompanionSkillInvocation): string[] {
+    switch (skill.id) {
+      case 'mek_inspect_machine': return [];
+      case 'mek_power_line': return skill.params.mode === 'build' ? ['equip', 'place'] : [];
+      case 'mek_logistics_line': return skill.params.mode === 'build'
+        ? ['equip', 'place', 'container_inspect', 'container_transfer'] : [];
+      case 'fd_cut_board':
+      case 'fd_cook_pot': return [skill.id];
+      case 'mek_metallurgic_infuse': return [skill.id, 'navigate', 'equip', 'place'];
+      default: {
+        const version = (this.state.events.filter(e => e.kind === 'observation').at(-1)?.data as any)?.data?.version;
+        return availableOperations(version, this.options.capabilities).filter(t => t !== 'say');
+      }
+    }
+  }
+
   private async runBatch(operations: BasicOperation[], epoch: number, stageDeadline?:number, skill?:CompanionSkillInvocation) {
     this.check(epoch);
     const goal = this.state.goal!;
@@ -2040,9 +2069,7 @@ export class AgentLoop {
     this.check(epoch);
     this.scheduler.submit({ id, goal: goal.objective, deadline: Math.min(goal.deadline,stageDeadline ?? Infinity, Date.now() + Math.min(120_000, goal.budget.activeMs)),
       steps: skill ? [{id:'skill-0',actions:[],skill,idempotent:false,operationPolicy:{maxActions:reservedActions,
-        allowed:skill.id === 'fd_cut_board' || skill.id === 'fd_cook_pot'
-          ? [skill.id]
-          : availableOperations((this.state.events.filter(e=>e.kind==='observation').at(-1)?.data as any)?.data?.version,this.options.capabilities).filter(t=>t!=='say')}}]
+        allowed:this.skillOperations(skill)}}]
         : operations.map((operation, i) => ({ id: `op-${i}`, actions: [{ type: 'operate', operation }], idempotent: false })),
       metadata: { goalId: goal.id, revision, owner: goal.owner, agent: 'v2' } });
     this.activeBatch = id;
@@ -2183,7 +2210,7 @@ export class AgentLoop {
         if (op === 'furnace_take') {
           this.applyLivingEvent({ type: 'smelt', item: out.item, count });
           recordedAny = true;
-        } else if (op === 'craft_output' || op === 'craft' || op === 'fd_cook_pot' || op === 'fd_cut_board') {
+        } else if (op === 'craft_output' || op === 'craft' || op === 'fd_cook_pot' || op === 'fd_cut_board' || op === 'mek_metallurgic_infuse') {
           this.applyLivingEvent({ type: 'craft', item: out.item, count });
           recordedAny = true;
         }

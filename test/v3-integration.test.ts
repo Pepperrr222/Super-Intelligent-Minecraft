@@ -86,7 +86,7 @@ function harness(decide: (p: any) => unknown, hold = false, options: AgentLoopOp
       } }, ...options,
     });
   const send = (text: string) => loop.handle({ id: randomUUID(), player: 'alice', text, receivedAt: Date.now() });
-  return { loop, send, started, replies, inputs, cancels, submitted, store, position: bot.entity.position, actions };
+  return { loop, send, started, replies, inputs, cancels, submitted, store, position: bot.entity.position, actions, slots };
 }
 
 for (const command of ['到了，开始种地', '停下来去砍树']) {
@@ -153,6 +153,30 @@ test('physical retries are blocked before submission until a world change, then 
   const saved = h.store.load();
   assert.ok(agentStateSchema.safeParse(saved).success);
   assert.ok((saved.worldModel as any).hotspots.some((v: any) => v.position.x === stand.x));
+});
+
+test('V5.2 补充配方标签匹配的合金后能重提能量板，拾取无关物品不会解除限制', async t => {
+  const craft = { kind: 'skill', purpose: '制作能量板', invocation: {
+    id: 'craft_item', params: { item: 'mekanism:energy_tablet', count: 2 },
+  } };
+  let turn = 0;
+  const h = harness(p => {
+    if (p.trigger === 'player_message') return goal('制作能量板');
+    switch (++turn) {
+      case 1: return craft;
+      case 2: h.slots[11] = makeItem('dirt', 1, 11); return { kind: 'query', query: { type: 'snapshot' } };
+      case 3: return craft;
+      case 4: h.slots[10]!.count++; return { kind: 'query', query: { type: 'snapshot' } };
+      case 5: return craft;
+      default: return stop;
+    }
+  }, false, { loadedMods: ['mekanism'] });
+  t.after(() => { h.loop.stop(); h.actions.dispose(); });
+  h.slots[10] = Object.assign(makeItem('iron_ingot', 3, 10), { name: 'mekanism:alloy_infused' });
+  await h.send('制作能量板');
+  await h.loop.whenIdle();
+  assert.equal(h.inputs[4].lastFailure?.data.code, 'STRATEGY_REPEAT_BLOCKED');
+  assert.equal(h.submitted.length, 2);
 });
 
 test('read_evidence returns a summarized batch while the original large event stays durable', async t => {

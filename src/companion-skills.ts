@@ -1,4 +1,5 @@
 import { farmersSkillSchema } from './modding/skills/farmers-delight-params.js';
+import { mekanismSkillSchema } from './modding/skills/mekanism-params.js';
 import { z } from 'zod';
 import { inputJsonSchema } from './schema.js';
 import { SkillRegistry, SkillRunError, type SkillContext, type SkillDefinition } from './skill-runtime.js';
@@ -43,7 +44,7 @@ export const companionSkillSchema = z.discriminatedUnion('id', [
   z.object({id:z.literal('run_script'),params:runScriptParams}).strict(),
   z.object({id:z.literal('run_learned_skill'),params:runLearnedSkillParams}).strict(),
 ]);
-export const sessionSkillSchema = z.union([companionSkillSchema, farmersSkillSchema]);
+export const sessionSkillSchema = z.union([companionSkillSchema, farmersSkillSchema, mekanismSkillSchema]);
 export type CompanionSkillInvocation = z.infer<typeof sessionSkillSchema>;
 
 type Point = {x:number;y:number;z:number};
@@ -154,6 +155,7 @@ const staticDefinitions = [approach, follow, pickup, ...V2_WORK_SKILL_DEFINITION
 const KNOWN_SKILL_IDS = new Set([
   ...staticDefinitions.map(d => d.id),
   ...farmersSkillSchema.options.map(d => d.shape.id.value),
+  ...mekanismSkillSchema.options.map(d => d.shape.id.value),
   'blueprint_manage',
   'build_blueprint',
   'run_script',
@@ -185,6 +187,10 @@ export function companionSkillBudget(skill:CompanionSkillInvocation) {
     case 'build_blueprint': return Math.min(64, Math.max(12, skill.params.maxBlocks * 3 + 12));
     case 'run_script': return Math.min(48, Math.max(4, skill.params.maxOps));
     case 'run_learned_skill': return Math.min(48, Math.max(4, skill.params.maxOps ?? 24));
+    case 'mek_metallurgic_infuse': return 12;
+    case 'mek_inspect_machine': return 1;
+    case 'mek_power_line': return skill.params.mode === 'plan' ? 1 : 20;
+    case 'mek_logistics_line': return skill.params.mode === 'plan' ? 1 : 34;
     default: return 1;
   }
 }

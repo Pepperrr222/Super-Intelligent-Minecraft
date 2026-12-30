@@ -3,6 +3,9 @@ package org.simbridge;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.mojang.logging.LogUtils;
+import net.minecraft.network.ConnectionProtocol;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.fml.ModList;
@@ -10,10 +13,15 @@ import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+import net.neoforged.neoforge.network.registration.NetworkRegistry;
+import net.neoforged.neoforge.network.registration.PayloadRegistration;
 import org.slf4j.Logger;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
+import java.util.Comparator;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 @Mod("simbridge")
@@ -78,13 +86,54 @@ public final class SimBridge {
             ModList.get().getMods().stream().map(mod -> mod.getModId()).distinct().sorted().forEach(mods::add);
             JsonObject result = new JsonObject();
             result.add("loadedMods", mods);
-            if (method.equals("bridge.handshake")) result.addProperty("protocolVersion", 1);
-            else RegistrySnapshot.fill(server, result);
+            if (method.equals("bridge.handshake")) {
+                result.addProperty("protocolVersion", 1);
+                result.addProperty("machineInspection", true);
+                JsonObject channels = networkChannels();
+                if (channels != null) result.add("networkChannels", channels);
+            } else {
+                RegistrySnapshot.fill(server, result);
+            }
             return result;
         }
         ServerPlayer player = server.getPlayerList().getPlayerByName(username);
         if (player == null || player.isRemoved() || !player.isAlive()) throw new BridgeRpc.Failure("Player unavailable");
         if (method.equals("world.interact_face")) return FaceInteraction.use(player, params);
+        if (method.equals("machine.inspect")) return MachineInspect.inspect(player, params);
         return Windows.handle(player, method, params);
+    }
+
+    private static JsonObject networkChannels() {
+        try {
+            Field field = NetworkRegistry.class.getDeclaredField("PAYLOAD_REGISTRATIONS");
+            field.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            Map<ConnectionProtocol, Map<ResourceLocation, PayloadRegistration<?>>> regs =
+                    (Map<ConnectionProtocol, Map<ResourceLocation, PayloadRegistration<?>>>) field.get(null);
+            JsonObject out = new JsonObject();
+            out.add("configuration", protocolChannels(regs.get(ConnectionProtocol.CONFIGURATION)));
+            out.add("play", protocolChannels(regs.get(ConnectionProtocol.PLAY)));
+            return out;
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            LOG.warn("Could not read NeoForge payload registrations: {}", e.toString());
+            return null;
+        }
+    }
+
+    private static JsonArray protocolChannels(Map<ResourceLocation, PayloadRegistration<?>> map) {
+        JsonArray arr = new JsonArray();
+        if (map == null) return arr;
+        map.entrySet().stream()
+                .sorted(Map.Entry.comparingByKey(Comparator.comparing(ResourceLocation::toString)))
+                .forEach(entry -> {
+                    PayloadRegistration<?> reg = entry.getValue();
+                    JsonObject item = new JsonObject();
+                    item.addProperty("id", reg.id().toString());
+                    item.addProperty("version", reg.version());
+                    reg.flow().ifPresent(f -> item.addProperty("flow", f == PacketFlow.SERVERBOUND ? 0 : 1));
+                    item.addProperty("optional", reg.optional());
+                    arr.add(item);
+                });
+        return arr;
     }
 }

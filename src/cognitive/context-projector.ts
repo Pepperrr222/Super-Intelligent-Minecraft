@@ -244,6 +244,9 @@ function truncateChars(value: string, max: number): string {
 }
 
 const SKILL_GOAL_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
+  mek_power_line: ['供电', '通电', '排线', '布线', '线缆', '电缆', '接电', 'power line'],
+  mek_inspect_machine: ['机器状态', '储能', '电量', '能量读数', 'machine status'],
+  mek_logistics_line: ['物流', '物品管道', '运输线', '输送线', 'logistics'],
   approach_player: ['靠近', '过来', 'approach'],
   follow_player_for: ['跟', 'follow'],
   collect_items: ['捡', '拾取', '掉落', 'collect', 'pickup'],

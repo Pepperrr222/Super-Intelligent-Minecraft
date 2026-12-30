@@ -3,10 +3,16 @@ import { basename, dirname } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { parseArgs } from 'node:util';
 
-const { values: { jar, mod, out } } = parseArgs({
-  options: { jar: { type: 'string' }, mod: { type: 'string' }, out: { type: 'string' } },
+const { values: { jar, mod, out, 'allow-mods': allowModsRaw } } = parseArgs({
+  options: {
+    jar: { type: 'string' }, mod: { type: 'string' }, out: { type: 'string' },
+    'allow-mods': { type: 'string' },
+  },
 });
-if (!jar || !mod || !out) throw Error('Usage: --jar <file> --mod <id> --out <file.json|file.ts>');
+if (!jar || !mod || !out) throw Error('Usage: --jar <file> --mod <id> --out <file.json|file.ts> [--allow-mods a,b]');
+const allowedMods = new Set([mod, 'minecraft', 'neoforge', 'fabric',
+  ...(allowModsRaw ?? '').split(',').map(s => s.trim()).filter(Boolean),
+  ...(mod === 'mekanismgenerators' ? ['mekanism'] : [])]);
 
 // Use the central directory (the local sizes can be absent with data descriptors).
 function archive(bytes) {
@@ -74,9 +80,21 @@ const bottled = new Set(['apple_cider', 'hot_cocoa', 'glow_berry_custard']);
 const bowls = new Set(('tomato_sauce cooked_rice bone_broth beef_stew vegetable_soup chicken_soup fish_stew fried_rice '
   + 'pumpkin_soup baked_cod_stew noodle_soup onion_soup pasta_with_meatballs pasta_with_mutton_chop mushroom_rice '
   + 'ratatouille vegetable_noodles squid_ink_pasta dog_food').split(' '));
+// Base 10 mB/item (or 10 mB/unit) chemical-to-item approximation for metallurgic infusing catalysts.
+const chemicalCatalysts = {
+  'mekanism:redstone': '#c:dusts/redstone',
+  'mekanism:carbon': '#minecraft:coals',
+  'mekanism:diamond': '#c:dusts/diamond',
+  'mekanism:refined_obsidian': '#c:dusts/refined_obsidian',
+  'mekanism:gold': '#c:dusts/gold',
+  'mekanism:tin': '#c:dusts/tin',
+  'mekanism:bio': '#c:fuels/bio',
+  'mekanism:fungi': '#c:mushrooms',
+};
 function convert(recipeId, r) {
   const type = r.type, key = recipeId.replace(':', '/');
   let blockSpec, kind = 'block_gui', inputs = r.ingredients, extra = {}, container, cookingtime = r.cookingtime;
+  let catalystIngredient, grid;
   if (type === 'farmersdelight:cooking') {
     blockSpec = 'farmersdelight:cooking_pot';
     extra.requiresHeatSource = '#farmersdelight:heat_sources';
@@ -92,8 +110,34 @@ function convert(recipeId, r) {
     extra.toolSpec = spec(ability ?? r.tool, key + '/tool');
     if (ability) extra.toolAbility = ability.action;
     if (tools.length > 1) extra.toolAlternatives = [...new Set(tools.map(t => spec(t, key + '/tool')))];
-  } else if (type === 'minecraft:crafting_shaped' || type === 'minecraft:crafting_shapeless') {
-    if (r.pattern) inputs = [...r.pattern.join('')].filter(c => c !== ' ').map(c => r.key[c]);
+  } else if (type === 'mekanism:metallurgic_infusing') {
+    blockSpec = 'mekanism:metallurgic_infuser';
+    cookingtime ??= 200;
+    const itemInput = r.item_input ?? {};
+    inputs = [{ ...itemInput, count: itemInput.count ?? 1 }];
+    const chemical = r.chemical_input ?? {};
+    const chemicalName = typeof (chemical.tag ?? chemical.chemical) === 'string' ? (chemical.tag ?? chemical.chemical) : '';
+    const catalystSpec = chemicalCatalysts[chemicalName] ?? tag(chemicalName);
+    catalystIngredient = {
+      spec: catalystSpec, count: Math.max(1, Math.ceil((chemical.amount ?? 10) / 10)), role: 'catalyst',
+    };
+  } else if (type === 'minecraft:crafting_shaped' || type === 'mekanism:mek_data' || type === 'minecraft:crafting_shapeless') {
+    if (r.pattern) {
+      inputs = [...r.pattern.join('')].filter(c => c !== ' ').map(c => r.key[c]);
+      if (type !== 'minecraft:crafting_shapeless') {
+        const width = Math.max(...r.pattern.map(row => row.length)), height = r.pattern.length;
+        if (width >= 1 && width <= 3 && height >= 1 && height <= 3) {
+          grid = {
+            gridWidth: width, gridHeight: height,
+            gridSlots: Array.from({ length: width * height }, (_, idx) => {
+              const row = r.pattern[Math.floor(idx / width)] ?? '';
+              const cell = row[idx % width] ?? ' ';
+              return cell === ' ' ? null : spec(r.key[cell], key + '/grid/' + idx);
+            }),
+          };
+        }
+      }
+    }
     if (r.pattern ? r.pattern.length <= 2 && r.pattern.every(row => row.length <= 2) : inputs.length <= 4) kind = 'inventory';
     blockSpec = kind === 'inventory' ? kind : 'crafting_table';
   } else if (type === 'minecraft:smithing_transform') {
@@ -115,14 +159,17 @@ function convert(recipeId, r) {
     else ingredients.push({ ...entry, count: i.count ?? 1 });
   }
   if (container) ingredients.push({ spec: container.item, count: container.count, role: 'catalyst' });
-  const outputs = Array.isArray(r.result) ? r.result.map(o => ({
+  if (catalystIngredient) ingredients.push(catalystIngredient);
+  const rawOutput = type === 'mekanism:metallurgic_infusing' ? (r.output ?? r.result) : r.result;
+  const outputs = Array.isArray(rawOutput) ? rawOutput.map(o => ({
     ...stack(o.item && typeof o.item === 'object' ? o.item : o), chance: o.chance,
-  })) : [stack(r.result)];
-  return { recipeId, recipeType: type, cookingtime, station: { kind, blockSpec, ...extra }, ingredients, outputs };
+  })) : [stack(rawOutput)];
+  return { recipeId, recipeType: type, cookingtime, ...(grid ?? {}),
+    station: { kind, blockSpec, ...extra }, ingredients, outputs };
 }
 function external(c) {
   if (!c || typeof c !== 'object') return false;
-  if (c.type?.endsWith(':mod_loaded')) return ![mod, 'minecraft', 'neoforge', 'fabric'].includes(c.modid ?? c.modId);
+  if (c.type?.endsWith(':mod_loaded')) return !allowedMods.has(c.modid ?? c.modId);
   return Object.values(c).some(external);
 }
 for (const path of names) {

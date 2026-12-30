@@ -6,6 +6,7 @@ import { sameDimension } from '../goal-verification.js';
 import { compileRecipeDag, projectDagFrontier, reconcileTaskDag, validateTaskDag } from '../planning/task-dag.js';
 import { ModPackRegistry } from './modpack-plugin.js';
 import { FARMERS_DELIGHT_PLUGIN } from './packs/farmers-delight.js';
+import { MEKANISM_GENERATORS_PLUGIN, MEKANISM_PLUGIN } from './packs/mekanism.js';
 import { CompositeRecipeProvider } from './recipe-graph.js';
 import { resourceIdSchema } from './resource-id.js';
 import { TagRegistry } from './tag-registry.js';
@@ -17,7 +18,7 @@ export interface RuntimeKnowledgeOptions {
   loadedMods?: readonly string[];
 }
 
-export const DEFAULT_MOD_PACKS = new ModPackRegistry([FARMERS_DELIGHT_PLUGIN]);
+export const DEFAULT_MOD_PACKS = new ModPackRegistry([FARMERS_DELIGHT_PLUGIN, MEKANISM_PLUGIN, MEKANISM_GENERATORS_PLUGIN]);
 
 export function runtimeKnowledge(options: RuntimeKnowledgeOptions = {}, vanilla?: RecipeProvider) {
   const loadedMods = options.loadedMods ?? [];

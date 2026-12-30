@@ -5,6 +5,15 @@ import type { RuntimeKnowledge } from './modding/runtime-knowledge.js';
 import { isWorkbenchUniversalRecipe } from './recipes.js';
 import type { BasicOperation } from './schema.js';
 
+function mekConflict(output: string, knowledge: RuntimeKnowledge) {
+  const recipes = knowledge.recipeProvider.lookupNonNative(output);
+  if (recipes.some(r => r.recipeType === 'mekanism:metallurgic_infusing')) return;
+  const craft = recipes.find(r => isWorkbenchUniversalRecipe(r, output));
+  if (!craft) return;
+  const station = craft.station.kind === 'inventory' ? '背包' : '工作台';
+  return `FACT_CONFLICT: ${output} 的配方是${station}合成（craft_item），无冶金灌注配方。请改用 craft_item。`;
+}
+
 function potConflict(output: string, knowledge: RuntimeKnowledge) {
   const recipes = knowledge.recipeProvider.lookupNonNative(output);
   if (recipes.some(r => r.recipeType === 'farmersdelight:cooking')) return;
@@ -27,13 +36,16 @@ function potClaim(text: string, checks: GoalCheck[], knowledge: RuntimeKnowledge
 
 // Check before announcing a step or letting an embedded firstStep write to the world.
 export function stationProblem(decision: AgentDecision, knowledge: RuntimeKnowledge, learned?: LearnedSkillStore) {
-  if (!knowledge.loadedMods.includes('farmersdelight')) return;
+  const hasFd = knowledge.loadedMods.includes('farmersdelight');
+  const hasMek = knowledge.loadedMods.includes('mekanism');
+  if (!hasFd && !hasMek) return;
   if (decision.kind === 'goal') {
     const conflict = potClaim([decision.objective, decision.speech].join('，'),
       decision.criteria.flatMap(c => c.checks ?? []), knowledge);
-    if (conflict) return conflict;
+    if (hasFd && conflict) return conflict;
   }
   if (decision.kind === 'plan_progress') {
+    if (!hasFd) return;
     for (const milestone of decision.milestones ?? []) {
       const conflict = potClaim(milestone.title, milestone.checks ?? [], knowledge);
       if (conflict) return conflict;
@@ -42,13 +54,19 @@ export function stationProblem(decision: AgentDecision, knowledge: RuntimeKnowle
   const step = decision.kind === 'goal' ? decision.firstStep : decision;
   if (step?.kind !== 'skill') return;
   const { invocation } = step;
+  if (decision.kind === 'goal' && (invocation.id === 'mek_power_line' || invocation.id === 'mek_logistics_line')
+      && invocation.params.mode === 'build' && !decision.criteria.some(c => c.checks?.some(
+        check => check.kind === 'blueprint_completed' && check.blueprintId === invocation.id))) {
+    return `FACT_CONFLICT: 新建线路的放置与试运由同一个 checks=[{"kind":"blueprint_completed","blueprintId":"${invocation.id}"}] 核验。自动选址时不要猜坐标，管道到货不属于伙伴直接存入。`;
+  }
   if (invocation.id === 'run_script') {
-    const call = /\bsim\.callSkill\s*\(\s*['"\x60](fd_cut_board|fd_cook_pot)['"\x60]/u.exec(invocation.params.code);
+    const call = /\bsim\.callSkill\s*\(\s*['"\x60](fd_cut_board|fd_cook_pot|mek_metallurgic_infuse|mek_inspect_machine|mek_power_line|mek_logistics_line)['"\x60]/u.exec(invocation.params.code);
     if (call && !learned?.get(call[1])) {
       return `FACT_CONFLICT: sim.callSkill 仅能调用已学技能，${call[1]} 是独立内置技能，使用 kind=skill 和 invocation。`;
     }
   }
-  if (invocation.id === 'fd_cook_pot') return potConflict(invocation.params.output, knowledge);
+  if (invocation.id === 'fd_cook_pot' && hasFd) return potConflict(invocation.params.output, knowledge);
+  if (invocation.id === 'mek_metallurgic_infuse' && hasMek) return mekConflict(invocation.params.output, knowledge);
 }
 
 /** Contract preflight, not task planning: reject a known unmet hand prerequisite. */
