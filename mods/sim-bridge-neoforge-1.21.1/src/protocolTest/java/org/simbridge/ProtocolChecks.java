@@ -71,6 +71,16 @@ public final class ProtocolChecks {
         expect("machine.configure", machine + ",\"transmission\":\"heat\",\"ejecting\":true}", -32602);
         expect("machine.configure", machine + ",\"transmission\":\"item\",\"sides\":{\"up\":\"invalid\"}}", -32602);
         expect("machine.configure", machine + ",\"transmission\":\"item\",\"sides\":{\"center\":\"input\"}}", -32602);
+        expect("snapshot.export", "{}", 0);
+        expect("snapshot.export", "{\"radius\":24}", 0);
+        expect("snapshot.export", "{\"radius\":1}", 0);
+        expect("snapshot.export", "{\"radius\":32}", 0);
+        expect("snapshot.export", "{\"radius\":0}", -32602);
+        expect("snapshot.export", "{\"radius\":33}", -32602);
+        expect("snapshot.export", "{\"radius\":24.5}", -32602);
+        expect("snapshot.export", "{\"radius\":\"24\"}", -32602);
+        expect("snapshot.export", "{\"radius\":null}", -32602);
+        expect("snapshot.export", "{\"radius\":24,\"extra\":1}", -32602);
         energyProbe();
         expect("bridge.handshake", "{\"protocolVersion\":2}", -32602);
         expect("bridge.handshake", "{\"protocolVersion\":\"1\"}", -32602);

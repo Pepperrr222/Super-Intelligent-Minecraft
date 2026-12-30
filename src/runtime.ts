@@ -4,6 +4,8 @@ import { hydrateMineflayerRegistry } from './modding/hydrate-mineflayer.js';
 import { registerFarmersDelightSkills } from './modding/skills/farmers-delight-skills.js';
 import { registerMekanismSkills } from './modding/skills/mekanism-skills.js';
 import { registerPowerSkills } from './modding/skills/mekanism-power.js';
+import { registerPlannerSkills } from './modding/skills/mekanism-planner.js';
+import { IndustrialPlannerClient } from './modding/planner-client.js';
 import type { SkillRegistry } from './skill-runtime.js';
 import type { RuntimeKnowledgeOptions } from './modding/runtime-knowledge.js';
 import { loadCompanionPersona, saveCompanionPersona, type CompanionPersona } from './companion-persona.js';
@@ -32,6 +34,8 @@ import { BlueprintCatalog } from './building/index.js';
 
 export type CompanionRuntimeOptions = RuntimeKnowledgeOptions & {
   modBridge?: ModBridgeClient | { url: string; timeoutMs?: number };
+  /** Optional local industrial planner base URL; defaults to SIM_PLANNER_URL when set. */
+  plannerUrl?: string;
   /** Authorized player names; empty means local development mode (all players allowed). */
   owners?: string[];
   /** Change when resetting/replacing the world; agent store separately isolates server/account. */
@@ -67,6 +71,7 @@ export type CompanionLlmInfo = {
 export class CompanionRuntime {
   readonly diagnostics: DiagnosticBus;
   readonly modBridge?: ModBridgeClient;
+  readonly plannerClient?: IndustrialPlannerClient;
   readonly ready?: Promise<void>;
   private readonly shutdown = new AbortController();
   readonly actions: MinecraftActions;
@@ -94,6 +99,8 @@ export class CompanionRuntime {
     const livingState = options.agent?.livingState ?? createInitialInnerState();
     this.diagnostics = options.diagnostics ?? new DiagnosticBus();
     const config = options.modBridge ?? (process.env.SIM_MOD_BRIDGE_URL ? { url: process.env.SIM_MOD_BRIDGE_URL } : undefined);
+    const plannerUrl = (options.plannerUrl ?? process.env.SIM_PLANNER_URL)?.trim();
+    this.plannerClient = plannerUrl ? new IndustrialPlannerClient({ baseUrl: plannerUrl }) : undefined;
     this.actions = new MinecraftActions(bot, options.knowledgeScope ?? 'default-world', {
       tagRegistry: (options.tagRegistry ?? options.agent?.tagRegistry ?? options.recipeProvider?.tagRegistry
         ?? options.agent?.recipeProvider?.tagRegistry)?.clone(),
@@ -396,6 +403,9 @@ export class CompanionRuntime {
       currentPotWindowId: () => bot.currentWindow?.type === 'farmersdelight:cooking_pot' ? bot.currentWindow.id : undefined,
     });
     if (handshake.machineInspection) registerPowerSkills(registry, bridge, loadedMods, Boolean(handshake.machineConfiguration));
+    registerPlannerSkills(registry, bridge, loadedMods, this.plannerClient, {
+      snapshotExport: Boolean(handshake.snapshotExport),
+    });
     registerMekanismSkills(registry, {
       ...knowledge, modBridge: bridge,
       syncMekInventory: (item, expected, check, lease) => syncBridgeInventory(

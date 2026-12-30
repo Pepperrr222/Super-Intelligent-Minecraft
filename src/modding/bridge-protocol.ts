@@ -81,6 +81,41 @@ export const machineStateSchema = z.strictObject({
 });
 export type MachineState = z.infer<typeof machineStateSchema>;
 
+const snapshotEnergySchema = z.strictObject({
+  stored: z.int().nonnegative(), capacity: z.int().nonnegative(), unit: z.enum(['J', 'FE']),
+}).refine(e => e.stored <= e.capacity, 'Stored energy exceeds capacity');
+export const snapshotExportAssetSchema = z.strictObject({
+  assetId: z.string().min(1),
+  machineType: resourceIdSchema,
+  position: machinePosition,
+  dimension: resourceIdSchema,
+  active: z.boolean(),
+  idleFraction: z.number().min(0).max(1),
+  energy: snapshotEnergySchema.optional(),
+});
+export const snapshotExportMekanismSchema = z.strictObject({
+  energyUnit: z.literal('J'),
+  feToJRatio: z.number().positive(),
+  machineUsageJPerTick: z.record(resourceIdSchema, z.number().nonnegative()),
+  machineStorageJ: z.record(resourceIdSchema, z.number().nonnegative()),
+  generatorsJPerTick: z.record(resourceIdSchema, z.record(z.string().min(1), z.number())),
+  transmitters: z.record(resourceIdSchema, z.record(z.string().min(1), z.number().nonnegative())),
+});
+export const snapshotExportSchema = z.strictObject({
+  schema: z.literal('sim-snapshot-export.v1'),
+  mcVersion: z.string().min(1),
+  loader: z.string().min(1),
+  loadedMods: modRegistrySnapshotSchema.shape.loadedMods,
+  dimension: resourceIdSchema,
+  gameTime: z.int().nonnegative(),
+  configDigest: z.string().min(1),
+  mekanism: snapshotExportMekanismSchema,
+  assets: z.array(snapshotExportAssetSchema).max(64),
+  dataGaps: z.array(z.string()).optional(),
+});
+export type SnapshotExport = z.infer<typeof snapshotExportSchema>;
+export const snapshotExportCapability = z.boolean().optional();
+
 const networkChannelSchema = z.strictObject({
   id: z.string().min(1), version: z.string(), flow: z.union([z.literal(0), z.literal(1)]).optional(), optional: z.boolean(),
 });
@@ -94,7 +129,7 @@ export const bridgeMethods = {
     result: z.strictObject({
       protocolVersion: z.literal(1), loadedMods: modRegistrySnapshotSchema.shape.loadedMods,
       networkChannels: networkChannelsSchema.optional(), machineInspection: z.boolean().optional(),
-      machineConfiguration: z.boolean().optional(),
+      machineConfiguration: z.boolean().optional(), snapshotExport: snapshotExportCapability,
     }),
   },
   'registry.snapshot': { params: empty, result: modRegistrySnapshotSchema },
@@ -105,6 +140,10 @@ export const bridgeMethods = {
   'machine.configure': {
     params: machineConfigureParamsSchema,
     result: machineStateSchema,
+  },
+  'snapshot.export': {
+    params: z.strictObject({ radius: z.int().min(1).max(32).optional() }),
+    result: snapshotExportSchema,
   },
   'window.inspect': { params: windowParams.partial(), result: genericWindowStateSchema },
   'window.click': {
@@ -124,7 +163,7 @@ function requestSchema<M extends BridgeMethod>(method: M) {
 export const bridgeRequestSchema = z.discriminatedUnion('method', [
   requestSchema('bridge.handshake'), requestSchema('registry.snapshot'), requestSchema('window.inspect'),
   requestSchema('window.click'), requestSchema('window.close'), requestSchema('world.interact_face'),
-  requestSchema('machine.inspect'), requestSchema('machine.configure'),
+  requestSchema('machine.inspect'), requestSchema('machine.configure'), requestSchema('snapshot.export'),
 ]);
 export type BridgeRequest = z.infer<typeof bridgeRequestSchema>;
 const error = z.strictObject({ code: z.int(), message: z.string(), data: z.json().optional() });
@@ -228,6 +267,9 @@ export class ModBridgeClient {
   configureMachine(params: BridgeParams<'machine.configure'>, signal?: AbortSignal) {
     return this.request('machine.configure', params, signal);
   }
+  exportSnapshot(radius?: number, signal?: AbortSignal) {
+    return this.request('snapshot.export', radius === undefined ? {} : { radius }, signal);
+  }
   inspectWindow(params: BridgeParams<'window.inspect'> = {}, signal?: AbortSignal) {
     return this.request('window.inspect', params, signal);
   }
@@ -290,6 +332,7 @@ export class InMemoryModBridge implements ModBridgeTransport {
       case 'registry.snapshot': return this.snapshot;
       case 'machine.inspect': throw new Error('No machine telemetry in this fixture');
       case 'machine.configure': throw new Error('No machine configuration in this fixture');
+      case 'snapshot.export': throw new Error('No snapshot export in this fixture');
       case 'world.interact_face': return this.cut(request.params);
     }
     const window = this.window;

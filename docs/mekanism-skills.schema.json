@@ -472,6 +472,72 @@
         "params"
       ],
       "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "const": "mek_plan_factory"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "perMinute": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "importsMax": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "minLength": 1
+              },
+              "additionalProperties": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "gridMaxJPerTick": {
+              "type": "number",
+              "minimum": 0
+            },
+            "allowGenerators": {
+              "default": true,
+              "type": "boolean"
+            },
+            "allowVoid": {
+              "default": false,
+              "type": "boolean"
+            },
+            "reuseExisting": {
+              "default": true,
+              "type": "boolean"
+            },
+            "scanRadius": {
+              "default": 24,
+              "type": "integer",
+              "minimum": 4,
+              "maximum": 32
+            }
+          },
+          "required": [
+            "target",
+            "perMinute"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "params"
+      ],
+      "additionalProperties": false
     }
   ]
 }

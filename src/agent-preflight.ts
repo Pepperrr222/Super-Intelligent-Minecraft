@@ -40,9 +40,22 @@ export function stationProblem(decision: AgentDecision, knowledge: RuntimeKnowle
   const hasMek = knowledge.loadedMods.includes('mekanism');
   if (!hasFd && !hasMek) return;
   if (decision.kind === 'goal') {
-    const conflict = potClaim([decision.objective, decision.speech].join('，'),
-      decision.criteria.flatMap(c => c.checks ?? []), knowledge);
+    const allChecks = decision.criteria.flatMap(c => c.checks ?? []);
+    const conflict = potClaim([decision.objective, decision.speech].join('，'), allChecks, knowledge);
     if (hasFd && conflict) return conflict;
+    if (hasMek) {
+      const autoBp = allChecks.find(ch => ch.kind === 'blueprint_completed'
+        && (ch.blueprintId === 'mek_alloy_factory' || ch.blueprintId === 'mek_logistics_line'));
+      const alloyFactoryGoal = /全自动.*灌注合金|灌注合金.*产线|alloy[_ ]?factory/iu.test(decision.objective);
+      const bpId = autoBp && autoBp.kind === 'blueprint_completed'
+        ? autoBp.blueprintId
+        : (alloyFactoryGoal ? 'mek_alloy_factory' : undefined);
+      if (bpId && (allChecks.some(ch => ch.kind === 'container_deposited_at_least')
+          || (bpId === 'mek_alloy_factory' && allChecks.some(ch => ch.kind === 'crafted_at_least' && ch.item === 'mekanism:alloy_infused'))
+          || (alloyFactoryGoal && !autoBp))) {
+        return `FACT_CONFLICT: ${bpId} 的建线、配面、试产与成品入桶由单条 checks=[{"kind":"blueprint_completed","blueprintId":"${bpId}"}] 完整核验；自动选址成品桶坐标在建线前未知且由机器自动弹出入桶，请用 blueprint_completed(${bpId}) 并删除多余的 container_deposited_at_least 或 crafted_at_least。`;
+      }
+    }
   }
   if (decision.kind === 'plan_progress') {
     if (!hasFd) return;
@@ -60,7 +73,7 @@ export function stationProblem(decision: AgentDecision, knowledge: RuntimeKnowle
     return `FACT_CONFLICT: 新建线路或自动产线的放置与试运由同一个 checks=[{"kind":"blueprint_completed","blueprintId":"${invocation.id}"}] 核验。自动选址时不要猜坐标，管道到货或自动产出不属于伙伴直接存入。`;
   }
   if (invocation.id === 'run_script') {
-    const call = /\bsim\.callSkill\s*\(\s*['"\x60](fd_cut_board|fd_cook_pot|mek_metallurgic_infuse|mek_inspect_machine|mek_configure_machine|mek_power_line|mek_logistics_line|mek_alloy_factory)['"\x60]/u.exec(invocation.params.code);
+    const call = /\bsim\.callSkill\s*\(\s*['"\x60](fd_cut_board|fd_cook_pot|mek_metallurgic_infuse|mek_inspect_machine|mek_configure_machine|mek_power_line|mek_logistics_line|mek_alloy_factory|mek_plan_factory)['"\x60]/u.exec(invocation.params.code);
     if (call && !learned?.get(call[1])) {
       return `FACT_CONFLICT: sim.callSkill 仅能调用已学技能，${call[1]} 是独立内置技能，使用 kind=skill 和 invocation。`;
     }

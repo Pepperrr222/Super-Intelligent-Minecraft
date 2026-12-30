@@ -236,6 +236,10 @@ export function buildDecisionContext(input: RuntimeKnowledgeOptions & {
   if (logistics && !factoryMatch && /物流|物品管道|运输线|输送线|logistics/iu.test(lineText)) {
     promptHints += '\nmek_logistics_line ' + logistics.description + ' 施工调用 {"id":"mek_logistics_line","params":{"mode":"build"}}，仅规划用 mode=plan。';
   }
+  const planner = skills?.get('mek_plan_factory');
+  if (planner && /规划产线|算产能|产能|每分钟|产率|几台机器|够不够电|瓶颈|industrial planner|plan factory/iu.test(lineText)) {
+    promptHints += '\nmek_plan_factory ' + planner.description + ' 调用 {"id":"mek_plan_factory","params":{"target":"mekanism:alloy_infused","perMinute":18}}。';
+  }
   const modRecipes: string[] = [];
   if (input.loadedMods?.length && input.recipeProvider && input.tagRegistry) {
     const tags = input.tagRegistry;

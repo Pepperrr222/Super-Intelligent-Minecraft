@@ -1,5 +1,36 @@
 # SIM 项目进度
 
+## 2026-12-31 · V6.4 独立工业生产规划器（`mc-industrial-planner`）与 SIM 只读接入、实时快照融合及全链路实机通过
+
+在独立仓库 `D:\Projects\mc-industrial-planner` 与分支 `feat/sim-v5.2-mekanism` 上完成工业生产规划器的数学建模、独立求解/校核服务、`SIM-Bridge` 只读实时快照导出（`snapshot.export`）以及 SIM V6.4 只读规划技能（`mek_plan_factory`）的设计、独立盲审加固、实机联调与主服部署：
+
+- **独立工业生产规划器服务（`D:\Projects\mc-industrial-planner`，Python 3.14 + `scipy.optimize.milp` 原生 HiGHS + Pydantic v2 + 标准库 `ThreadingHTTPServer`，端口 `127.0.0.1:4325`）**：
+  - 按 [DESIGN.md](file:///D:/Projects/mc-industrial-planner/DESIGN.md) 实现规范化名称消歧（`resolver.py`）、配方二部图与 Tarjan 强连通分量分析（`graph.py`）、资源/工艺/存量资产复用/供电与电网/传输带宽联合 MILP 求解器与字典序目标优化 + 不可行最小修复建议 `minimal_fixes`（`solver.py`）、双模式离散校核器（`tick_exact` 逐 tick 冷启动/储能边界校核 + `practical` 工程态独立供能/带宽/槽位复核，`verifier.py`），以及本地 HTTP API（`/health`、`/v1/resolve`、`/v1/plans`、`/v1/plans/{id}`、`/v1/verify`，`server.py`）。
+  - 内置 `demo-v1` 基准快照与按本服真实 Mekanism 10.7.20.86 配置标定的 `mekanism-1.21.1` 快照，支持直接合并 `SIM-Bridge` 的 `snapshot.export` 实时资产与配置覆盖（`existing_assets`、风力发电机实测高度 Y、真实配置哈希）。
+  - 经独立盲审后完成 2 项 P0 与 3 项 P1 加固（校核器独立重算供电不轻信外部 `plan.power`、`output_slot_capacity` 与缓冲上限约束进入求解器、`tick_exact` 严格遵守 `storage_allowed=False` 与 `initial_inventory["@energy"]`、HTTP 500 JSON 守卫 + 256 条 LRU 缓存 + 15s socket 超时、风力发电机按资产平均高度计算并限制主世界 `<=320`）。
+  - 离线自动化验证：`python -m unittest discover -s tests -v` **36/36 全绿（0 失败、0 跳过）**，涵盖 `T01`–`T08` 基准（含 `T04` 临界边界 `399 FE FAIL @ tick 179` vs `400 FE PASS`）、`M01`–`M04` 真实 Mekanism 场景、并发回环与 12 项审计回归测试。
+- **V6.4 Java `SIM-Bridge` 只读实时快照导出（[SnapshotExport.java](mods/sim-bridge-neoforge-1.21.1/src/main/java/org/simbridge/SnapshotExport.java)、[MachineInspect.java](mods/sim-bridge-neoforge-1.21.1/src/main/java/org/simbridge/MachineInspect.java)、[BridgeRpc.java](mods/sim-bridge-neoforge-1.21.1/src/main/java/org/simbridge/BridgeRpc.java)、[SimBridge.java](mods/sim-bridge-neoforge-1.21.1/src/main/java/org/simbridge/SimBridge.java)、[ProtocolChecks.java](mods/sim-bridge-neoforge-1.21.1/src/protocolTest/java/org/simbridge/ProtocolChecks.java)）**：
+  - 新增严格只读 RPC `snapshot.export`（半径参数严格限制为整数 `1..32`，`bridge.handshake` 暴露 `snapshotExport: true`），在服务端主线程只读扫描附近已加载 Mekanism 机器与发电机（含坐标、侧面配置、储能与类型），并导出实时 Mekanism 配置参数与 `configDigest`（`sim-snapshot-export.v1`）。
+  - 离线 JDK 21 + Gradle 8.14.3 构建并运行 `protocolTest` 通过，产出 `sim-bridge-neoforge-1.21.1-0.1.0.jar`（73,364 B）。
+- **SIM V6.4 只读规划接入（[planner-client.ts](src/modding/planner-client.ts)、[mekanism-planner.ts](src/modding/skills/mekanism-planner.ts)、[bridge-protocol.ts](src/modding/bridge-protocol.ts)、[mekanism-params.ts](src/modding/skills/mekanism-params.ts)、[runtime.ts](src/runtime.ts)、[companion-skills.ts](src/companion-skills.ts)、[examples/companion.ts](examples/companion.ts)、[agent-preflight.ts](src/agent-preflight.ts)、[agent-context.ts](src/agent-context.ts)、[context-projector.ts](src/cognitive/context-projector.ts)、[docs/actions.md](docs/actions.md)、[docs/mekanism-skills.schema.json](docs/mekanism-skills.schema.json)）**：
+  - `snapshot.export` 归类为只读（`isBridgeWrite === false`），不破坏单一写者租约。
+  - `mek_plan_factory` 仅在服务端加载 Mekanism 且显式配置 `SIM_PLANNER_URL` 时动态挂载；中文歧义目标（如“铁”）直接返回 `AMBIGUOUS_TARGET` 与候选列表不盲猜；不可行时返回 `INFEASIBLE` 与 `minimal_fixes`；规划器离线时返回 `PLANNER_UNAVAILABLE`；规划通过时透传 `build_hint` 衔接 V6.2 `mek_alloy_factory` 施工技能。
+  - 基础 `sim-v4-0` 提示词哈希保持 `b76810fee3b540a7b44b97278e63fe38452705cf41502e8b64b2c5c0e85d0505` 不变；`agent-preflight.ts` 新增自动选址产线验收防呆，避免模型对 `mek_alloy_factory` 虚构固定坐标容器存入检查。
+- **独立超平坦测试服实机验证（NeoForge 21.1.262 / MC 1.21.1 + Mekanism 10.7.20.86 + V6.4 `SIM-Bridge` + 真实 `mc-industrial-planner` + 真实 TokensAnywhere `deepseek-flash`，[probe-v64-planner-live.mjs](scripts/probe-v64-planner-live.mjs)，探针服已保存并关闭）**：
+  - **直连联调探针 L1–L2c 全部 PASS**（[report.json](logs/v64-planner-live/2026-12-30T18-38-41-527Z/report.json)）：
+    - `L1`：通过 RCON 在 `(3, 80, 3)` 实放 `mekanism:metallurgic_infuser` → `snapshot.export(16)` 实时检出并传给 Python MILP → `mek_plan_factory({ target: "灌注合金", perMinute: 18 })` 返回 `OPTIMAL / PASS`，`liveSnapshotUsed: true`，规划 `metallurgic_infuser × 3（复用 1 / 新建 2）` + `heat_generator × 1`（`150 J/t`）。
+    - `L2a`：`target: "铁"` 命中歧义保护，返回 `AMBIGUOUS_TARGET` 及候选（`iron_ore` / `dust_iron` / `iron_ingot`）。
+    - `L2b`：`importsMax: { copper_ingot: 6, redstone: 100 }` 下规划 `12/min` 灌注合金，返回 `INFEASIBLE` 与 `minimal_fixes`（铜锭缺口 `6/min` 或目标降至 `6/min`）。
+    - `L2c`：`6/min` 灌注合金规划返回 `OPTIMAL / PASS` 与 `build_hint: { blueprintId: "mek_alloy_factory", recommendedCount: 1 }`。
+  - **真实模型中文指令“先规划再建线 + 实测产能对账”L3 PASS**（[report.json](logs/v64-planner-live/2026-12-30T18-42-18-651Z/report.json)，耗时约 1 分 20 秒）：
+    - 玩家 `SIMV52Player` 发送中文指令要求先用规划器核验 `6/min` 灌注合金方案再建造全自动产线并生产 3 个成品；真实 `deepseek-flash` 依次调用 `mek_plan_factory`（`OPTIMAL / PASS`）与 `mek_alloy_factory`（`mode: "build", count: 3`），目标以 `completed` 结束（`builtProduced: 3`、`energyGained: 3840`）。
+    - RCON 独立审计确认双原料木桶与双漏斗全空，成品木桶实有 `[{count: 3, Slot: 0b, id: "mekanism:alloy_infused"}]`。
+    - 实测产能对账：规划稳态速率 `6/min`，实测 3 件冷启动耗时 `702 ticks`（600 ticks 净灌注 + ~102 ticks 漏斗/管道冷启动延迟），实测速率 `5.13/min`。
+- **离线回归与主服部署**：
+  - `pnpm build`、`pnpm schema`、`pnpm test` **772/772 全绿（0 失败、0 跳过）**（含新增 [test/v64-industrial-planner.test.ts](test/v64-industrial-planner.test.ts) 6 项专项单测），`git diff --check` 通过。
+  - 已在主服无真实玩家在线时保存停服、备份 V6.1 桥接 JAR 至 `D:\Games\MinecraftServers\mod-staging\sim-bridge-neoforge-1.21.1-0.1.0.v61.bak.jar`（60,595 B）、部署 V6.4 `sim-bridge-neoforge-1.21.1-0.1.0.jar`（73,364 B）并重启主服（`25565`/`4319`，实时核验 `machineInspection: true`、`machineConfiguration: true`、`snapshotExport: true`、14 模组全加载且 `snapshot.export(16)` 返回真实配置与 `configDigest`）；`mc-industrial-planner` 本地常驻 `http://127.0.0.1:4325`（`/health HTTP 200`）；`SIMCompanion` 已携带 `SIM_PLANNER_URL=http://127.0.0.1:4325` 重启入服（`http://127.0.0.1:4318 HTTP 200`、`tokensanywhere/deepseek-flash`）。
+  - **未宣称完成项**：自动跨层/多机种复杂产线施工蓝图（如选矿翻倍线/多级电路线自动建造）与 GUI 面板前端仍留在后续路线图。
+
 ## 2026-12-30 · V6.1/V6.2 机器侧面配置、全自动灌注合金产线实机通过 + 1.21.1 实用便利模组部署
 
 在分支 `feat/sim-v5.2-mekanism` 上完成 V6.1 Mekanism 机器侧面配置与自动输出（`machine.configure` / `mek_configure_machine`）、V6.2 全自动灌注合金产线（`mek_alloy_factory`），以及主服与 PrismLauncher 客户端便利模组的安装与实机联调：

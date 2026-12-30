@@ -1,0 +1,243 @@
+export type PlannerErrorCode =
+  | 'PLANNER_UNAVAILABLE'
+  | 'PLANNER_TIMEOUT'
+  | 'PLANNER_HTTP_ERROR'
+  | 'PLANNER_BAD_RESPONSE';
+
+export type PlannerFailure = {
+  ok: false;
+  error: { code: PlannerErrorCode; message: string; status?: number };
+};
+
+export type PlannerResult<T> = { ok: true; data: T } | PlannerFailure;
+
+export type PlannerHealth = {
+  ok: boolean;
+  service?: string;
+  snapshots?: string[];
+  [key: string]: unknown;
+};
+
+export type ResolveCandidate = {
+  id?: string;
+  resource?: string;
+  item?: string;
+  name?: string;
+  [key: string]: unknown;
+};
+
+export type ResolveResponse = {
+  status: 'resolved' | 'ambiguous' | 'unsupported';
+  candidates?: Array<ResolveCandidate | string>;
+  question?: string | null;
+  request?: Record<string, unknown> | null;
+  defaults_applied?: unknown;
+  [key: string]: unknown;
+};
+
+export type FactoryPlan = {
+  schema?: string;
+  plan_id?: string;
+  snapshot?: string;
+  snapshot_digest?: string;
+  solve?: string;
+  verify?: string;
+  verify_mode?: string;
+  stale?: boolean;
+  groups?: Array<Record<string, unknown>>;
+  power?: Record<string, unknown>;
+  edges?: unknown[];
+  imports?: Record<string, unknown>;
+  byproducts?: Record<string, unknown>;
+  delivered?: Record<string, unknown>;
+  excluded_routes?: unknown[];
+  sccs?: unknown[];
+  data_gaps?: unknown[];
+  diagnostics?: unknown[];
+  minimal_fixes?: unknown[];
+  build_hint?: unknown;
+  [key: string]: unknown;
+};
+
+export type CreatePlanResponse = {
+  plan_id?: string;
+  status?: string;
+  plan: FactoryPlan;
+  [key: string]: unknown;
+};
+
+export type VerifyPlanResponse = {
+  verify: 'PASS' | 'FAIL';
+  stale: boolean;
+  report?: unknown;
+  [key: string]: unknown;
+};
+
+export type ResolveParams = {
+  text: string;
+  snapshot?: string;
+  snapshot_data?: unknown;
+  [key: string]: unknown;
+};
+
+export type CreatePlanParams = {
+  request: Record<string, unknown>;
+  snapshot_data?: unknown;
+  verify?: boolean;
+  sim_bridge_export?: unknown;
+  simBridgeExport?: unknown;
+  [key: string]: unknown;
+};
+
+export type VerifyPlanParams = {
+  plan_id?: string;
+  plan?: FactoryPlan;
+  snapshot?: string;
+  snapshot_data?: unknown;
+  check_periods?: number;
+  storage_capacity?: number;
+  [key: string]: unknown;
+};
+
+export type IndustrialPlannerClientOptions = {
+  baseUrl?: string;
+  timeoutMs?: number;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function trimTrailingSlash(url: string): string {
+  return url.replace(/\/+$/u, '');
+}
+
+export class IndustrialPlannerClient {
+  readonly baseUrl: string;
+  readonly timeoutMs: number;
+
+  constructor(baseUrlOrOptions: string | IndustrialPlannerClientOptions = {}) {
+    const options = typeof baseUrlOrOptions === 'string' ? { baseUrl: baseUrlOrOptions } : baseUrlOrOptions;
+    this.baseUrl = trimTrailingSlash(
+      options.baseUrl?.trim() || process.env.SIM_PLANNER_URL?.trim() || 'http://127.0.0.1:4325',
+    );
+    this.timeoutMs = options.timeoutMs ?? 10_000;
+  }
+
+  private async requestJson<T>(
+    method: 'GET' | 'POST',
+    path: string,
+    body: unknown,
+    signal: AbortSignal | undefined,
+    validate: (data: unknown) => T | undefined,
+  ): Promise<PlannerResult<T>> {
+    const timeout = AbortSignal.timeout(this.timeoutMs);
+    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}${path}`, {
+        method,
+        ...(body === undefined ? {} : {
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+        signal: combined,
+      });
+    } catch (error) {
+      if (timeout.aborted) {
+        return {
+          ok: false,
+          error: { code: 'PLANNER_TIMEOUT', message: `规划器请求超时（${path}，${this.timeoutMs}ms）` },
+        };
+      }
+      const detail = error instanceof Error ? error.message : String(error);
+      return {
+        ok: false,
+        error: { code: 'PLANNER_UNAVAILABLE', message: `无法连接规划器 ${this.baseUrl}：${detail}` },
+      };
+    }
+    if (!response.ok) {
+      return {
+        ok: false,
+        error: {
+          code: 'PLANNER_HTTP_ERROR',
+          message: `规划器返回 HTTP ${response.status}（${path}）`,
+          status: response.status,
+        },
+      };
+    }
+    let parsed: unknown;
+    try {
+      parsed = await response.json();
+    } catch (error) {
+      if (timeout.aborted) {
+        return {
+          ok: false,
+          error: { code: 'PLANNER_TIMEOUT', message: `规划器请求超时（${path}，${this.timeoutMs}ms）` },
+        };
+      }
+      const detail = error instanceof Error ? error.message : String(error);
+      return {
+        ok: false,
+        error: { code: 'PLANNER_BAD_RESPONSE', message: `规划器返回非 JSON 响应：${detail}` },
+      };
+    }
+    const data = validate(parsed);
+    if (data === undefined) {
+      return {
+        ok: false,
+        error: { code: 'PLANNER_BAD_RESPONSE', message: `规划器响应格式不符合预期（${path}）` },
+      };
+    }
+    return { ok: true, data };
+  }
+
+  health(signal?: AbortSignal) {
+    return this.requestJson<PlannerHealth>('GET', '/health', undefined, signal,
+      data => isRecord(data) && typeof data.ok === 'boolean' ? data as PlannerHealth : undefined);
+  }
+
+  resolve(params: ResolveParams, signal?: AbortSignal) {
+    return this.requestJson<ResolveResponse>('POST', '/v1/resolve', params, signal, data => {
+      if (!isRecord(data)) return undefined;
+      if (data.status !== 'resolved' && data.status !== 'ambiguous' && data.status !== 'unsupported') {
+        return undefined;
+      }
+      return data as ResolveResponse;
+    });
+  }
+
+  createPlan(params: CreatePlanParams, signal?: AbortSignal) {
+    const legacyExport = params.simBridgeExport;
+    const liveExport = params.sim_bridge_export ?? legacyExport;
+    const { simBridgeExport: _legacy, ...rest } = params;
+    const body: Record<string, unknown> = {
+      ...rest,
+      ...(liveExport === undefined ? {} : { sim_bridge_export: liveExport }),
+    };
+    delete body.simBridgeExport;
+    return this.requestJson<CreatePlanResponse>('POST', '/v1/plans', body, signal, data => {
+      if (!isRecord(data)) return undefined;
+      if (isRecord(data.plan)) {
+        return {
+          ...data,
+          ...(typeof data.plan_id === 'string' ? { plan_id: data.plan_id } : {}),
+          ...(typeof data.status === 'string' ? { status: data.status } : {}),
+          plan: data.plan as FactoryPlan,
+        };
+      }
+      if ('solve' in data || 'groups' in data) {
+        return { plan: data as FactoryPlan, ...(typeof data.plan_id === 'string' ? { plan_id: data.plan_id } : {}) };
+      }
+      return undefined;
+    });
+  }
+
+  verifyPlan(params: VerifyPlanParams, signal?: AbortSignal) {
+    return this.requestJson<VerifyPlanResponse>('POST', '/v1/verify', params, signal, data => {
+      if (!isRecord(data) || (data.verify !== 'PASS' && data.verify !== 'FAIL')) return undefined;
+      if (typeof data.stale !== 'boolean') return undefined;
+      return data as VerifyPlanResponse;
+    });
+  }
+}

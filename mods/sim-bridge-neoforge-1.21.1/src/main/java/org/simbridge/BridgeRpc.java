@@ -197,6 +197,13 @@ final class BridgeRpc {
                 }
                 flag(o, "ejecting");
             }
+            case "snapshot.export" -> {
+                fields(o, "radius");
+                if (o.has("radius")) {
+                    JsonElement v = o.get("radius");
+                    require(integer(v) && v.getAsLong() >= 1 && v.getAsLong() <= 32);
+                }
+            }
             default -> throw new Failure(-32601, "Method not found");
         }
     }

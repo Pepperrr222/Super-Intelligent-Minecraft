@@ -63,7 +63,7 @@ final class MachineInspect {
         return null;
     }
 
-    private static Boolean active(BlockState state, BlockEntity entity) {
+    static Boolean active(BlockState state, BlockEntity entity) {
         if (entity != null) {
             for (String name : new String[]{"getActive", "isActive"}) {
                 try {
@@ -82,8 +82,8 @@ final class MachineInspect {
         return null;
     }
 
-    private static JsonObject energy(ServerLevel level, BlockPos block, BlockState state,
-                                     BlockEntity entity, String blockId) {
+    static JsonObject energy(ServerLevel level, BlockPos block, BlockState state,
+                             BlockEntity entity, String blockId) {
         EnergyProbe.Reading reflected = EnergyProbe.reflect(entity);
         if (reflected != null)
             return energy(reflected.stored(), reflected.capacity(), isMekanism(blockId, entity) ? "J" : "FE");

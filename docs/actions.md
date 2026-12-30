@@ -1,5 +1,24 @@
 # 底层动作目录
 
+### 2026-12-31 · V6.4 工业规划器与实时快照导出
+
+SIM-Bridge 握手新增 `snapshotExport: true` 声明后，可通过只读 RPC `snapshot.export`（参数仅 `radius`，1–32，默认 24；`isBridgeWrite` 返回 `false`）导出 `sim-snapshot-export.v1` 实时快照：Mekanism 配置摘要、配置 digest、已加载区块内半径范围最多 64 台机器资产（`assetId`/`machineType`/`position`/`dimension`/`active`/`idleFraction`/可选 `energy`）。查询只在服务端主线程执行，仅遍历已加载区块，不强制加载区块或产生写副作用；反射读取配置失败时记录 `dataGaps` 并回退 Mekanism 10.7.20 默认值。
+
+配置 `SIM_PLANNER_URL`（或运行选项 `plannerUrl`）且服务端加载 `mekanism` 时，会话额外挂载只读技能 `mek_plan_factory`（`risk: "low"`、`idempotent: true`，参数见 [mekanism-skills.schema.json](mekanism-skills.schema.json)）。未配置规划器或未加载 Mekanism 时不挂载、零开销。
+
+| 参数 | 约束和含义 |
+| --- | --- |
+| `target` | 必填，物品 ID 或中文/英文名称；名称歧义时通过规划器 `/v1/resolve` 返回 `blocked`、`AMBIGUOUS_TARGET` 与候选列表，不猜测 |
+| `perMinute` | 必填，正数，目标每分钟产量 |
+| `importsMax` | 可选，外部原料每分钟上限映射 |
+| `gridMaxJPerTick` | 可选，非负电网功率上限（J/t） |
+| `allowGenerators` | 默认 `true`，是否允许规划发电机 |
+| `allowVoid` | 默认 `false`，是否允许副产物丢弃 |
+| `reuseExisting` | 默认 `true`，是否复用实时快照中已有机器 |
+| `scanRadius` | 4–32，默认 24，传给 `snapshot.export` 的扫描半径 |
+
+技能优先调用 `snapshot.export` 合并实时快照资产；旧桥接无该能力或导出失败时回退静态 `mekanism-1.21.1` 快照并标记 `liveSnapshotUsed: false`。随后调用规划器 `/v1/plans`（`verify: true`、`verify_mode: "practical"`），返回完整 `plan`（新建/复用、功率、物流边、`minimal_fixes`、`build_hint` 等）与中文摘要。规划器不可达或超时返回 `PLANNER_UNAVAILABLE` / `PLANNER_TIMEOUT` 结构化失败，不抛未捕获异常。
+
 ### 2026-12-30 · Mekanism 会话技能
 
 在 Minecraft 1.21.1 上，连接 SIM-Bridge 且服务端加载 `mekanism` 后，伙伴可使用 [mek_metallurgic_infuse](mekanism-skills.schema.json)。这是动态技能，底层动作与查询 Schema 保持不变。工作台制作冶金灌注机、能量板和发电机仍使用 `craft_item`。发电机配方还需要 `mekanismgenerators`。

@@ -2041,6 +2041,7 @@ export class AgentLoop {
   private skillOperations(skill: CompanionSkillInvocation): string[] {
     switch (skill.id) {
       case 'mek_inspect_machine': return [];
+      case 'mek_plan_factory': return [];
       case 'mek_configure_machine': return ['mek_configure_machine'];
       case 'mek_power_line': return skill.params.mode === 'build' ? ['equip', 'place'] : [];
       case 'mek_logistics_line': return skill.params.mode === 'build'
