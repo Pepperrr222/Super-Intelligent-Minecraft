@@ -81,6 +81,36 @@ public final class ProtocolChecks {
         expect("snapshot.export", "{\"radius\":\"24\"}", -32602);
         expect("snapshot.export", "{\"radius\":null}", -32602);
         expect("snapshot.export", "{\"radius\":24,\"extra\":1}", -32602);
+        expect("catalog.export", "{}", 0);
+        expect("catalog.export", "{\"modFilter\":\"mekanism,create\",\"maxRecipes\":5000,\"includeTags\":false}", 0);
+        expect("catalog.export", "{\"modFilter\":\"\",\"maxRecipes\":1,\"includeTags\":true}", 0);
+        expect("catalog.export", "{\"maxRecipes\":0}", -32602);
+        expect("catalog.export", "{\"maxRecipes\":5001}", -32602);
+        expect("catalog.export", "{\"maxRecipes\":1.5}", -32602);
+        expect("catalog.export", "{\"maxRecipes\":\"10\"}", -32602);
+        expect("catalog.export", "{\"maxRecipes\":null}", -32602);
+        expect("catalog.export", "{\"maxRecipes\":[]}", -32602);
+        expect("catalog.export", "{\"modFilter\":1}", -32602);
+        expect("catalog.export", "{\"modFilter\":null}", -32602);
+        expect("catalog.export", "{\"modFilter\":[\"mekanism\"]}", -32602);
+        expect("catalog.export", "{\"modFilter\":\"" + "a".repeat(512) + "\"}", 0);
+        expect("catalog.export", "{\"modFilter\":\"" + "a".repeat(513) + "\"}", -32602);
+        expect("catalog.export", "{\"modFilter\":\"" + "a,".repeat(31) + "a\"}", 0);
+        expect("catalog.export", "{\"modFilter\":\"" + "a,".repeat(32) + "a\"}", -32602);
+        expect("catalog.export", "{\"includeTags\":\"true\"}", -32602);
+        expect("catalog.export", "{\"includeTags\":1}", -32602);
+        expect("catalog.export", "{\"includeTags\":[]}", -32602);
+        expect("catalog.export", "{\"extra\":1}", -32602);
+        expect("world_topology.export", "{}", 0);
+        expect("world_topology.export", "{\"radius\":1}", 0);
+        expect("world_topology.export", "{\"radius\":32}", 0);
+        expect("world_topology.export", "{\"radius\":0}", -32602);
+        expect("world_topology.export", "{\"radius\":33}", -32602);
+        expect("world_topology.export", "{\"radius\":24.5}", -32602);
+        expect("world_topology.export", "{\"radius\":\"24\"}", -32602);
+        expect("world_topology.export", "{\"radius\":null}", -32602);
+        expect("world_topology.export", "{\"radius\":[]}", -32602);
+        expect("world_topology.export", "{\"radius\":24,\"extra\":1}", -32602);
         energyProbe();
         expect("bridge.handshake", "{\"protocolVersion\":2}", -32602);
         expect("bridge.handshake", "{\"protocolVersion\":\"1\"}", -32602);
@@ -220,26 +250,36 @@ public final class ProtocolChecks {
     }
 
     private static void largeMessages(int port) throws IOException {
-        final int limit = 4 * 1024 * 1024;
+        final int rpcLimit = 1024 * 1024;
+        final int frameLimit = 4 * 1024 * 1024;
         String request = request("registry.snapshot", "{}");
         byte[] expected = RPC.reply(request).getBytes(UTF_8);
         byte[] requestBytes = request.getBytes(UTF_8);
-        byte[] exact = Arrays.copyOf(requestBytes, limit);
-        Arrays.fill(exact, requestBytes.length, limit, (byte)' ');
+        byte[] exact = Arrays.copyOf(requestBytes, rpcLimit);
+        Arrays.fill(exact, requestBytes.length, rpcLimit, (byte)' ');
         try (Socket s = connect(port, false)) {
             send(s, 129, exact);
             check(Arrays.equals(read(s, 1), expected));
-            send(s, 1, Arrays.copyOf(exact, limit / 2));
-            send(s, 128, Arrays.copyOfRange(exact, limit / 2, limit));
+            send(s, 1, Arrays.copyOf(exact, rpcLimit / 2));
+            send(s, 128, Arrays.copyOfRange(exact, rpcLimit / 2, rpcLimit));
             check(Arrays.equals(read(s, 1), expected));
+
+            byte[] tooLarge = Arrays.copyOf(requestBytes, rpcLimit + 1);
+            Arrays.fill(tooLarge, requestBytes.length, rpcLimit + 1, (byte)' ');
+            send(s, 129, tooLarge);
+            JsonObject error = JsonParser.parseString(new String(read(s, 1), UTF_8)).getAsJsonObject();
+            check(error.getAsJsonObject("error").get("code").getAsInt() == -32600);
+            check("Request too large".equals(error.getAsJsonObject("error").get("message").getAsString()));
         }
-        // An oversized header must be rejected before waiting for its mask and payload.
-        for (int prefix : new int[]{0, limit / 2}) {
+        // An oversized WebSocket frame header must be rejected before waiting for its mask and payload.
+        byte[] frameExact = Arrays.copyOf(requestBytes, frameLimit);
+        Arrays.fill(frameExact, requestBytes.length, frameLimit, (byte)' ');
+        for (int prefix : new int[]{0, frameLimit / 2}) {
             try (Socket s = connect(port, false)) {
-                if (prefix > 0) send(s, 1, Arrays.copyOf(exact, prefix));
+                if (prefix > 0) send(s, 1, Arrays.copyOf(frameExact, prefix));
                 int first = prefix == 0 ? 129 : 128;
                 s.getOutputStream().write(ByteBuffer.allocate(10).put((byte)first).put((byte)255)
-                        .putLong(limit - prefix + 1L).array());
+                        .putLong(frameLimit - prefix + 1L).array());
                 check(ByteBuffer.wrap(read(s, 8)).getShort() == 1009);
             }
         }
@@ -259,7 +299,7 @@ public final class ProtocolChecks {
         }
         BridgeRpc large = new BridgeRpc((method, params) -> snapshot);
         byte[] reply = large.reply(request).getBytes(UTF_8);
-        check(reply.length > limit);
+        check(reply.length > frameLimit);
         try (var server = new SimBridgeWebSocketServer(HOST, 0, large::reply);
              Socket s = connect(server.port(), false)) {
             send(s, 129, requestBytes);
@@ -267,7 +307,7 @@ public final class ProtocolChecks {
             send(s, 137, new byte[]{42});
             check(Arrays.equals(read(s, 10), new byte[]{42}));
         }
-        System.out.println("4 MiB input boundary and " + reply.length + "-byte snapshot passed");
+        System.out.println("1 MiB RPC boundary, 4 MiB frame boundary and " + reply.length + "-byte snapshot passed");
     }
 
     public static final class FakeEnergyContainer {

@@ -10,6 +10,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
@@ -33,6 +34,15 @@ public final class SimBridge {
     public SimBridge() {
         NeoForge.EVENT_BUS.addListener(this::start);
         NeoForge.EVENT_BUS.addListener(this::stop);
+        if (FMLEnvironment.dist.isClient()) {
+            try {
+                Class.forName("org.simbridge.JeiDumpSupport")
+                        .getDeclaredMethod("registerClient")
+                        .invoke(null);
+            } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+                LOG.warn("SIM-Bridge client JEI hook unavailable: {}", e.toString());
+            }
+        }
     }
 
     private static String setting(String key, String fallback) {
@@ -91,6 +101,8 @@ public final class SimBridge {
                 result.addProperty("machineInspection", true);
                 result.addProperty("machineConfiguration", true);
                 result.addProperty("snapshotExport", true);
+                result.addProperty("catalogExport", true);
+                result.addProperty("worldTopologyExport", true);
                 JsonObject channels = networkChannels();
                 if (channels != null) result.add("networkChannels", channels);
             } else {
@@ -98,12 +110,14 @@ public final class SimBridge {
             }
             return result;
         }
+        if (method.equals("catalog.export")) return CatalogExport.export(server, params);
         ServerPlayer player = server.getPlayerList().getPlayerByName(username);
         if (player == null || player.isRemoved() || !player.isAlive()) throw new BridgeRpc.Failure("Player unavailable");
         if (method.equals("world.interact_face")) return FaceInteraction.use(player, params);
         if (method.equals("machine.inspect")) return MachineInspect.inspect(player, params);
         if (method.equals("machine.configure")) return MachineSideConfig.configure(player, params);
         if (method.equals("snapshot.export")) return SnapshotExport.export(player, params);
+        if (method.equals("world_topology.export")) return WorldTopologyExport.export(player, params);
         return Windows.handle(player, method, params);
     }
 

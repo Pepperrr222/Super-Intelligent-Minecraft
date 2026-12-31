@@ -7,6 +7,7 @@ import com.google.gson.stream.JsonToken;
 import java.io.IOException;
 import java.io.StringReader;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Set;
 import java.util.concurrent.CompletionException;
@@ -21,6 +22,9 @@ final class BridgeRpc {
     private static final Set<String> SIDE_MODES = Set.of(
             "none", "input", "input_1", "input_2", "output", "output_1", "output_2", "input_output", "energy", "extra");
     private static final BigDecimal MAX_ID = BigDecimal.valueOf(9007199254740991L);
+    private static final int MAX_REQUEST_BYTES = 1024 * 1024;
+    private static final int MAX_MOD_FILTER_LENGTH = 512;
+    private static final int MAX_MOD_FILTER_ENTRIES = 32;
     private final BiFunction<String, JsonObject, JsonObject> dispatch;
 
     BridgeRpc(BiFunction<String, JsonObject, JsonObject> dispatch) {
@@ -38,6 +42,9 @@ final class BridgeRpc {
         response.addProperty("jsonrpc", "2.0");
         response.add("id", JsonNull.INSTANCE);
         try {
+            if (message.getBytes(StandardCharsets.UTF_8).length > MAX_REQUEST_BYTES) {
+                throw new Failure(-32600, "Request too large");
+            }
             JsonElement root;
             try (JsonReader reader = new JsonReader(new StringReader(message))) {
                 root = parse(reader, 0);
@@ -198,6 +205,30 @@ final class BridgeRpc {
                 flag(o, "ejecting");
             }
             case "snapshot.export" -> {
+                fields(o, "radius");
+                if (o.has("radius")) {
+                    JsonElement v = o.get("radius");
+                    require(integer(v) && v.getAsLong() >= 1 && v.getAsLong() <= 32);
+                }
+            }
+            case "catalog.export" -> {
+                fields(o, "modFilter", "maxRecipes", "includeTags");
+                if (o.has("modFilter")) {
+                    require(string(o.get("modFilter")));
+                    String filter = o.get("modFilter").getAsString();
+                    require(filter.length() <= MAX_MOD_FILTER_LENGTH);
+                    int entries = 0;
+                    for (String part : filter.split(",")) {
+                        if (!part.trim().isEmpty() && ++entries > MAX_MOD_FILTER_ENTRIES) require(false);
+                    }
+                }
+                if (o.has("maxRecipes")) {
+                    JsonElement v = o.get("maxRecipes");
+                    require(integer(v) && v.getAsLong() >= 1 && v.getAsLong() <= 5000);
+                }
+                flag(o, "includeTags");
+            }
+            case "world_topology.export" -> {
                 fields(o, "radius");
                 if (o.has("radius")) {
                     JsonElement v = o.get("radius");

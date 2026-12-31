@@ -1,5 +1,25 @@
 # 底层动作目录
 
+### 2026-12-31 · V6.6 Phase 2 动态目录、世界拓扑与 ModDB 百科
+
+SIM-Bridge 握手新增 `catalogExport: true` 与 `worldTopologyExport: true`。两个新增 RPC 均为**严格只读**（`isBridgeWrite` 返回 `false`，不产生世界写操作），参数只接受标量，且仅在服务端主线程执行：
+
+- `catalog.export`（参数：`modFilter?: string` 逗号分隔模组 ID、`maxRecipes?: int` 1–5000 默认 2000、`includeTags?: boolean` 默认 `true`）返回 `sim-catalog-export.v1`：`loadedMods`、`catalogDigest`、`items`（ID/模组/堆叠上限/物品标签）、`tags`（物品标签到成员 ID）、`recipes`（通过 `Recipe.CODEC` 编码真实有效配方，单条失败记入 `dataGaps` 不中断整体导出）、`configs`（Mekanism 配置摘要与 Create 配置尽力反射）及 `dataGaps`。
+- `world_topology.export`（参数：`radius?: int` 1–32 默认 24）返回 `sim-world-topology.v1`：在玩家附近已加载区块优先基于 NeoForge `ItemHandler` / `EnergyStorage` / `FluidHandler` Capability 与 Mekanism / Create / 原版容器、漏斗等识别节点与管道/线缆/传送带，按物品、能量、流体、动能介质执行有界只读 BFS 重建邻接与线缆连通边，并为能量子网分配 `powerGridId`（`grid-N`）；输出 `nodes`、`edges` 及截断/缺口 `dataGaps`。
+
+客户端选项在 `FMLEnvironment.dist == Dist.CLIENT` 时注册 `/sim-dump-jei` 命令，通过纯反射访问 JEI 运行时导出 `sim-jei-dump.v1` 到 `sim-exports/jei-dump.json`（类别与催化剂、物品中英文名/提示/JEI/Ponder 字段）；Dedicated Server 不加载 JEI 客户端类，也不依赖 JEI，未安装 JEI 时命令静默跳过。
+
+配置 `SIM_PLANNER_URL`（或运行选项 `plannerUrl`）即挂载只读技能 `mod_lookup_knowledge`（`risk: "low"`、`idempotent: true`，不要求服务端加载 Mekanism；参数见 [mekanism-skills.schema.json](mekanism-skills.schema.json)），调用规划器 `GET /v1/moddb/search` 检索已入库 ModDB，返回结构化 `items` / `recipes` / `machines` / `entries` 与精炼中文 `summary`（含物品中英文名、配方输入产物链路、机器催化剂与 JEI/Ponder 用法提示）：
+
+| 参数 | 约束和含义 |
+| --- | --- |
+| `query` | 必填，1–100 字符，中英文名、物品/配方/机器 ID、Tag、JEI/Ponder 关键词 |
+| `kind` | `"all"`（默认）、`"item"`、`"recipe"` 或 `"machine"` |
+| `limit` | 1–15，默认 6，每类返回上限 |
+| `packDigest` | 可选，指定已入库 `pack_digest`；省略时规划器使用最新入库包 |
+
+TypeScript 侧 `ModBridgeClient` 新增 `exportCatalog` / `exportWorldTopology`，`IndustrialPlannerClient` 新增 `ingestModDb`、`searchModDb`、`ingestWorldTopology` 与 `createDeltaPlan`，供后续数据入库与增量建厂调度层复用。`sim-v4-0` 基础提示词哈希保持不变。
+
 ### 2026-12-31 · V6.4 工业规划器与实时快照导出
 
 SIM-Bridge 握手新增 `snapshotExport: true` 声明后，可通过只读 RPC `snapshot.export`（参数仅 `radius`，1–32，默认 24；`isBridgeWrite` 返回 `false`）导出 `sim-snapshot-export.v1` 实时快照：Mekanism 配置摘要、配置 digest、已加载区块内半径范围最多 64 台机器资产（`assetId`/`machineType`/`position`/`dimension`/`active`/`idleFraction`/可选 `energy`）。查询只在服务端主线程执行，仅遍历已加载区块，不强制加载区块或产生写副作用；反射读取配置失败时记录 `dataGaps` 并回退 Mekanism 10.7.20 默认值。

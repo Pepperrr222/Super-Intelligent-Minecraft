@@ -60,6 +60,12 @@ export const mekPlanTradeoffParams = z.strictObject({
   reuseExisting: z.boolean().default(true),
   scanRadius: z.int().min(4).max(32).default(24),
 });
+export const modLookupKnowledgeParams = z.strictObject({
+  query: z.string().trim().min(1).max(100),
+  kind: z.enum(['all', 'item', 'recipe', 'machine']).default('all'),
+  limit: z.int().min(1).max(15).default(6),
+  packDigest: z.string().trim().min(1).optional(),
+});
 export const mekanismSkillSchema = z.discriminatedUnion('id', [
   z.strictObject({ id: z.literal('mek_metallurgic_infuse'), params: mekMetallurgicInfuseParams }),
   z.strictObject({ id: z.literal('mek_inspect_machine'), params: mekInspectParams }),
@@ -69,4 +75,5 @@ export const mekanismSkillSchema = z.discriminatedUnion('id', [
   z.strictObject({ id: z.literal('mek_alloy_factory'), params: mekAlloyFactoryParams }),
   z.strictObject({ id: z.literal('mek_plan_factory'), params: mekPlanFactoryParams }),
   z.strictObject({ id: z.literal('mek_plan_tradeoff'), params: mekPlanTradeoffParams }),
+  z.strictObject({ id: z.literal('mod_lookup_knowledge'), params: modLookupKnowledgeParams }),
 ]);

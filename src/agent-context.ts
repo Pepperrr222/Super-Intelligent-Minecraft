@@ -244,6 +244,10 @@ export function buildDecisionContext(input: RuntimeKnowledgeOptions & {
   if (tradeoff && /权衡|帕累托|耗时.{0,8}耗材|省材料|最省|最快|极速|多久|耦合|死锁|自举|budget|tradeoff|pareto/iu.test(lineText)) {
     promptHints += '\nmek_plan_tradeoff ' + tradeoff.description + ' 调用 {"id":"mek_plan_tradeoff","params":{"target":"mekanism:alloy_infused","totalQuantity":180,"mode":"two_phase","preference":"balanced"}}。';
   }
+  const knowledge = skills?.get('mod_lookup_knowledge');
+  if (knowledge && /百科|知识|moddb|mod lookup|怎么合成|如何合成|怎么获得|如何获得|获取方式|有什么用途|用途|做什么用|配方查询|查配方|JEI|Ponder/iu.test(lineText)) {
+    promptHints += '\nmod_lookup_knowledge ' + knowledge.description + ' 调用 {"id":"mod_lookup_knowledge","params":{"query":"灌注合金","kind":"all","limit":6}}。';
+  }
   const modRecipes: string[] = [];
   if (input.loadedMods?.length && input.recipeProvider && input.tagRegistry) {
     const tags = input.tagRegistry;

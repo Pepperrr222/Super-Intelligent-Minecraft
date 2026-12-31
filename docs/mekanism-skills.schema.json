@@ -640,6 +640,54 @@
         "params"
       ],
       "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "const": "mod_lookup_knowledge"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "kind": {
+              "default": "all",
+              "type": "string",
+              "enum": [
+                "all",
+                "item",
+                "recipe",
+                "machine"
+              ]
+            },
+            "limit": {
+              "default": 6,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 15
+            },
+            "packDigest": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "params"
+      ],
+      "additionalProperties": false
     }
   ]
 }

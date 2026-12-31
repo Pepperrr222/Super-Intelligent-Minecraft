@@ -8,12 +8,16 @@ import {
 import {
   IndustrialPlannerClient,
   type FactoryPlan,
+  type ModDbItem,
+  type ModDbMachine,
+  type ModDbRecipe,
+  type ModDbSearchResponse,
   type PlannerFailure,
   type ResolveCandidate,
   type TradeoffOption,
   type TradeoffResponse,
 } from '../planner-client.js';
-import { mekPlanFactoryParams, mekPlanTradeoffParams } from './mekanism-params.js';
+import { mekPlanFactoryParams, mekPlanTradeoffParams, modLookupKnowledgeParams } from './mekanism-params.js';
 
 export const MEKANISM_STATIC_SNAPSHOT = 'mekanism-1.21.1';
 
@@ -22,6 +26,7 @@ export type PlannerSkillOptions = { snapshotExport?: boolean };
 
 type PlanParams = z.infer<typeof mekPlanFactoryParams>;
 type TradeoffParams = z.infer<typeof mekPlanTradeoffParams>;
+type LookupParams = z.infer<typeof modLookupKnowledgeParams>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -598,6 +603,197 @@ async function planTradeoff(
   return { status: 'succeeded', output };
 }
 
+function asString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+function asStringList(value: unknown): string[] {
+  if (typeof value === 'string') return value.trim() ? [value.trim()] : [];
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+    .map(entry => entry.trim());
+}
+
+function itemLabel(item: ModDbItem): string {
+  const zh = asString(item.zhCn);
+  const en = asString(item.enUs);
+  const id = asString(item.id) ?? '未知物品';
+  if (zh && en && zh !== en) return `${zh}（${en}，${id}）`;
+  if (zh) return `${zh}（${id}）`;
+  if (en) return `${en}（${id}）`;
+  return id;
+}
+
+function itemTips(item: ModDbItem): string[] {
+  return [...new Set([
+    ...asStringList(item.tooltip),
+    ...asStringList(item.jeiInfo),
+    ...asStringList(item.ponderText),
+  ])].slice(0, 6);
+}
+
+const ID_LIKE = /^#?[a-z0-9_.-]+:[a-z0-9_./-]+$/u;
+
+function collectRecipeRefs(
+  data: unknown,
+  inputs: Set<string>,
+  outputs: Set<string>,
+  depth = 0,
+  bucket: 'input' | 'output' = 'input',
+) {
+  if (depth > 5 || inputs.size + outputs.size >= 48) return;
+  if (typeof data === 'string') {
+    if (ID_LIKE.test(data)) (bucket === 'output' ? outputs : inputs).add(data);
+    return;
+  }
+  if (Array.isArray(data)) {
+    for (const entry of data) collectRecipeRefs(entry, inputs, outputs, depth + 1, bucket);
+    return;
+  }
+  if (!isRecord(data)) return;
+  for (const [key, value] of Object.entries(data)) {
+    const lower = key.toLowerCase();
+    let next = bucket;
+    if (/(output|result|product|yield)/u.test(lower)) next = 'output';
+    else if (/(input|ingredient|consume|require|tag|key)/u.test(lower)) next = 'input';
+    if (ID_LIKE.test(key) && !key.startsWith('#')) {
+      (next === 'output' ? outputs : inputs).add(key);
+      continue;
+    }
+    collectRecipeRefs(value, inputs, outputs, depth + 1, next);
+  }
+}
+
+function describeRecipe(recipe: ModDbRecipe): string {
+  const id = asString(recipe.id) ?? '未知配方';
+  const type = asString(recipe.type) ?? '未知类型';
+  const inputs = new Set<string>();
+  const outputs = new Set<string>();
+  collectRecipeRefs(recipe.data, inputs, outputs);
+  const inputText = inputs.size ? [...inputs].slice(0, 6).join('、') : '未知';
+  const outputText = outputs.size ? [...outputs].slice(0, 6).join('、') : '未知';
+  return `配方 ${id}（${type}）：输入/原料 ${inputText} -> 产出 ${outputText}`;
+}
+
+function describeMachine(machine: ModDbMachine): string {
+  const type = asString(machine.recipeType) ?? '未知类型';
+  const title = asString(machine.title) ?? type;
+  const catalysts = asStringList(machine.catalysts);
+  const items = Array.isArray(machine.items) ? machine.items : [];
+  const catalystText = catalysts.length ? catalysts.slice(0, 6).join('、') : '无';
+  const parts = [`机器/配方类型 ${title}（${type}）：催化剂 ${catalystText}`];
+  const tips = new Set<string>();
+  for (const item of items) {
+    const label = itemLabel(item);
+    for (const tip of itemTips(item)) tips.add(`${label}：${tip}`);
+  }
+  for (const tip of [
+    ...asStringList(machine.tooltip),
+    ...asStringList(machine.jeiInfo),
+    ...asStringList(machine.ponderText),
+  ]) tips.add(tip);
+  if (tips.size) {
+    parts.push(`JEI/Ponder/用法提示：${[...tips].slice(0, 4).join('；')}`);
+  } else {
+    parts.push('JEI/Ponder/用法提示：暂无，可用 machine.inspect/machine.configure 查看端口与侧向配置');
+  }
+  return parts.join('，');
+}
+
+function summarizeLookup(params: LookupParams, data: ModDbSearchResponse): string {
+  const kindLabel = { all: '全部', item: '物品', recipe: '配方', machine: '机器' }[params.kind];
+  const sections: string[] = [];
+  if (data.items.length) {
+    const texts = data.items.map(item => {
+      const tags = asStringList(item.tags);
+      const tips = itemTips(item);
+      const tagText = tags.length ? ` 标签 ${tags.slice(0, 4).join('、')}` : '';
+      const tipText = tips.length ? ` 提示：${tips.slice(0, 2).join('；')}` : '';
+      return `${itemLabel(item)}${tagText}${tipText}`;
+    });
+    sections.push(`物品（${data.items.length}）：${texts.slice(0, 4).join('；')}${texts.length > 4 ? ' 等' : ''}`);
+  }
+  if (data.recipes.length) {
+    const texts = data.recipes.map(describeRecipe);
+    sections.push(`配方链路（${data.recipes.length}）：${texts.slice(0, 3).join('；')}${texts.length > 3 ? ' 等' : ''}`);
+  }
+  if (data.machines.length) {
+    const texts = data.machines.map(describeMachine);
+    sections.push(`机器（${data.machines.length}）：${texts.slice(0, 3).join('；')}${texts.length > 3 ? ' 等' : ''}`);
+  }
+  const pack = data.pack_digest ? `，pack=${data.pack_digest}` : '';
+  if (!sections.length) {
+    return `ModDB 未找到与“${params.query}”匹配的${kindLabel}条目（kind=${params.kind}${pack}）。`;
+  }
+  return `ModDB 检索“${params.query}”（${kindLabel}${pack}）：${sections.join('。')}。`;
+}
+
+async function planModLookup(
+  p: LookupParams,
+  ctx: SkillContext,
+  planner: IndustrialPlannerClient,
+): Promise<SkillRunResult> {
+  ctx.check();
+  const found = await planner.searchModDb({
+    q: p.query,
+    kind: p.kind,
+    limit: p.limit,
+    ...(p.packDigest ? { pack_digest: p.packDigest } : {}),
+  }, ctx.signal);
+  ctx.check();
+  if (!found.ok) return plannerFailure(found);
+  const data = found.data;
+  const entries = [
+    ...data.items.map(item => ({
+      kind: 'item' as const,
+      id: asString(item.id) ?? null,
+      name: itemLabel(item),
+      modId: asString(item.modId) ?? null,
+      tags: asStringList(item.tags),
+      zhCn: asString(item.zhCn) ?? null,
+      enUs: asString(item.enUs) ?? null,
+      tips: itemTips(item),
+      raw: item,
+    })),
+    ...data.recipes.map(recipe => ({
+      kind: 'recipe' as const,
+      id: asString(recipe.id) ?? null,
+      type: asString(recipe.type) ?? null,
+      modId: asString(recipe.modId) ?? null,
+      description: describeRecipe(recipe),
+      raw: recipe,
+    })),
+    ...data.machines.map(machine => ({
+      kind: 'machine' as const,
+      recipeType: asString(machine.recipeType) ?? null,
+      title: asString(machine.title) ?? null,
+      catalysts: asStringList(machine.catalysts),
+      tips: (Array.isArray(machine.items) ? machine.items : []).flatMap(item => itemTips(item)),
+      description: describeMachine(machine),
+      raw: machine,
+    })),
+  ];
+  const summary = summarizeLookup(p, data);
+  return {
+    status: 'succeeded',
+    output: {
+      query: data.query,
+      kind: p.kind,
+      limit: p.limit,
+      pack_digest: data.pack_digest,
+      packDigest: data.pack_digest,
+      requestedPackDigest: p.packDigest ?? null,
+      items: data.items,
+      recipes: data.recipes,
+      machines: data.machines,
+      entries,
+      total: entries.length,
+      summary,
+    },
+  };
+}
+
 export function registerPlannerSkills(
   registry: SkillRegistry,
   bridge: PlannerBridge | undefined,
@@ -605,11 +801,24 @@ export function registerPlannerSkills(
   plannerClient: IndustrialPlannerClient | undefined,
   snapshotExportOrOptions: boolean | PlannerSkillOptions = {},
 ): SkillRegistry {
-  if (!mods.includes('mekanism') || !plannerClient) return registry;
+  if (!plannerClient) return registry;
+  if (!registry.get('mod_lookup_knowledge')) {
+    registry.register({
+      id: 'mod_lookup_knowledge',
+      description: '只读查询本地规划器 ModDB 动态模组百科：按中英文名、物品/配方/机器 ID、Tag、JEI/Ponder 用法检索已入库模组，返回结构化条目与精炼中文知识摘要。',
+      inputSchema: modLookupKnowledgeParams,
+      supportedVersions: ['1.21.1'],
+      risk: 'low',
+      requiredCapabilities: [],
+      idempotent: true,
+      run: (p, ctx) => planModLookup(p, ctx, plannerClient),
+    });
+  }
+  if (!mods.includes('mekanism')) return registry;
   const options: PlannerSkillOptions = typeof snapshotExportOrOptions === 'boolean'
     ? { snapshotExport: snapshotExportOrOptions }
     : snapshotExportOrOptions;
-  registry.register({
+  if (!registry.get('mek_plan_factory')) registry.register({
     id: 'mek_plan_factory',
     description: '只读调用本地工业生产规划器：解析目标产物、产能与电网约束，必要时合并 SIM-Bridge 实时机器快照，输出机器新建/复用、功率、物流、不可行原因与最小修复及建议蓝图。',
     inputSchema: mekPlanFactoryParams,
@@ -619,7 +828,7 @@ export function registerPlannerSkills(
     idempotent: true,
     run: (p, ctx) => planFactory(p, ctx, bridge, plannerClient, options),
   });
-  registry.register({
+  if (!registry.get('mek_plan_tradeoff')) registry.register({
     id: 'mek_plan_tradeoff',
     description: '只读调用本地工业生产规划器进行耗时–耗材帕累托权衡与耦合自举规划：比较建机 CapEx、原料 OpEx、总耗时与机器数，支持两阶段建厂与耦合环防死锁，输出前沿方案、最小修复与可视化链接。',
     inputSchema: mekPlanTradeoffParams,

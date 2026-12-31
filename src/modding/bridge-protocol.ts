@@ -116,6 +116,82 @@ export const snapshotExportSchema = z.strictObject({
 export type SnapshotExport = z.infer<typeof snapshotExportSchema>;
 export const snapshotExportCapability = z.boolean().optional();
 
+export const catalogExportParamsSchema = z.strictObject({
+  modFilter: z.string().max(512).refine(
+    value => value.split(',').filter(part => part.trim().length > 0).length <= 32,
+    'modFilter supports at most 32 entries',
+  ).optional(),
+  maxRecipes: z.int().min(1).max(5000).optional(),
+  includeTags: z.boolean().optional(),
+});
+export type CatalogExportParams = z.infer<typeof catalogExportParamsSchema>;
+const catalogItemSchema = z.strictObject({
+  id: resourceIdSchema,
+  modId: z.string().min(1),
+  stackSize: z.int().positive(),
+  tags: z.array(tagIdSchema),
+});
+const catalogRecipeSchema = z.strictObject({
+  id: resourceIdSchema,
+  type: resourceIdSchema,
+  modId: z.string().min(1),
+  data: z.json(),
+});
+export const catalogExportSchema = z.strictObject({
+  schema: z.literal('sim-catalog-export.v1'),
+  mcVersion: z.string().min(1),
+  loader: z.string().min(1),
+  loadedMods: modRegistrySnapshotSchema.shape.loadedMods,
+  catalogDigest: z.string().min(1),
+  items: z.array(catalogItemSchema),
+  tags: z.record(tagIdSchema, z.array(resourceIdSchema)),
+  recipes: z.array(catalogRecipeSchema),
+  configs: z.strictObject({
+    mekanism: z.record(z.string().min(1), z.json()).optional(),
+    create: z.record(z.string().min(1), z.json()).optional(),
+  }),
+  dataGaps: z.array(z.string()),
+});
+export type CatalogExport = z.infer<typeof catalogExportSchema>;
+
+export const worldTopologyExportParamsSchema = z.strictObject({
+  radius: z.int().min(1).max(32).optional(),
+});
+export type WorldTopologyExportParams = z.infer<typeof worldTopologyExportParamsSchema>;
+const topologyEnergySchema = z.strictObject({
+  stored: z.int().nonnegative(), capacity: z.int().nonnegative(), unit: z.enum(['J', 'FE']),
+}).refine(e => e.stored <= e.capacity, 'Stored energy exceeds capacity');
+export const worldTopologyNodeSchema = z.strictObject({
+  nodeId: z.string().min(1),
+  kind: z.enum(['machine', 'generator', 'container']),
+  machineType: resourceIdSchema,
+  label: z.string().min(1),
+  position: machinePosition,
+  dimension: resourceIdSchema,
+  powerGridId: z.string().min(1).optional(),
+  idleFraction: z.number().min(0).max(1),
+  energy: topologyEnergySchema.optional(),
+});
+export const worldTopologyEdgeSchema = z.strictObject({
+  fromNode: z.string().min(1),
+  toNode: z.string().min(1),
+  medium: z.enum(['energy', 'item', 'fluid', 'kinetic']),
+  powerGridId: z.string().min(1).optional(),
+  viaBlocks: z.int().nonnegative(),
+});
+export const worldTopologyExportSchema = z.strictObject({
+  schema: z.literal('sim-world-topology.v1'),
+  mcVersion: z.string().min(1),
+  loader: z.string().min(1),
+  dimension: resourceIdSchema,
+  gameTime: z.int().nonnegative(),
+  configDigest: z.string().min(1),
+  nodes: z.array(worldTopologyNodeSchema),
+  edges: z.array(worldTopologyEdgeSchema),
+  dataGaps: z.array(z.string()),
+});
+export type WorldTopologyExport = z.infer<typeof worldTopologyExportSchema>;
+
 const networkChannelSchema = z.strictObject({
   id: z.string().min(1), version: z.string(), flow: z.union([z.literal(0), z.literal(1)]).optional(), optional: z.boolean(),
 });
@@ -130,6 +206,7 @@ export const bridgeMethods = {
       protocolVersion: z.literal(1), loadedMods: modRegistrySnapshotSchema.shape.loadedMods,
       networkChannels: networkChannelsSchema.optional(), machineInspection: z.boolean().optional(),
       machineConfiguration: z.boolean().optional(), snapshotExport: snapshotExportCapability,
+      catalogExport: z.boolean().optional(), worldTopologyExport: z.boolean().optional(),
     }),
   },
   'registry.snapshot': { params: empty, result: modRegistrySnapshotSchema },
@@ -145,6 +222,8 @@ export const bridgeMethods = {
     params: z.strictObject({ radius: z.int().min(1).max(32).optional() }),
     result: snapshotExportSchema,
   },
+  'catalog.export': { params: catalogExportParamsSchema, result: catalogExportSchema },
+  'world_topology.export': { params: worldTopologyExportParamsSchema, result: worldTopologyExportSchema },
   'window.inspect': { params: windowParams.partial(), result: genericWindowStateSchema },
   'window.click': {
     params: windowParams.extend({ slot: index, button: z.enum(['left', 'right']).optional(), shift: z.boolean().optional() }),
@@ -164,6 +243,7 @@ export const bridgeRequestSchema = z.discriminatedUnion('method', [
   requestSchema('bridge.handshake'), requestSchema('registry.snapshot'), requestSchema('window.inspect'),
   requestSchema('window.click'), requestSchema('window.close'), requestSchema('world.interact_face'),
   requestSchema('machine.inspect'), requestSchema('machine.configure'), requestSchema('snapshot.export'),
+  requestSchema('catalog.export'), requestSchema('world_topology.export'),
 ]);
 export type BridgeRequest = z.infer<typeof bridgeRequestSchema>;
 const error = z.strictObject({ code: z.int(), message: z.string(), data: z.json().optional() });
@@ -270,6 +350,12 @@ export class ModBridgeClient {
   exportSnapshot(radius?: number, signal?: AbortSignal) {
     return this.request('snapshot.export', radius === undefined ? {} : { radius }, signal);
   }
+  exportCatalog(params: BridgeParams<'catalog.export'> = {}, signal?: AbortSignal) {
+    return this.request('catalog.export', params, signal);
+  }
+  exportWorldTopology(radius?: number, signal?: AbortSignal) {
+    return this.request('world_topology.export', radius === undefined ? {} : { radius }, signal);
+  }
   inspectWindow(params: BridgeParams<'window.inspect'> = {}, signal?: AbortSignal) {
     return this.request('window.inspect', params, signal);
   }
@@ -333,6 +419,8 @@ export class InMemoryModBridge implements ModBridgeTransport {
       case 'machine.inspect': throw new Error('No machine telemetry in this fixture');
       case 'machine.configure': throw new Error('No machine configuration in this fixture');
       case 'snapshot.export': throw new Error('No snapshot export in this fixture');
+      case 'catalog.export': throw new Error('No catalog export in this fixture');
+      case 'world_topology.export': throw new Error('No world topology export in this fixture');
       case 'world.interact_face': return this.cut(request.params);
     }
     const window = this.window;

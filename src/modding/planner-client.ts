@@ -166,6 +166,114 @@ export type CreateTradeoffParams = {
   [key: string]: unknown;
 };
 
+export type ModDbSearchKind = 'all' | 'item' | 'recipe' | 'machine';
+
+export type ModDbItem = {
+  id?: string;
+  modId?: string;
+  stackSize?: number;
+  zhCn?: string;
+  enUs?: string;
+  tooltip?: string[];
+  jeiInfo?: string[];
+  ponderText?: string[];
+  tags?: string[];
+  [key: string]: unknown;
+};
+
+export type ModDbRecipe = {
+  id?: string;
+  type?: string;
+  modId?: string;
+  data?: Record<string, unknown>;
+  [key: string]: unknown;
+};
+
+export type ModDbMachine = {
+  recipeType?: string;
+  title?: string;
+  catalysts?: string[];
+  items?: ModDbItem[];
+  [key: string]: unknown;
+};
+
+export type ModDbIngestParams = {
+  catalog_export?: unknown;
+  jei_dump?: unknown;
+  jar_paths?: string[];
+  pack_digest?: string;
+  compile_snapshot_id?: string;
+  profiles?: unknown[];
+  energy_unit?: string;
+  [key: string]: unknown;
+};
+
+export type ModDbIngestResponse = {
+  pack_digest: string;
+  counts: { items: number; tags: number; recipes: number; machines: number; [key: string]: unknown };
+  compiled_snapshot_id?: string;
+  compiled_modes?: number;
+  warnings?: string[];
+  [key: string]: unknown;
+};
+
+export type ModDbSearchParams = {
+  q: string;
+  pack_digest?: string;
+  kind?: ModDbSearchKind;
+  limit?: number;
+  [key: string]: unknown;
+};
+
+export type ModDbSearchResponse = {
+  pack_digest: string | null;
+  query: string;
+  items: ModDbItem[];
+  recipes: ModDbRecipe[];
+  machines: ModDbMachine[];
+  [key: string]: unknown;
+};
+
+export type WorldTopologyIngestParams = {
+  world_topology: unknown;
+  snapshot?: string;
+  [key: string]: unknown;
+};
+
+export type WorldTopologyIngestResponse = {
+  nodes?: unknown[];
+  edges?: unknown[];
+  power_grids?: unknown[];
+  [key: string]: unknown;
+};
+
+export type DeltaPlanParams = {
+  request: Record<string, unknown>;
+  target_grid_id?: string;
+  world_factory?: unknown;
+  credit_existing_output?: boolean;
+  use_grid_headroom?: boolean;
+  include_visualization?: boolean;
+  snapshot_data?: unknown;
+  sim_bridge_export?: unknown;
+  simBridgeExport?: unknown;
+  [key: string]: unknown;
+};
+
+export type DeltaPlanResponse = {
+  status?: string;
+  delta_plan?: FactoryPlan;
+  existing_baseline?: Record<string, unknown>;
+  net_target?: Record<string, unknown>;
+  diagnostics?: unknown[];
+  grid_headroom_used?: number;
+  machines_new?: number;
+  machines_reuse?: number;
+  attachment_points?: Record<string, unknown>;
+  overlay_visualization?: unknown;
+  [key: string]: unknown;
+};
+
 export type IndustrialPlannerClientOptions = {
   baseUrl?: string;
   timeoutMs?: number;
@@ -329,6 +437,65 @@ export class IndustrialPlannerClient {
         }
         return undefined;
       },
+      Math.max(this.timeoutMs, 15_000),
+    );
+  }
+
+  ingestModDb(params: ModDbIngestParams, signal?: AbortSignal) {
+    return this.requestJson<ModDbIngestResponse>('POST', '/v1/moddb/ingest', params, signal, data => {
+      if (!isRecord(data) || typeof data.pack_digest !== 'string' || !data.pack_digest.trim()) return undefined;
+      const counts = isRecord(data.counts) ? data.counts : undefined;
+      if (!counts || !['items', 'tags', 'recipes', 'machines']
+        .every(key => typeof counts[key] === 'number' && Number.isFinite(counts[key]))) return undefined;
+      return data as ModDbIngestResponse;
+    });
+  }
+
+  searchModDb(params: ModDbSearchParams, signal?: AbortSignal) {
+    const query = new URLSearchParams();
+    query.set('q', params.q);
+    if (params.pack_digest !== undefined) query.set('pack_digest', params.pack_digest);
+    if (params.kind !== undefined) query.set('kind', params.kind);
+    if (params.limit !== undefined) query.set('limit', String(params.limit));
+    return this.requestJson<ModDbSearchResponse>(
+      'GET', `/v1/moddb/search?${query.toString()}`, undefined, signal,
+      data => {
+        if (!isRecord(data) || !Array.isArray(data.items)
+          || !Array.isArray(data.recipes) || !Array.isArray(data.machines)) return undefined;
+        return {
+          ...data,
+          pack_digest: typeof data.pack_digest === 'string' ? data.pack_digest : null,
+          query: typeof data.query === 'string' ? data.query : params.q,
+          items: data.items as ModDbItem[],
+          recipes: data.recipes as ModDbRecipe[],
+          machines: data.machines as ModDbMachine[],
+        };
+      },
+    );
+  }
+
+  ingestWorldTopology(params: WorldTopologyIngestParams, signal?: AbortSignal) {
+    return this.requestJson<WorldTopologyIngestResponse>(
+      'POST', '/v1/world-factory/ingest-topology', params, signal,
+      data => isRecord(data) ? data as WorldTopologyIngestResponse : undefined,
+    );
+  }
+
+  createDeltaPlan(params: DeltaPlanParams, signal?: AbortSignal) {
+    const legacyExport = params.simBridgeExport as unknown;
+    const liveExport = params.sim_bridge_export ?? legacyExport;
+    const { simBridgeExport: _legacy, ...rest } = params;
+    const body: Record<string, unknown> = {
+      ...rest,
+      credit_existing_output: params.credit_existing_output ?? true,
+      use_grid_headroom: params.use_grid_headroom ?? true,
+      include_visualization: params.include_visualization ?? true,
+      ...(liveExport === undefined ? {} : { sim_bridge_export: liveExport }),
+    };
+    delete body.simBridgeExport;
+    return this.requestJson<DeltaPlanResponse>(
+      'POST', '/v1/delta-plan', body, signal,
+      data => isRecord(data) ? data as DeltaPlanResponse : undefined,
       Math.max(this.timeoutMs, 15_000),
     );
   }

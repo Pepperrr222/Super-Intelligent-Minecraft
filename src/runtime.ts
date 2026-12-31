@@ -111,6 +111,7 @@ export class CompanionRuntime {
     this.learnedSkills = options.agent?.learnedSkills ?? options.learnedSkills ?? new MemoryLearnedSkillStore();
     this.blueprintCatalog = options.blueprintCatalog ?? new BlueprintCatalog();
     const registry = createCompanionSkills(this.learnedSkills, this.blueprintCatalog);
+    registerPlannerSkills(registry, undefined, [], this.plannerClient);
     this.controller = new ActionController(this.actions, registry);
     this.scheduler = new TaskScheduler(this.controller, undefined, registry);
     const prefixOverride = process.env.SIM_CHAT_PREFIX_PLAYER === 'true'

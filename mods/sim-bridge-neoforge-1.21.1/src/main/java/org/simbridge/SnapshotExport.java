@@ -217,6 +217,51 @@ final class SnapshotExport {
         return Double.toString(value);
     }
 
+    record CatalogConfig(JsonObject configs, String digest) { }
+
+    static CatalogConfig catalogConfigs(List<String> dataGaps) {
+        ConfigReader reader = new ConfigReader();
+        JsonObject mekanism = new JsonObject();
+        mekanism.addProperty("energyUnit", "J");
+        mekanism.addProperty("feToJRatio", readFeToJRatio(reader));
+        mekanism.add("machineUsageJPerTick", longMap(readMachineUsage(reader)));
+        mekanism.add("machineStorageJ", longMap(readMachineStorage(reader)));
+        mekanism.add("generatorsJPerTick", generatorsJson(readGenerators(reader)));
+        if (!reader.fallbacks().isEmpty()) {
+            dataGaps.add("mekanism_config_reflection: fallback defaults used for "
+                    + String.join(", ", reader.fallbacks()));
+        }
+        JsonObject configs = new JsonObject();
+        configs.add("mekanism", mekanism);
+        configs.add("create", readCreateConfig());
+        return new CatalogConfig(configs, sha256(configs.toString()));
+    }
+
+    private static JsonObject readCreateConfig() {
+        JsonObject result = new JsonObject();
+        try {
+            Class<?> configs = Class.forName("com.simibubi.create.infrastructure.config.AllConfigs", false,
+                    SnapshotExport.class.getClassLoader());
+            for (String name : new String[]{"server", "common", "client"}) {
+                try {
+                    Method method = configs.getMethod(name);
+                    Object root = method.invoke(null);
+                    if (root == null) continue;
+                    JsonObject section = new JsonObject();
+                    for (Field field : root.getClass().getFields()) {
+                        try {
+                            Object value = field.get(root);
+                            if (value instanceof Number number) section.addProperty(field.getName(), number);
+                            else if (value instanceof Boolean flag) section.addProperty(field.getName(), flag);
+                        } catch (ReflectiveOperationException | RuntimeException ignored) { }
+                    }
+                    result.add(name, section);
+                } catch (ReflectiveOperationException | RuntimeException ignored) { }
+            }
+        } catch (ClassNotFoundException | LinkageError | RuntimeException ignored) { }
+        return result;
+    }
+
     private static String sha256(String value) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -226,7 +271,7 @@ final class SnapshotExport {
         }
     }
 
-    private static boolean isMachineBlock(String blockId) {
+    static boolean isMachineBlock(String blockId) {
         if (blockId.startsWith("mekanismgenerators:")) {
             String path = blockId.substring("mekanismgenerators:".length());
             return path.endsWith("_generator") || path.equals("fusion_reactor_controller")
