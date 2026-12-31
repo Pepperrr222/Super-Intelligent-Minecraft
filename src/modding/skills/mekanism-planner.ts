@@ -10,8 +10,10 @@ import {
   type FactoryPlan,
   type PlannerFailure,
   type ResolveCandidate,
+  type TradeoffOption,
+  type TradeoffResponse,
 } from '../planner-client.js';
-import { mekPlanFactoryParams } from './mekanism-params.js';
+import { mekPlanFactoryParams, mekPlanTradeoffParams } from './mekanism-params.js';
 
 export const MEKANISM_STATIC_SNAPSHOT = 'mekanism-1.21.1';
 
@@ -19,6 +21,7 @@ export type PlannerBridge = Partial<Pick<ModBridgeClient, 'exportSnapshot'>>;
 export type PlannerSkillOptions = { snapshotExport?: boolean };
 
 type PlanParams = z.infer<typeof mekPlanFactoryParams>;
+type TradeoffParams = z.infer<typeof mekPlanTradeoffParams>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -183,6 +186,79 @@ async function exportLiveSnapshot(
   }
 }
 
+async function resolveTargetContext(
+  target: string,
+  ctx: SkillContext,
+  planner: IndustrialPlannerClient,
+): Promise<{ ok: true; ids: string[]; resolvedRequest: Record<string, unknown> } | { ok: false; result: SkillRunResult }> {
+  if (looksLikeResourceId(target)) {
+    return { ok: true, ids: [target], resolvedRequest: {} };
+  }
+  const resolved = await planner.resolve({ text: target, snapshot: MEKANISM_STATIC_SNAPSHOT }, ctx.signal);
+  ctx.check();
+  if (!resolved.ok) return { ok: false, result: plannerFailure(resolved) };
+  const data = resolved.data;
+  const singleCandidate = data.candidates?.length === 1 ? candidateId(data.candidates[0]) : undefined;
+  if (data.status === 'ambiguous' && !singleCandidate) {
+    const question = data.question ?? `目标“${target}”存在多个候选，请明确物品 ID。`;
+    return {
+      ok: false,
+      result: blocked('AMBIGUOUS_TARGET', question, {
+        target,
+        status: data.status,
+        candidates: data.candidates ?? [],
+        question,
+      }),
+    };
+  }
+  if (data.status === 'unsupported') {
+    const question = data.question ?? `规划器不支持目标“${target}”。`;
+    return {
+      ok: false,
+      result: blocked('UNSUPPORTED_TARGET', question, {
+        target,
+        status: data.status,
+        candidates: data.candidates ?? [],
+        question,
+      }),
+    };
+  }
+  const resolvedRequest = isRecord(data.request) ? data.request : {};
+  const ids: string[] = [];
+  const requestedTarget = isRecord(resolvedRequest.target) ? resolvedRequest.target : undefined;
+  if (requestedTarget) {
+    for (const id of Object.keys(requestedTarget)) {
+      if (looksLikeResourceId(id)) ids.push(id);
+    }
+  }
+  if (!ids.length && singleCandidate) ids.push(singleCandidate);
+  if (!ids.length) {
+    const id = candidateId(data.candidates?.[0]);
+    if (id) ids.push(id);
+  }
+  if (!ids.length) {
+    return {
+      ok: false,
+      result: blocked('UNSUPPORTED_TARGET', `规划器未能把“${target}”解析为物品 ID`, {
+        target,
+        status: data.status,
+        candidates: data.candidates ?? [],
+      }),
+    };
+  }
+  return { ok: true, ids: [...new Set(ids)], resolvedRequest };
+}
+
+function numberRecord(value: unknown): Record<string, number> | undefined {
+  if (!isRecord(value)) return undefined;
+  const entries = Object.entries(value).filter(([, entry]) => typeof entry === 'number' && Number.isFinite(entry));
+  return entries.length ? Object.fromEntries(entries) as Record<string, number> : undefined;
+}
+
+function normalizeItemMap(values: Record<string, number>): Record<string, number> {
+  return Object.fromEntries(Object.entries(values).map(([id, value]) => [normalizeImportId(id), value]));
+}
+
 async function planFactory(
   p: PlanParams,
   ctx: SkillContext,
@@ -191,57 +267,10 @@ async function planFactory(
   options: PlannerSkillOptions,
 ): Promise<SkillRunResult> {
   ctx.check();
-  let resolvedRequest: Record<string, unknown> = {};
-  let targets: Record<string, number> = {};
-  if (looksLikeResourceId(p.target)) {
-    targets = { [p.target]: p.perMinute };
-  } else {
-    const resolved = await planner.resolve({ text: p.target, snapshot: MEKANISM_STATIC_SNAPSHOT }, ctx.signal);
-    ctx.check();
-    if (!resolved.ok) return plannerFailure(resolved);
-    const data = resolved.data;
-    const singleCandidate = data.candidates?.length === 1 ? candidateId(data.candidates[0]) : undefined;
-    if (data.status === 'ambiguous' && !singleCandidate) {
-      const question = data.question ?? `目标“${p.target}”存在多个候选，请明确物品 ID。`;
-      return blocked('AMBIGUOUS_TARGET', question, {
-        target: p.target,
-        status: data.status,
-        candidates: data.candidates ?? [],
-        question,
-      });
-    }
-    if (data.status === 'unsupported') {
-      const question = data.question ?? `规划器不支持目标“${p.target}”。`;
-      return blocked('UNSUPPORTED_TARGET', question, {
-        target: p.target,
-        status: data.status,
-        candidates: data.candidates ?? [],
-        question,
-      });
-    }
-    const request = isRecord(data.request) ? data.request : {};
-    resolvedRequest = request;
-    const requestedTarget = isRecord(request.target) ? request.target : undefined;
-    if (requestedTarget) {
-      for (const id of Object.keys(requestedTarget)) {
-        if (looksLikeResourceId(id)) targets[id] = p.perMinute;
-      }
-    }
-    if (!Object.keys(targets).length && singleCandidate) {
-      targets[singleCandidate] = p.perMinute;
-    }
-    if (!Object.keys(targets).length) {
-      const id = candidateId(data.candidates?.[0]);
-      if (id) targets[id] = p.perMinute;
-    }
-    if (!Object.keys(targets).length) {
-      return blocked('UNSUPPORTED_TARGET', `规划器未能把“${p.target}”解析为物品 ID`, {
-        target: p.target,
-        status: data.status,
-        candidates: data.candidates ?? [],
-      });
-    }
-  }
+  const resolution = await resolveTargetContext(p.target, ctx, planner);
+  if (!resolution.ok) return resolution.result;
+  const { resolvedRequest } = resolution;
+  const targets: Record<string, number> = Object.fromEntries(resolution.ids.map(id => [id, p.perMinute]));
 
   const normalizedImports = p.importsMax
     ? Object.fromEntries(Object.entries(p.importsMax).map(([k, v]) => [normalizeImportId(k), v]))
@@ -317,6 +346,258 @@ async function planFactory(
   return { status: 'succeeded', output };
 }
 
+function pickRecommendedOption(data: TradeoffResponse, frontier: TradeoffOption[]): TradeoffOption | null {
+  if (isRecord(data.recommended)) return data.recommended as TradeoffOption;
+  if (typeof data.recommended_id === 'string') {
+    const match = frontier.find(option => option.option_id === data.recommended_id || option.plan_id === data.recommended_id);
+    if (match) return match;
+  }
+  return frontier[0] ?? null;
+}
+
+function pickExtremeOption(
+  frontier: TradeoffOption[],
+  key: 'total_time_seconds' | 'total_material_cost',
+): TradeoffOption | undefined {
+  let best: TradeoffOption | undefined;
+  let bestValue: number | undefined;
+  for (const option of frontier) {
+    const value = option[key];
+    if (typeof value !== 'number' || !Number.isFinite(value)) continue;
+    if (bestValue === undefined || value < bestValue) {
+      best = option;
+      bestValue = value;
+    }
+  }
+  return best;
+}
+
+function optionName(option: TradeoffOption | null | undefined, fallback: string): string {
+  const label = typeof option?.label === 'string' && option.label.trim() ? option.label.trim() : undefined;
+  const id = typeof option?.option_id === 'string' ? option.option_id : undefined;
+  if (label) return id ? `${label}（${id}）` : label;
+  return id ?? fallback;
+}
+
+function describeOption(option: TradeoffOption): string {
+  const total = typeof option.total_material_cost === 'number' ? option.total_material_cost : undefined;
+  const capex = typeof option.capex_cost === 'number' ? option.capex_cost : undefined;
+  const opex = typeof option.opex_cost === 'number' ? option.opex_cost : undefined;
+  const material = total !== undefined || capex !== undefined || opex !== undefined
+    ? `${total !== undefined ? planNumber(total) : '未知'}（建机 CapEx ${capex !== undefined ? planNumber(capex) : '未知'} + 原料 OpEx ${opex !== undefined ? planNumber(opex) : '未知'}）`
+    : '未知';
+  const machines = typeof option.machines_total === 'number'
+    ? `${planNumber(option.machines_total)} 台（新建 ${planNumber(option.machines_new ?? 0)}/复用 ${planNumber(option.machines_reuse ?? 0)}）`
+    : `新建 ${planNumber(option.machines_new ?? 0)}/复用 ${planNumber(option.machines_reuse ?? 0)}`;
+  const time = option.total_time_seconds !== undefined ? `${planNumber(option.total_time_seconds)} 秒` : '未知';
+  return `总耗时 ${time}，总耗材 ${material}，机器 ${machines}`;
+}
+
+function describeDiagnostic(entry: unknown): string {
+  if (typeof entry === 'string') return entry;
+  if (isRecord(entry)) {
+    const code = typeof entry.code === 'string' ? entry.code : undefined;
+    const detail = typeof entry.message === 'string' ? entry.message
+      : typeof entry.summary === 'string' ? entry.summary : undefined;
+    if (code && detail) return `${code}：${detail}`;
+    if (code) return code;
+    if (detail) return detail;
+  }
+  return describeFix(entry);
+}
+
+function visualizeLinks(option: TradeoffOption | null): Record<string, string> {
+  const visualization = option && isRecord(option.visualization) ? option.visualization : undefined;
+  const links = visualization && isRecord(visualization.links) ? visualization.links : undefined;
+  if (!links) return {};
+  return Object.fromEntries(Object.entries(links).filter(([, value]) => typeof value === 'string')) as Record<string, string>;
+}
+
+function summarizeTradeoff(
+  data: TradeoffResponse,
+  params: TradeoffParams,
+  targetQuantity: Record<string, number>,
+  recommended: TradeoffOption | null,
+  frontier: TradeoffOption[],
+  workbenchUrl: string,
+  visualizationLinks: Record<string, string>,
+  liveSnapshotUsed: boolean,
+): string {
+  const targetText = Object.entries(targetQuantity)
+    .map(([id, quantity]) => `${id}×${planNumber(quantity)}`)
+    .join('、');
+  const mode = typeof data.mode === 'string' ? data.mode : params.mode;
+  const preference = typeof data.preference === 'string' ? data.preference : params.preference;
+  const solve = typeof data.solve === 'string' ? data.solve : 'UNKNOWN';
+  const modeLabel = mode === 'bootstrap' ? '耦合自举' : '两阶段建厂';
+  const parts = [`目标 ${targetText || '未指定'}（${modeLabel}，偏好 ${preference}）：求解 ${solve}`];
+
+  if (recommended) {
+    parts.push(`推荐 ${optionName(recommended, '推荐方案')}：${describeOption(recommended)}`);
+  } else {
+    parts.push('推荐方案：暂无可行方案');
+  }
+  const minMaterial = pickExtremeOption(frontier, 'total_material_cost');
+  if (minMaterial) {
+    parts.push(`前沿最省耗材 ${optionName(minMaterial, '最省耗材')}：${describeOption(minMaterial)}`);
+  }
+  const fastest = pickExtremeOption(frontier, 'total_time_seconds');
+  if (fastest) {
+    parts.push(`前沿极速完工 ${optionName(fastest, '极速完工')}：${describeOption(fastest)}`);
+  }
+  if (frontier.length) parts.push(`帕累托前沿共 ${frontier.length} 个方案`);
+
+  const diagnostics = Array.isArray(data.diagnostics) ? data.diagnostics : [];
+  const fixes = Array.isArray(data.minimal_fixes) ? data.minimal_fixes : [];
+  const diagnosticText = diagnostics.map(describeDiagnostic).filter(Boolean).join('；');
+  const diagnosticCodes = diagnostics
+    .map(entry => isRecord(entry) && typeof entry.code === 'string' ? entry.code : '')
+    .filter(Boolean);
+  const deadlockHint = diagnosticCodes.some(code => /BOOTSTRAP|DEADLOCK|CYCLE|COUPLING/u.test(code));
+  const coupling = isRecord(data.coupling_analysis) ? data.coupling_analysis : undefined;
+  const hasCoupling = Boolean(coupling && (
+    coupling.has_cycles === true
+    || coupling.bootstrap_required === true
+    || (Array.isArray(coupling.notes) && coupling.notes.length > 0)
+    || (Array.isArray(coupling.sccs) && coupling.sccs.some(() => true))
+  ));
+  if (hasCoupling || deadlockHint) {
+    const details: string[] = [];
+    if (coupling) {
+      if (coupling.has_cycles === true) details.push('存在耦合环');
+      if (coupling.bootstrap_required === true) details.push('需要冷启动自举');
+      if (Array.isArray(coupling.sccs) && coupling.sccs.length) details.push(`${coupling.sccs.length} 个强连通分量`);
+      const notes = Array.isArray(coupling.notes)
+        ? coupling.notes.filter((note): note is string => typeof note === 'string')
+        : [];
+      details.push(...notes);
+    }
+    if (!details.length && diagnosticText) details.push(diagnosticText);
+    parts.push(`耦合分析（coupling_analysis）：${details.filter(Boolean).join('；') || '检测到耦合环或死锁风险'}`);
+  }
+
+  if (solve === 'INFEASIBLE') {
+    const budgets: string[] = [];
+    if (typeof params.timeBudgetSeconds === 'number') budgets.push(`时间预算 ${planNumber(params.timeBudgetSeconds)} 秒`);
+    if (typeof params.materialBudget === 'number') budgets.push(`材料预算 ${planNumber(params.materialBudget)}`);
+    parts.push(budgets.length ? `不可行：在${budgets.join('、')}下无可行方案` : '求解不可行：当前约束下无可行方案');
+  }
+  if (diagnosticText) parts.push(`诊断：${diagnosticText}`);
+  if (fixes.length) {
+    parts.push(`最小修复（minimal_fixes）：${fixes.slice(0, 4).map(describeFix).join('；')}`);
+  }
+  parts.push(`本地可视化工作台：${workbenchUrl}`);
+  if (visualizationLinks.mermaid_live) {
+    parts.push(`Mermaid 实时预览：${visualizationLinks.mermaid_live}`);
+  }
+  if (!liveSnapshotUsed) parts.push('未使用实时桥接快照，按静态 Mekanism 1.21.1 快照计算');
+  return parts.join('；') + '。';
+}
+
+async function planTradeoff(
+  p: TradeoffParams,
+  ctx: SkillContext,
+  bridge: PlannerBridge | undefined,
+  planner: IndustrialPlannerClient,
+  options: PlannerSkillOptions,
+): Promise<SkillRunResult> {
+  ctx.check();
+  const resolution = await resolveTargetContext(p.target, ctx, planner);
+  if (!resolution.ok) return resolution.result;
+  const { resolvedRequest } = resolution;
+  const targetQuantity: Record<string, number> = Object.fromEntries(
+    resolution.ids.map(id => [id, p.totalQuantity]),
+  );
+  const importsMax = p.importsMax
+    ? normalizeItemMap(p.importsMax)
+    : (() => {
+      const fromRequest = numberRecord(resolvedRequest.imports_max);
+      return fromRequest && Object.keys(fromRequest).length
+        ? normalizeItemMap(fromRequest)
+        : defaultImportsForTargets(targetQuantity);
+    })();
+  const initialInventory = p.initialInventory
+    ? normalizeItemMap(p.initialInventory)
+    : normalizeItemMap(numberRecord(resolvedRequest.initial_inventory) ?? {});
+
+  const request: Record<string, unknown> = {
+    schema: 'tradeoff.request.v1',
+    snapshot: MEKANISM_STATIC_SNAPSHOT,
+    mode: p.mode,
+    target_quantity: targetQuantity,
+    imports_max: importsMax,
+    initial_inventory: initialInventory,
+    power: {
+      bus: 'J',
+      grid_max_per_tick: p.gridMaxJPerTick ?? 0,
+      storage_allowed: false,
+      allow_generators: p.allowGenerators,
+    },
+    preference: p.preference,
+    time_budget_seconds: p.timeBudgetSeconds ?? null,
+    material_budget: p.materialBudget ?? null,
+    pareto_points: 5,
+    stages: 6,
+    reuse_assets: p.reuseExisting,
+    assets_override: null,
+    allow_upgrades: p.allowUpgrades,
+    allow_void: false,
+    resource_weights: null,
+  };
+
+  const live = await exportLiveSnapshot(bridge, options, p.scanRadius, ctx);
+  ctx.check();
+  const created = await planner.createTradeoff({
+    request,
+    include_visualization: true,
+    ...(live.snapshot ? { sim_bridge_export: live.snapshot } : {}),
+  }, ctx.signal);
+  ctx.check();
+  if (!created.ok) return plannerFailure(created);
+
+  const data = created.data;
+  const frontier = Array.isArray(data.pareto_frontier) ? data.pareto_frontier : [];
+  const recommended = pickRecommendedOption(data, frontier);
+  const recommendedId = typeof data.recommended_id === 'string'
+    ? data.recommended_id
+    : (recommended?.option_id ?? null);
+  const workbenchUrl = planner.baseUrl;
+  const visualizationLinks = visualizeLinks(recommended);
+  const liveSnapshotUsed = Boolean(live.snapshot);
+  const summary = summarizeTradeoff(
+    data, p, targetQuantity, recommended, frontier, workbenchUrl, visualizationLinks, liveSnapshotUsed,
+  );
+  const output = {
+    tradeoff_id: data.tradeoff_id ?? null,
+    mode: typeof data.mode === 'string' ? data.mode : p.mode,
+    snapshot: typeof data.snapshot === 'string' ? data.snapshot : MEKANISM_STATIC_SNAPSHOT,
+    snapshot_digest: data.snapshot_digest ?? null,
+    solve: typeof data.solve === 'string' ? data.solve : 'UNKNOWN',
+    preference: typeof data.preference === 'string' ? data.preference : p.preference,
+    recommended_id: recommendedId,
+    recommended,
+    pareto_frontier: frontier,
+    dominated_count: typeof data.dominated_count === 'number' ? data.dominated_count : 0,
+    coupling_analysis: data.coupling_analysis ?? null,
+    minimal_fixes: Array.isArray(data.minimal_fixes) ? data.minimal_fixes : [],
+    diagnostics: Array.isArray(data.diagnostics) ? data.diagnostics : [],
+    workbenchUrl,
+    visualizationLinks,
+    visualization: recommended?.visualization ?? null,
+    summary,
+    target: targetQuantity,
+    requestedTarget: p.target,
+    totalQuantity: p.totalQuantity,
+    liveSnapshotUsed,
+    ...(live.snapshot ? {
+      assets: live.snapshot.assets,
+      configDigest: live.snapshot.configDigest,
+    } : {}),
+    ...(live.fallbackReason ? { snapshotFallbackReason: live.fallbackReason } : {}),
+  };
+  return { status: 'succeeded', output };
+}
+
 export function registerPlannerSkills(
   registry: SkillRegistry,
   bridge: PlannerBridge | undefined,
@@ -337,6 +618,16 @@ export function registerPlannerSkills(
     requiredCapabilities: [],
     idempotent: true,
     run: (p, ctx) => planFactory(p, ctx, bridge, plannerClient, options),
+  });
+  registry.register({
+    id: 'mek_plan_tradeoff',
+    description: '只读调用本地工业生产规划器进行耗时–耗材帕累托权衡与耦合自举规划：比较建机 CapEx、原料 OpEx、总耗时与机器数，支持两阶段建厂与耦合环防死锁，输出前沿方案、最小修复与可视化链接。',
+    inputSchema: mekPlanTradeoffParams,
+    supportedVersions: ['1.21.1'],
+    risk: 'low',
+    requiredCapabilities: [],
+    idempotent: true,
+    run: (p, ctx) => planTradeoff(p, ctx, bridge, plannerClient, options),
   });
   return registry;
 }

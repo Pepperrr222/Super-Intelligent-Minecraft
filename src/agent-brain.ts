@@ -193,7 +193,7 @@ export class AgentBrain {
     const isMekanismSkill = (id === 'mek_metallurgic_infuse' || id === 'mek_inspect_machine'
       || id === 'mek_configure_machine' || id === 'mek_power_line'
       || id === 'mek_logistics_line' || id === 'mek_alloy_factory'
-      || id === 'mek_plan_factory')
+      || id === 'mek_plan_factory' || id === 'mek_plan_tradeoff')
       && this.options.skills?.get(id);
     const schema = isFarmerSkill
       ? farmersDecisionSchema.options[nested ? 2 : 1]

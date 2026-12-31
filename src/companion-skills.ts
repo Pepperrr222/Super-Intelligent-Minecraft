@@ -194,6 +194,7 @@ export function companionSkillBudget(skill:CompanionSkillInvocation) {
     case 'mek_logistics_line': return skill.params.mode === 'plan' ? 1 : 34;
     case 'mek_alloy_factory': return skill.params.mode === 'plan' ? 1 : 48;
     case 'mek_plan_factory': return 1;
+    case 'mek_plan_tradeoff': return 1;
     default: return 1;
   }
 }

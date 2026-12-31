@@ -240,6 +240,10 @@ export function buildDecisionContext(input: RuntimeKnowledgeOptions & {
   if (planner && /规划产线|算产能|产能|每分钟|产率|几台机器|够不够电|瓶颈|industrial planner|plan factory/iu.test(lineText)) {
     promptHints += '\nmek_plan_factory ' + planner.description + ' 调用 {"id":"mek_plan_factory","params":{"target":"mekanism:alloy_infused","perMinute":18}}。';
   }
+  const tradeoff = skills?.get('mek_plan_tradeoff');
+  if (tradeoff && /权衡|帕累托|耗时.{0,8}耗材|省材料|最省|最快|极速|多久|耦合|死锁|自举|budget|tradeoff|pareto/iu.test(lineText)) {
+    promptHints += '\nmek_plan_tradeoff ' + tradeoff.description + ' 调用 {"id":"mek_plan_tradeoff","params":{"target":"mekanism:alloy_infused","totalQuantity":180,"mode":"two_phase","preference":"balanced"}}。';
+  }
   const modRecipes: string[] = [];
   if (input.loadedMods?.length && input.recipeProvider && input.tagRegistry) {
     const tags = input.tagRegistry;

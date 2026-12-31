@@ -1,5 +1,27 @@
 # SIM 项目进度
 
+## 2026-12-31 · V6.5 耗时–耗材帕累托权衡、事件时间轴耦合自举建模与 SIM / 可视化工作台集成
+
+在独立规划器仓库 `D:\Projects\mc-industrial-planner` 与分支 `feat/sim-v5.2-mekanism` 上落地 V6.5 耗时–耗材帕累托权衡（`two_phase`：建机 CapEx + 原料 OpEx 联合 MILP）与事件时间轴耦合自举模型（`bootstrap`：防双向耦合死锁与阶段调度），并接入 SIM 只读技能与独立可视化工作台（共享契约 [DESIGN_V65_TRADEOFF.md](file:///D:/Projects/mc-industrial-planner/DESIGN_V65_TRADEOFF.md)）：
+
+- **独立规划器 V6.5（`D:\Projects\mc-industrial-planner`）**：
+  - 新增 [tradeoff.py](file:///D:/Projects/mc-industrial-planner/mc_planner/tradeoff.py) 与 `POST /v1/tradeoff`（[server.py](file:///D:/Projects/mc-industrial-planner/mc_planner/server.py)）：
+    - `two_phase`：以精确线性总耗材目标 `CapEx(新建机器 BOM) + OpEx(整批原料)` 扫描产率档位并经 `verify_plan` 独立复核，输出严格非支配帕累托前沿 `pareto_frontier` 与预算超限最小修复建议；自然产生小批量直烧 vs 大批量 2 倍富集的路线相变。
+    - `bootstrap`：基于 HiGHS 的 $K$ 阶段事件时间轴 MILP（第 $k$ 阶段仅消费上一阶段产出、已有库存与当期进口），内置双向耦合演示快照 `coupled-demo-v1`（通过 `GET /v1/catalog` 暴露，不改动 `/health` 快照列表）；无初始种子时返回 `INFEASIBLE` + `BOOTSTRAP_DEADLOCK` + `add_seed` 修复建议，注入种子后跑通多阶段自举并导出分阶段 Mermaid/DOT 时间轴流程图（[visualizer.py](file:///D:/Projects/mc-industrial-planner/mc_planner/visualizer.py)）。
+  - 升级独立可视化工作台 [index.html](file:///D:/Projects/mc-industrial-planner/mc_planner/web/index.html)（`http://127.0.0.1:4325`）：新增「耗时-耗材帕累托 & 耦合自举」页签、4 个一键模拟预设、可点选的交互式 SVG 帕累托散点前沿图、CapEx/OpEx 分解、分阶段时间轴与 Mermaid Live / Graphviz Online / Kroki SVG 外链。
+  - 离线验证：`python -m unittest discover -s tests -v` **44/44 全绿（0 失败、0 跳过）**。
+- **SIM V6.5 只读技能接入（`D:\Projects\SIM-remote-work`）**：
+  - 新增 `IndustrialPlannerClient.createTradeoff`（[planner-client.ts](src/modding/planner-client.ts)）、严格参数契约 `mekPlanTradeoffParams`（[mekanism-params.ts](src/modding/skills/mekanism-params.ts)、[docs/mekanism-skills.schema.json](docs/mekanism-skills.schema.json)）及只读技能 `mek_plan_tradeoff`（[mekanism-planner.ts](src/modding/skills/mekanism-planner.ts)、[docs/actions.md](docs/actions.md)），同步接入 [companion-skills.ts](src/companion-skills.ts)、[agent-brain.ts](src/agent-brain.ts)、[agent-loop.ts](src/agent-loop.ts)、[agent-preflight.ts](src/agent-preflight.ts)、[agent-context.ts](src/agent-context.ts)、[context-projector.ts](src/cognitive/context-projector.ts)。
+  - `sim-v4-0` 基础提示词哈希保持 `b76810fee3b540a7b44b97278e63fe38452705cf41502e8b64b2c5c0e85d0505` 不变；离线验证 `pnpm build`、`pnpm schema`、`pnpm test` **778/778 全绿（0 失败、0 跳过）**（含新增 [test/v65-tradeoff-planner.test.ts](test/v65-tradeoff-planner.test.ts) 6 项专项测试）。
+- **主服跨服务实机联调与部署**：
+  - 已重启 `mc-industrial-planner`（`http://127.0.0.1:4325`）与主服 `SIMCompanion`（`http://127.0.0.1:4318 HTTP 200`，连接主服 `25565`/`4319` 与规划器 `4325`）。
+  - 实机跨服务验证通过（真 `SIM-Bridge 4319` `snapshot.export(16)` + 真 `mc-industrial-planner 4325` + 编译后 SIM `mek_plan_tradeoff`）：
+    - `铁锭 ×180`（`two_phase`）：`liveSnapshotUsed: true`，返回 5 点严格帕累托前沿（极速 `137s / 267.38` ↔ 均衡 `207.15s / 166.36` ↔ 最省料 `932s / 127.84`），并输出有效 `mermaid_live` 外链。
+    - 路线相变实测：`铁锭 ×12` 最省料选 `mek:direct_smelt/iron@s0e8`（直接熔炼），`铁锭 ×180` 最省料切换为 `mek:enrich/iron@s0e8 + mek:smelt/iron@s0e8`（2 倍富集）。
+    - 中文歧义目标“铁”拦截返回 `AMBIGUOUS_TARGET`。
+    - 双向耦合 `bootstrap` 实测：零种子返回 `BOOTSTRAP_DEADLOCK` + `add_seed(coupled:a, 1)`，注入 1 份种子后返回 `OPTIMAL`（6 阶段、2 点前沿与分阶段 Mermaid Live 外链）。
+  - **未宣称完成项**：真实玩家聊天中模型自主调用 `mek_plan_tradeoff` 并进一步自动建造复杂多倍矿产线仍属后续路线图。
+
 ## 2026-12-31 · V6.4 独立工业生产规划器（`mc-industrial-planner`）与 SIM 只读接入、实时快照融合及全链路实机通过
 
 在独立仓库 `D:\Projects\mc-industrial-planner` 与分支 `feat/sim-v5.2-mekanism` 上完成工业生产规划器的数学建模、独立求解/校核服务、`SIM-Bridge` 只读实时快照导出（`snapshot.export`）以及 SIM V6.4 只读规划技能（`mek_plan_factory`）的设计、独立盲审加固、实机联调与主服部署：

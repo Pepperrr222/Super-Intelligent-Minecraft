@@ -99,6 +99,73 @@ export type VerifyPlanParams = {
   [key: string]: unknown;
 };
 
+export type TradeoffMode = 'two_phase' | 'bootstrap';
+export type TradeoffPreference = 'balanced' | 'min_time' | 'min_material';
+
+export type TradeoffOption = {
+  option_id?: string;
+  label?: string;
+  plan_id?: string;
+  total_time_seconds?: number;
+  build_time_seconds?: number;
+  warmup_time_seconds?: number;
+  production_time_seconds?: number;
+  total_material_cost?: number;
+  capex_cost?: number;
+  opex_cost?: number;
+  rate_per_minute?: number;
+  machines_total?: number;
+  machines_new?: number;
+  machines_reuse?: number;
+  avg_power?: number;
+  peak_power?: number;
+  verify?: string;
+  sccs?: unknown[];
+  stages?: unknown[];
+  plan?: FactoryPlan;
+  visualization?: {
+    mermaid?: string;
+    dot?: string;
+    markdown?: string;
+    links?: Record<string, string>;
+    graph?: unknown;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+};
+
+export type TradeoffResponse = {
+  schema?: string;
+  tradeoff_id?: string;
+  mode?: TradeoffMode | string;
+  snapshot?: string;
+  snapshot_digest?: string;
+  solve?: string;
+  preference?: TradeoffPreference | string;
+  recommended_id?: string | null;
+  recommended?: TradeoffOption | null;
+  pareto_frontier?: TradeoffOption[];
+  dominated_count?: number;
+  coupling_analysis?: {
+    has_cycles?: boolean;
+    sccs?: unknown[];
+    bootstrap_required?: boolean;
+    notes?: string[];
+    [key: string]: unknown;
+  } | null;
+  minimal_fixes?: unknown[];
+  diagnostics?: unknown[];
+  [key: string]: unknown;
+};
+
+export type CreateTradeoffParams = {
+  request: Record<string, unknown>;
+  snapshot_data?: unknown;
+  sim_bridge_export?: unknown;
+  include_visualization?: boolean;
+  [key: string]: unknown;
+};
+
 export type IndustrialPlannerClientOptions = {
   baseUrl?: string;
   timeoutMs?: number;
@@ -130,8 +197,9 @@ export class IndustrialPlannerClient {
     body: unknown,
     signal: AbortSignal | undefined,
     validate: (data: unknown) => T | undefined,
+    timeoutMs = this.timeoutMs,
   ): Promise<PlannerResult<T>> {
-    const timeout = AbortSignal.timeout(this.timeoutMs);
+    const timeout = AbortSignal.timeout(timeoutMs);
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
     let response: Response;
     try {
@@ -147,7 +215,7 @@ export class IndustrialPlannerClient {
       if (timeout.aborted) {
         return {
           ok: false,
-          error: { code: 'PLANNER_TIMEOUT', message: `规划器请求超时（${path}，${this.timeoutMs}ms）` },
+          error: { code: 'PLANNER_TIMEOUT', message: `规划器请求超时（${path}，${timeoutMs}ms）` },
         };
       }
       const detail = error instanceof Error ? error.message : String(error);
@@ -173,7 +241,7 @@ export class IndustrialPlannerClient {
       if (timeout.aborted) {
         return {
           ok: false,
-          error: { code: 'PLANNER_TIMEOUT', message: `规划器请求超时（${path}，${this.timeoutMs}ms）` },
+          error: { code: 'PLANNER_TIMEOUT', message: `规划器请求超时（${path}，${timeoutMs}ms）` },
         };
       }
       const detail = error instanceof Error ? error.message : String(error);
@@ -239,5 +307,29 @@ export class IndustrialPlannerClient {
       if (typeof data.stale !== 'boolean') return undefined;
       return data as VerifyPlanResponse;
     });
+  }
+
+  createTradeoff(params: CreateTradeoffParams, signal?: AbortSignal) {
+    const legacyExport = params.simBridgeExport as unknown;
+    const liveExport = params.sim_bridge_export ?? legacyExport;
+    const { simBridgeExport: _legacy, ...rest } = params;
+    const body: Record<string, unknown> = {
+      ...rest,
+      include_visualization: params.include_visualization ?? true,
+      ...(liveExport === undefined ? {} : { sim_bridge_export: liveExport }),
+    };
+    delete body.simBridgeExport;
+    return this.requestJson<TradeoffResponse>(
+      'POST', '/v1/tradeoff', body, signal,
+      data => {
+        if (!isRecord(data)) return undefined;
+        if (Array.isArray(data.pareto_frontier) || data.schema === 'tradeoff.v1'
+          || typeof data.tradeoff_id === 'string') {
+          return data as TradeoffResponse;
+        }
+        return undefined;
+      },
+      Math.max(this.timeoutMs, 15_000),
+    );
   }
 }

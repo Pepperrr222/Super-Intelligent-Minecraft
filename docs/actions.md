@@ -19,6 +19,28 @@ SIM-Bridge 握手新增 `snapshotExport: true` 声明后，可通过只读 RPC `
 
 技能优先调用 `snapshot.export` 合并实时快照资产；旧桥接无该能力或导出失败时回退静态 `mekanism-1.21.1` 快照并标记 `liveSnapshotUsed: false`。随后调用规划器 `/v1/plans`（`verify: true`、`verify_mode: "practical"`），返回完整 `plan`（新建/复用、功率、物流边、`minimal_fixes`、`build_hint` 等）与中文摘要。规划器不可达或超时返回 `PLANNER_UNAVAILABLE` / `PLANNER_TIMEOUT` 结构化失败，不抛未捕获异常。
 
+### 2026-12-31 · V6.5 耗时–耗材帕累托权衡与耦合自举
+
+同等挂载条件（服务端加载 `mekanism` 且配置 `SIM_PLANNER_URL`）下会话额外挂载只读技能 `mek_plan_tradeoff`（`risk: "low"`、`idempotent: true`，不产生游戏世界写操作；参数见 [mekanism-skills.schema.json](mekanism-skills.schema.json)）。未配置规划器或未加载 Mekanism 时不挂载。
+
+| 参数 | 约束和含义 |
+| --- | --- |
+| `target` | 必填，物品 ID 或中文/英文名称；名称歧义时经 `/v1/resolve` 返回 `blocked`、`AMBIGUOUS_TARGET` 与候选，不猜测 |
+| `totalQuantity` | 必填，正数，目标总产量 |
+| `mode` | `"two_phase"`（默认，两阶段建厂）或 `"bootstrap"`（耦合自举） |
+| `preference` | `"balanced"`（默认）、`"min_time"` 或 `"min_material"` |
+| `timeBudgetSeconds` | 可选，正数，总耗时预算（秒） |
+| `materialBudget` | 可选，正数，总材料预算 |
+| `importsMax` | 可选，外部原料上限映射（短物品 ID 自动补全 `minecraft:` 前缀） |
+| `initialInventory` | 可选，初始库存映射 |
+| `gridMaxJPerTick` | 可选，非负电网功率上限（J/t） |
+| `allowGenerators` | 默认 `true`，是否允许规划发电机 |
+| `allowUpgrades` | 默认 `true`，是否允许使用升级 |
+| `reuseExisting` | 默认 `true`，是否复用实时快照中已有机器 |
+| `scanRadius` | 4–32，默认 24，传给 `snapshot.export` 的扫描半径 |
+
+与 `mek_plan_factory` 一样优先通过 `snapshot.export` 合并实时快照，失败时回退静态快照并标记 `liveSnapshotUsed: false`。随后调用规划器 `/v1/tradeoff`（请求 `tradeoff.request.v1`，透传 `sim_bridge_export` 与 `include_visualization: true`），返回推荐与前沿方案的 `total_material_cost = capex_cost + opex_cost`、总耗时、机器新建/复用、`coupling_analysis`、`minimal_fixes`、`diagnostics`、`workbenchUrl` 与 `visualizationLinks`，并生成中文摘要。规划器不可达或超时返回 `PLANNER_UNAVAILABLE` / `PLANNER_TIMEOUT` 结构化失败。
+
 ### 2026-12-30 · Mekanism 会话技能
 
 在 Minecraft 1.21.1 上，连接 SIM-Bridge 且服务端加载 `mekanism` 后，伙伴可使用 [mek_metallurgic_infuse](mekanism-skills.schema.json)。这是动态技能，底层动作与查询 Schema 保持不变。工作台制作冶金灌注机、能量板和发电机仍使用 `craft_item`。发电机配方还需要 `mekanismgenerators`。
