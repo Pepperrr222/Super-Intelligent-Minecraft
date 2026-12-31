@@ -24,27 +24,29 @@
 \maketitle
 
 \begin{abstract}
-将大语言模型（LLM）部署于 Minecraft 等 20 TPS 连续演化的开放世界沙盒中时，现有具身智能体普遍受困于\textbf{幻觉完成}、\textbf{并发控制冲突}、\textbf{上下文过载与盲目重试}，以及\textbf{安全与交互割裂}等核心瓶颈。本文介绍 \textbf{SIM（Super-Intelligent-Minecraft）}——一套融合 NLP 大模型智能体核心技术与强工程可靠性约束的开源具身伙伴系统，并重点阐述从 V2 可靠执行内核（\texttt{sim-v2-37}）到答辩后 V3 持续认知四流架构（\texttt{sim-v3-1}）的系统演进。围绕规划、工具调用、上下文工程、记忆检索、幻觉抑制与人设对话六大 NLP 主题，SIM 实现了：（1）\textbf{阶段化上下文投影}，在不牺牲本地 Zod 强校验的前提下将首轮决策输入由 119.5 KB 压缩至 14.9 KB（\textbf{降幅 87.52\%}）；（2）\textbf{三档工具执行路由}（48 原子动作 / 16 有界技能 / Worker 隔离沙箱 CodeAct 自编程）；（3）\textbf{长程里程碑规划与因果反思}（置顶小本本、\texttt{FailureMemory} 与 \texttt{StrategyGuard} 语义去重拦截）；（4）\textbf{中英双语 Unigram+Bigram 与三维空间距离加权的四维检索增强记忆}；（5）\textbf{L1--L4 四级证据阶梯、16 类程序 \texttt{checks} 与 \texttt{FactLedger} 发言事实门禁}；（6）\textbf{PIANO 式并发非打断社交流}与支持 \texttt{PERSONA.md} 热重载的活人感自然交互。在严格区分“模拟 $\neq$ 实机”的口径下，SIM 通过 \textbf{597/597} 项自动化单测，并在原版 Minecraft Java 1.21.1 上完成 \textbf{287/287} 五阶段探针（0 协议告警）、多轮真实 DeepSeek 专项实机验收及 \textbf{5/5} V3 认知实机验证。
+将大语言模型（LLM）部署于 Minecraft 等 20 TPS 连续演化的开放世界沙盒中时，现有具身智能体普遍受困于\textbf{幻觉完成}、\textbf{并发控制冲突}、\textbf{上下文过载与盲目重试}、\textbf{安全与实时社交割裂}，以及\textbf{复杂工业任务中纯语言规划缺乏数学最优性保障}等瓶颈。本文介绍开源具身智能体系统 \textbf{SIM（Super-Intelligent-Minecraft）} 及其配套的通用神经符号规划器 \textbf{\texttt{mc-industrial-planner} v2.0}，系统阐述从 V2 可靠执行底座（\texttt{sim-v2-37}）到答辩后 V3 持续认知四流、V4 开放模组语义桥接、V5 在世主动伙伴及 V6 神经符号工业自动化的完整演进。围绕大模型智能体与 NLP 核心技术，SIM 实现了：（1）\textbf{阶段化上下文投影}，将首轮决策输入由 119.5 KB 压缩至 14.9 KB（\textbf{降幅 87.52\%}）；（2）\textbf{三档工具执行路由}（48 原子动作 / 16+ 有界技能 / Worker 隔离沙箱 CodeAct 自编程）与 \textbf{NeoForge \texttt{SIM-Bridge} 开放模组语义接地}；（3）\textbf{长程规划、因果反思与神经符号 NL-to-MILP 编译}（置顶小本本、\texttt{FailureMemory}/\texttt{StrategyGuard}、中文口语消歧编译至 HiGHS MILP 帕累托与自举求解器）；（4）\textbf{中英双语 Unigram+Bigram 与三维空间距离加权的四维检索增强记忆}；（5）\textbf{L1--L4 四级证据、16 类程序 \texttt{checks} 与 \texttt{FactLedger} 发言事实门禁}；（6）\textbf{PIANO 并发非打断社交流、V5 内在心智状态与主动生活流}，以及支持 \texttt{PERSONA.md} 热重载的活人感交互。在严格区分“模拟 $\neq$ 实机”口径下，系统累计实现 110 个 TS 模块（38,758 行）、2,989 行 Python 规划器与 NeoForge Java 桥接模组，通过 \textbf{778/778（SIM）+ 64/64（Planner）= 842 项自动化单测}，并在原版与 NeoForge 1.21.1 真服上完成 287/287 五阶段探针、V3 5/5、农夫乐事 6/6、V5.1 主服回归及 Mekanism V6.0--V6.5“先规划再全自动建线实产”全链路实机验证。
 \end{abstract}
 
 \section{引言（Introduction）}
-大语言模型（LLM）在自然语言理解、推理规划（\citealp{wei2022cot}; \citealp{yao2023react}）与工具调用（\citealp{schick2023toolformer}; \citealp{wang2024codeact}）上的进展，使开放世界具身智能体成为检验 NLP 前沿技术落地能力的重要载体。然而，将仅擅长回合制文本生成的 LLM 接入 20 TPS 连续物理演化的 Minecraft 原版服务器，会集中暴露四类研究问题（RQ1--RQ4）：
+大语言模型（LLM）在思维链推理（\citealp{wei2022cot}; \citealp{yao2023react}）、工具调用（\citealp{schick2023toolformer}; \citealp{wang2024codeact}）与神经符号语义解析上的进展，推动了开放世界具身智能体的快速发展。Minecraft 兼具开放自然语言指令、长程科技树规划、复杂工业模组生态与 20 TPS 连续物理约束，是检验 NLP 大模型智能体综合落地能力的理想平台。
+
+然而，在真实原版与模组服务器中部署可用 AI 伙伴时，系统会集中暴露四类核心难题（RQ1--RQ4）：
 \begin{itemize}[leftmargin=*,nosep]
-  \item \textbf{RQ1（幻觉完成与虚假汇报）}：模型常仅凭发包或接口返回便宣称“已合成/已交付/正在跟随”，与世界真实状态不符；
-  \item \textbf{RQ2（并发控制冲突）}：导航、技能、避险与聊天并发驱动同一角色，导致抢键死锁、取消失效与断点状态错乱；
-  \item \textbf{RQ3（调用效率与上下文过载）}：逐动作调 LLM 成本高昂，而在系统提示词中堆砌完整工具 Schema 又会挤占有效记忆并诱发盲目重试；
-  \item \textbf{RQ4（即时安全与实时社交割裂）}：遇岩浆、落沙窒息或强敌无法等待模型思考；且主循环在干活时收到一句闲聊便粗暴中断当前任务。
+  \item \textbf{RQ1（幻觉完成与虚假汇报）}：模型仅凭发包或接口返回便自报“已合成/已交付/正在跟随”，而世界状态未变；
+  \item \textbf{RQ2（并发控制失控）}：导航、技能、生存反射、主动生活流与聊天并发驱动同一角色，导致抢键冲突、取消失效与断点错乱；
+  \item \textbf{RQ3（认知过载与长程规划失真）}：逐动作调 LLM 成本高，堆砌完整 Schema 又会挤占工作记忆并诱发盲重试；而在大型工业产线场景中，纯 LLM 推理难以保证物料守恒、能源平衡与耗材最优；
+  \item \textbf{RQ4（即时安全与自然共玩割裂）}：遇岩浆、落沙窒息或强敌无法等模型思考；且主循环干活时一闲聊就打断任务、缺乏在世主动陪伴感。
 \end{itemize}
 
-针对上述挑战，本文遵循\textbf{“LLM 是会幻觉的慢速顾问、程序重测验真、一切有界可取消且严格区分模拟与实机”}三条第一性原理，构建并开源了面向真实联机玩家的 \textbf{SIM} 具身智能体系统（TypeScript 84 模块、29,604 行源码）。与偏向离线单人探索的 Voyager \citep{wang2024voyager}、MineDojo \citep{fan2022minedojo}、GITM \citep{zhu2023gitm} 及侧重开放命令列表的 Mindcraft \citep{white2025mindcraft} 相比，SIM 在保证开放世界泛化能力的同时，系统补齐了\textbf{阶段化上下文瘦身、程序级硬验收与事实门禁、单租约 WAL 断点对账、PIANO 并发社交流与 0-LLM 全场景生存反射}。此外，针对课堂答辩后发现的建造盲重试与认知负载瓶颈，我们进一步完成了 \textbf{SIM V3（\texttt{sim-v3-1}）} 持续认知四流升级（详见第 \ref{sec:eval} 节与独立《答辩后改进说明》）。
+针对上述难题，本文遵循\textbf{“LLM 是会幻觉的慢速顾问、程序重测验真、一切有界可取消且严格区分模拟与实机”}三条第一性原理，构建并开源了 \textbf{SIM} 具身智能体与配套神经符号规划器 \textbf{\texttt{mc-industrial-planner} v2.0}。相较偏向离线探索的 Voyager \citep{wang2024voyager}、MineDojo \citep{fan2022minedojo}、GITM \citep{zhu2023gitm} 及侧重开放命令列表的 Mindcraft \citep{white2025mindcraft}，SIM 完整打通了从\textbf{阶段化上下文压缩、程序验收与事实门禁、单租约对账、PIANO 并发与主动对话}到\textbf{NL-to-MILP 神经符号工业规划与跨模组实机建造}的全链路闭环。
 
 \section{系统概览与 NLP 课程技术映射}
-如图 \ref{fig:arch} 所示，SIM 采用\textbf{“持续认知四流 + 独占身体（L0--L3 快慢四层）”}架构。表 \ref{tab:nlp-map} 明确了 SIM 核心模块与 NLP 课程核心知识体系的对应关系。
+如图 \ref{fig:arch} 所示，SIM 以\textbf{“持续认知四流 + 独占身体（L0--L3 快慢四层）”}为核心骨干，并通过只读桥接与 HTTP 接口耦合独立的神经符号规划器。表 \ref{tab:nlp-map} 明确了系统各核心模块与 NLP 课程关键知识体系的强对应关系。
 
 \begin{figure*}[t]
   \centering
   \includegraphics[width=\textwidth]{figures/fig1_architecture.png}
-  \caption{SIM V2$\to$V3 系统总体架构图：顶层为 PIANO 并发非打断社交流与自然人设出口，中层为阶段化上下文投影、L3 唯一决策大脑与 L2 认知/验收编排层，底层为 L1 三档执行路由与 L0 独占互斥租约、专用引擎及 0-LLM 五级生存反射弧。}
+  \caption{SIM 系统总体架构图：顶层为 PIANO 并发非打断社交流与自然人设出口，中层为阶段化上下文投影（-87.52\%）、L3 唯一决策大脑与 L2 认知/反思/验收编排层，底层为 L1 三档执行路由、L0 唯一互斥租约、三大确定性引擎与 0-LLM 五级生存反射弧；V4--V6 进一步横向挂载 \texttt{SIM-Bridge} 模组注水、V5 主动在世生活流与 \texttt{mc-industrial-planner} v2.0 神经符号规划服务。}
   \label{fig:arch}
 \end{figure*}
 
@@ -53,33 +55,26 @@
   \small
   \begin{tabular}{@{}p{2.35cm}p{4.85cm}@{}}
     \toprule
-    \textbf{NLP 课程主题} & \textbf{SIM 中的具体技术实现} \\
+    \textbf{NLP 课程主题} & \textbf{SIM 与 Planner 中的核心技术实现} \\
     \midrule
-    结构化解码与工具调用 & Zod 强 Schema 校验、48 动作/16 技能/16 查询契约、三档执行路由、CodeAct 隔离沙箱 \\
-    上下文工程与提示压缩 & 64 KB UTF-8 预算打包、V3 阶段化上下文投影（\textbf{-87.52\%} 输入瘦身）、\texttt{read\_evidence} 按需回读 \\
-    推理规划与语言反思 & 分层里程碑、置顶小本本、显式 \texttt{thought/diagnosis/hypothesis}、\texttt{FailureMemory} \& \texttt{StrategyGuard} \\
-    检索增强记忆与 N-gram & 四维长期记忆、中英双语 Unigram+Bigram 词法检索 + 3D 空间加权、防间接提示注入 \\
-    幻觉抑制与事实接地 & L1--L4 四级证据、16 类程序 \texttt{checks}、\texttt{FactLedger} 发言门禁、MC 1.21.1 知识词典接地 \\
-    对话系统与风格迁移 & PIANO 并发意图分类与社交流、\texttt{PERSONA.md} 热重载（6 预设含贾维斯）、记忆熟稔度自适应 \\
+    结构化解码与工具调用 & Zod 强 Schema、48 动作/16+ 技能/16 查询、三档路由、CodeAct 隔离沙箱、模组技能动态挂载 \\
+    上下文工程与提示压缩 & 64 KB 字节预算、V3 阶段化上下文投影（\textbf{-87.52\%} 输入瘦身）、\texttt{read\_evidence} 摘要回读 \\
+    规划、思维链与语言反思 & 分层里程碑、置顶小本本、显式 \texttt{thought/diagnosis/hypothesis}、\texttt{FailureMemory} \& \texttt{StrategyGuard} \\
+    神经符号语义解析 & NL-to-MILP 中文口语编译器（\texttt{/v1/nl-compile}）、歧义消解与假设显式化、优雅确定性回退 \\
+    检索增强记忆与 N-gram & 四维双语 Unigram+Bigram + 3D 空间加权召回、防提示注入、\texttt{WorldModel} 与模组配方知识注水 \\
+    幻觉抑制与事实接地 & L1--L4 四级证据、16 类程序 \texttt{checks}、转移守恒律、\texttt{FactLedger} 发言门禁、MC 1.21.1 知识图谱 \\
+    并发/主动对话与人设 & PIANO 并发社交流、V5 \texttt{LivingInnerState} 主动生活流、多模型路由、\texttt{PERSONA.md} 热重载 \\
     \bottomrule
   \end{tabular}
-  \caption{SIM 系统架构与 NLP 核心技术对应表。}
+  \caption{SIM 核心技术与 NLP 课程核心知识体系映射表。}
   \label{tab:nlp-map}
 \end{table}
 
 \section{大模型智能体核心技术}
 \label{sec:core}
 
-\subsection{上下文工程与阶段化认知瘦身（V2$\to$V3）}
-上下文窗口的信噪比直接决定 LLM 智能体的规划质量。在 V2 中，我们首先实现了按真实 UTF-8 字节预算（64 KB）打包的上下文管理器：保护玩家原话、当前 \texttt{checks}、置顶 \texttt{notebook} 与人设永不被静默截断，历史大块证据标记 \texttt{omitted + ID} 供按需回读，并在 12 KB 封顶前先压缩冗余 \texttt{batch} 镜像保护脚本日志。
-
-然而对线上真实诊断日志的剖析发现，V2 每轮将 73.89 KB 完整 JSON Schema 拼入 system prompt（总计 85.25 KB）并附带 17.46 KB 完整技能与 47 项操作目录，使首轮输入高达 119.45 KB；一旦触发压缩，真正关键的记忆与失败现场反而先被裁掉。为此，V3 引入 \textbf{\texttt{ContextProjector}}（\texttt{src/cognitive/context-projector.ts}）：
-\begin{enumerate}[leftmargin=*,nosep]
-  \item \textbf{契约解耦}：保留本地完整 Zod 强校验，提示词改用 4--8 KB 紧凑契约说明替代全量内联 JSON Schema；
-  \item \textbf{阶段化投影}：区分 \texttt{player\_message}（仅暴露意图路由与核心事实，省略 47 项底层操作目录）与 \texttt{goal\_step}（按分组摘要呈现操作并仅对刚失败技能展开完整参数）；
-  \item \textbf{高价值字段保护}：重排压缩优先级，确保 \texttt{factLedger}、\texttt{failureDigest}、\texttt{excludedStrategies} 与 \texttt{affordances} 零丢失。
-\end{enumerate}
-如图 \ref{fig:diet} 所示，同一原版 1.21.1 快照下首轮总输入从 119,452 B 降至 \textbf{14,908 B（降幅 87.52\%）}。
+\subsection{上下文工程与 V3 阶段化认知瘦身}
+上下文窗口的信噪比决定智能体推理上限。V2 首先实现了 64 KB 真实 UTF-8 字节预算打包器，保护玩家原话、验收 \texttt{checks}、置顶小本本与人设永不截断。答辩后对实机诊断日志的定量尸检发现，V2 每轮将 73.89 KB 完整 JSON Schema 拼入 system prompt（总计 85.25 KB）并塞入 17.46 KB 技能与 47 项操作目录，使首轮输入高达 119.45 KB，压缩时反先丢弃记忆与失败现场。为此，V3 构建 \textbf{\texttt{ContextProjector}}（\texttt{src/cognitive/context-projector.ts}）：以 4--8 KB 紧凑语法指南替代全量内联 Schema（本地 Zod 强校验不变）；按阶段区分 \texttt{player\_message}（省略 47 项底层目录）与 \texttt{goal\_step}（分组摘要且仅对刚失败技能展开参数）；强制保护 \texttt{factLedger}、\texttt{failureDigest}、\texttt{excludedStrategies} 与 \texttt{affordances}。如图 \ref{fig:diet} 所示，首轮总输入从 119,452 B 降至 \textbf{14,908 B（-87.52\%）}。
 
 \begin{figure}[t]
   \centering
@@ -88,97 +83,84 @@
   \label{fig:diet}
 \end{figure}
 
-\subsection{工具体系、三档执行路由与隔离沙箱自编程}
-在 Mineflayer \citep{prismarinejs2025mineflayer} 之上，SIM 构建了 \textbf{48 种 Zod 强校验原子动作}（移动视角 8、方块交互 10、合成仓储 11、交易/附魔/铁砧/酿造/钓鱼/载具 11、战斗物品 8）、\textbf{16 项 0-LLM 有界技能}与 \textbf{16 种只读观测查询}（含统一短生命周期 \texttt{ref}、3D 局部网格 \texttt{inspect\_local\_grid}、建筑空间聚类 \texttt{scan\_surroundings} 与本地递归配方树 \texttt{crafting\_options}）。
+\subsection{工具体系、三档路由与开放模组语义接地}
+在 Mineflayer \citep{prismarinejs2025mineflayer} 之上，SIM 构建了 \textbf{48 种 Zod 强校验原子动作}、\textbf{16 项原版 0-LLM 有界技能}（外加按服务端握手动态挂载的农夫乐事与 Mekanism 专有技能）及 \textbf{16 种只读查询}（含统一短引用 \texttt{ref}、3D 网格 \texttt{inspect\_local\_grid}、建筑聚类 \texttt{scan\_surroundings} 与递归配方树 \texttt{crafting\_options}）。借鉴 Toolformer \citep{schick2023toolformer} 与 CodeAct \citep{wang2024codeact}，L3 决策后按复杂度走\textbf{三档执行路由}：Tier 1 原子动作（1--4 步带前置预检）、Tier 2 有界固定技能（内部 0 LLM、余额退还）、Tier 3 Worker 隔离沙箱（静态防死循环预检、报错自动抓 3D 网格自愈、验证通过经 \texttt{saveAs} 入库复用并支持深度 $\le 3$ 组合调用）。
 
-借鉴 Toolformer \citep{schick2023toolformer} 与 CodeAct \citep{wang2024codeact} 思想，L3 决策后按复杂度走\textbf{三档执行路由}：
+为突破原版物品局限（V4--V4.1），我们开发了零依赖 WebSocket JSON-RPC 2.0 的 NeoForge 1.21.1 \textbf{\texttt{SIM-Bridge}} Java 模组，运行时自动向 Mineflayer 注册表注水 \textbf{185 种模组物品与 132 种模组方块}，结合 Mod-Ready Tag 注册表、AND/OR 任务依赖 DAG 与离线配方提取器（提取 Farmer's Delight 302 条静态配方与 237 个官方中文译名），使大模型在零微调下精准理解模组工作站与中文配方语义。
+
+\subsection{长程规划、因果反思与神经符号工业规划（V6）}
+对于跨阶段生存任务，SIM 将目标拆解为 3--8 个带程序 \texttt{checks} 的里程碑，由置顶小本本（$\le 24$ 条）锁存关键事实并实行\textbf{真进展自动续窗}；V3 受 Reflexion \citep{shinn2023reflexion} 启发新增显式认知字段 \texttt{thought}/\texttt{diagnosis}/\texttt{hypothesis}、结构化 \texttt{FailureMemory} 与基于语义策略签名的 \texttt{StrategyGuard}，彻底根除建造与导航盲目重试。
+
+针对高复杂度的模组工业产线规划（纯 LLM 极易在物料守恒、能量平衡与循环依赖上出现算术幻觉），答辩后我们在独立仓库构建了通用神经符号规划器 \textbf{\texttt{mc-industrial-planner} v2.0}（Python 3.14 + SciPy HiGHS MILP + Pydantic v2，端口 \texttt{4325}）并与 SIM 只读集成：
 \begin{itemize}[leftmargin=*,nosep]
-  \item \textbf{Tier 1（原子动作 \texttt{propose}，落于 L0）}：1--4 步短操作，内置手持与容器窗口前置预检；
-  \item \textbf{Tier 2（16 项有界技能 \texttt{run\_skill}，落于 L1）}：承担砍树（含树冠清叶）、挖矿、探索、合成、熔炼、双侧对账存取箱、战斗、蓝图施工等高频任务，内部 0 LLM 调用、余额自动退还；
-  \item \textbf{Tier 3（Worker 隔离沙箱 \texttt{run\_script}，落于 L1）}：兜底清雪犁地种麦（\texttt{sim.farm()}）等长尾需求。代码先经静态安全预检（查漏 \texttt{await} 与死循环），在独立 Worker 线程通过单租约 RPC 执行，报错自动抓取 3D 网格助模型自愈；验收通过后经 \texttt{saveAs} 存入技能库（带版本号、成功率、回滚点及深度 $\le 3$ 的组合调用）。
+  \item \textbf{NL-to-MILP 自然语言编译器（\texttt{/v1/nl-compile}）}：将中文口语需求编译为严格 Pydantic 校验的稳态 \texttt{PlanRequest} 或两阶段权衡 \texttt{TradeoffRequest}，显式声明假设 \texttt{assumptions}、对歧义词（如“铁”）主动返回 \texttt{AMBIGUOUS\_TARGET} 与候选追问，并在无密钥或异常时自动回退本地确定性解析器 \texttt{resolver.py}；
+  \item \textbf{跨模组通用 MILP 与双模式独立校核}：统一抽象多物理总线（\texttt{FE/J/EU/SU}）、Tag 流量分配、概率副产期望守恒、电压等级硬门禁（Create 机械动力 / GregTech / Mekanism）、多方块 BOM、Tarjan SCC 强连通死锁检测与不可行最小修复建议 \texttt{minimal\_fixes}；独立校核器支持 \texttt{tick\_exact} 逐 tick 冷启动边界验证；
+  \item \textbf{耗时--耗材帕累托前沿、耦合自举与基地增量扩容}：\texttt{two\_phase} 联合优化建机 CapEx 与原料 OpEx，自动涌现小批量直烧（铁锭 $\times 12$）vs 大批量 2 倍富集（铁锭 $\times 180$）的路线相变；\texttt{bootstrap} $K$ 阶段时间轴 MILP 自动检出双向耦合死锁（\texttt{BOOTSTRAP\_DEADLOCK}）并给出 \texttt{add\_seed} 修复；\texttt{/v1/delta-plan} 支持基于基地已有生产图（\texttt{world\_factory.v1}）扣减存量产出、0-CapEx 复用空闲机器与多子网裕量抵扣，并经可视化工作台导出 Mermaid/Graphviz 叠加流程图。
 \end{itemize}
-
-\subsection{长程里程碑规划、因果反思与策略防盲重试}
-面向跨阶段长程任务（\texttt{horizon="long"/"open\_ended"}），L3 将目标拆解为 3--8 个带程序 \texttt{checks} 的依赖里程碑，并由 L2 维护最多 24 条关键坐标与事实的\textbf{置顶任务小本本（\texttt{notebook}）}；单轮额度耗尽时，仅当程序确证有新里程碑完成、采集账本增长或存仓推进时才触发\textbf{真进展自动续窗}（硬上限 10 次），并在满包/低耐久时自动插入运维里程碑。
-
-受 Reflexion \citep{shinn2023reflexion} 启发，针对 V2 蓝图施工中连续 7 次导航同一阻塞坐标的失效案例，V3 在决策 Schema 引入轻量显式思考字段 \texttt{thought}/\texttt{diagnosis}/\texttt{hypothesis}，并构建 \textbf{\texttt{FailureMemory} 与 \texttt{StrategyGuard}}：每次失败由程序提取结构化 \texttt{FailureDigest}（阶段、错误码、位移、局部障碍与语义策略签名），同时支持 \texttt{read\_evidence} 分片摘要回读消灭“证据黑洞”；执行前 \texttt{StrategyGuard} 忽略 \texttt{maxBlocks} 等表层参数微调，基于语义策略签名与局部世界指纹拦截无效重复调用并注入反事实纠偏指令，配合三层进度指标（\texttt{taskProgress}/\texttt{infoProgress}/\texttt{strategyProgress}）区分真推进与空转。
 
 \subsection{四维双语检索增强记忆与世界模型}
-受检索增强生成（RAG, \citealp{lewis2020rag}）启发，\texttt{CompanionMemory} 持久化\textbf{地标（$\le 32$）}、\textbf{玩家偏好（$\le 32$）}、\textbf{避坑教训（$\le 48$，相似度 $\ge 0.7$ 自动合并）}与\textbf{共同经历（$\le 64$）}四类结构化记忆。为兼顾中文无空格特性与零外部 Embedding 延迟，检索结合英文词干切分与\textbf{中文单字（unigram）+ 双字滑动窗口（character bigram）}词法特征，并融合同维度三维空间距离、时间衰减与触发频次动态召回 Top-$K$ 切片：
+受 RAG \citep{lewis2020rag} 启发，\texttt{CompanionMemory} 结构化持久化地标（$\le 32$）、玩家偏好（$\le 32$）、避坑教训（$\le 48$，相似度 $\ge 0.7$ 合并）与共同经历（$\le 64$）。检索采用英文词干切分 + \textbf{中文单字（unigram）与双字滑动窗口（character bigram）}词法特征，融合同维度三维空间近邻、时间衰减与频次实现微秒级动态召回：
 \begin{equation}
   S(q,m) = w_1\text{Sim}_{\text{bi}}(q,m) + \frac{w_2\,\mathbb{I}[\text{dim}_m=\text{dim}_p]}{1 + d(p,m)/D_0} + w_3 e^{-\Delta t/\tau} + w_4\log(1+h_m)
-  \label{eq:mem}
 \end{equation}
-安全边界上，玩家称呼偏好严格按玩家隔离，记忆仅作线索不冒充实时库存，且拒绝写入世界告示牌文本以防间接提示注入。V3 同步引入轻量持久 \textbf{\texttt{WorldModel}}，维护 $16\times 16$ 扇区探索/枯竭记录、空间失败热点（邻近方块变更自动失效）及授权玩家视线与活动（共同注意力）。
+玩家偏好按玩家隔离且拒绝采集告示牌文本以防间接提示注入。V3 同步维护持久 \texttt{WorldModel}（$16\times 16$ 探索扇区、空间失败热点与玩家共同注意力）。
 
-\subsection{幻觉抑制：四级证据、程序 Checks 与事实门禁}
-SIM 从\textbf{任务验收}与\textbf{语言生成}两侧构筑防幻觉闭环：
-\begin{enumerate}[leftmargin=*,nosep]
-  \item \textbf{L1--L4 四级证据与 16 类程序 \texttt{checks}}：严格区分 L1 请求发出、L2 客户端观测、L3 API 完成与 L4 任务成功。16 类由 TypeScript 写死的验证器覆盖采集增量账本（\texttt{collected\_at\_least}）、背包与容器双侧精确对账（\texttt{container\_deposited\_at\_least}）、蓝图完工（\texttt{blueprint\_completed}）等；模型建目标时必须绑定可验证 \texttt{checks}，结单时严格执行\textbf{程序 \texttt{false/unknown} 不可被模型自报 \texttt{met} 覆盖}。
-  \item \textbf{确定性知识词典与 \texttt{FactLedger} 发言门禁（V3）}：\texttt{mc-knowledge.ts} 内置 1.21.1 物品$\leftrightarrow$来源方块$\leftrightarrow$生物映射（如 \texttt{sweet\_berries}$\to$\texttt{sweet\_berry\_bush}）及 $<700$ B 生存可供性排序，根除把物品名当方块查询引发的 \texttt{UNKNOWN\_BLOCK} 幻觉；\texttt{FactLedger} 汇总实时背包、增量与在途动作，经 \texttt{verifySpeechAgainstFacts} 在 \texttt{socialTurn}/\texttt{respond}/\texttt{finish} 出口拦截虚假跟随、放置、合成与交付声称。
-\end{enumerate}
+\subsection{幻觉抑制：四级证据、转移守恒与事实门禁}
+SIM 构筑双出口防幻觉闭环：（1）\textbf{L1--L4 四级证据阶梯、16 类程序 \texttt{checks} 与转移守恒律}：严格区分请求发出、客户端观测、API 完成与任务成功，模型自报 \texttt{met} 绝不覆盖程序 \texttt{false/unknown}，并统一容器与合成消耗的守恒核验；（2）\textbf{领域知识词典与 \texttt{FactLedger} 发言门禁}：\texttt{mc-knowledge.ts} 内置 1.21.1 物品$\leftrightarrow$方块$\leftrightarrow$生物映射消除 \texttt{UNKNOWN\_BLOCK}，\texttt{verifySpeechAgainstFacts} 在所有语言出口拦截虚假跟随、放置、合成与交付声称。
 
-\subsection{PIANO 并发社交流与人设自适应自然对话}
-借鉴 PIANO 架构 \citep{altera2024piano}，V3 新增快速意图路由器 \texttt{classifyPlayerMessageFast} 与只读 \texttt{SocialResponder}：当伙伴在跟随、采集或施工途中收到玩家闲聊、问状态或问背包时，社交流直接读取 \texttt{FactLedger} 并发回答（自然中文物品名；LLM 超时/拒收则回落确定性安全回复），\textbf{绝不触发 \texttt{epoch++} 或取消在途写动作}；仅明确任务变更或控制指令交由 L2 仲裁。
-
-在人设与表达层，\texttt{CompanionRuntime} 默认开启 \texttt{dialogueMode="natural"}，移除 \texttt{@玩家} 前缀与内部状态码，出口经 \texttt{sanitizePlayerSpeech} 兜底净化；支持根目录 \textbf{\texttt{PERSONA.md}} 自定义与游戏内 \texttt{!人设 重载} 零重启热更新（内置默认、佛系、活力、傲娇、骑士、\textbf{贾维斯 \texttt{jarvis}} 六套预设），并从记忆提取称呼、禁语与熟稔度（\texttt{new}$\to$\texttt{familiar}$\to$\texttt{close}）动态调整对话风格。
+\subsection{PIANO 并发社交流、V5 主动在世流与人设封装}
+借鉴 PIANO \citep{altera2024piano}，V3 实现快速意图路由与只读并发社交流，干活/跟随时 0 打断回答状态与背包。V5 进一步实现\textbf{去工单化“在世伙伴”}：维护有界内在心智状态 \texttt{LivingInnerState}（$\le 400$ B 投影）与 \texttt{LivingCompanionLoop}（7 类自然事件触发、单租约 $<50$ ms 让权、60s/180--300s 防刷屏冷却、经 \texttt{FactLedger} 校验的主动搭话），并支持主决策、轻量社交与主动搭话（\texttt{proactiveLlm}）多模型路由。交互层默认自然模式，支持根目录 \texttt{PERSONA.md} 热重载（含默认、佛系、活力、傲娇、骑士、搭子 \texttt{buddy}、\textbf{贾维斯 \texttt{jarvis}} 等预设）与记忆自适应熟稔度风格迁移。
 
 \section{具身执行底座与安全工程实践}
-除上层 NLP 认知外，我们完成了扎实的具身控制底座：
 \begin{itemize}[leftmargin=*,nosep]
-  \item \textbf{L0 单租约互斥与 WAL 对账（RQ2）}：全部写操作经唯一的 \texttt{ActionExecutor} 串行拿锁，并发直报 \texttt{BUSY}；多步操作全程检查 \texttt{AbortSignal} 且绝不提前放锁；提交前落盘 \texttt{FileAgentStore}，中断后先观测世界再 \texttt{reconcile}；\texttt{!停}/\texttt{!人设} 走旁路瞬时响应。
-  \item \textbf{三大 L0 确定性引擎}：安全寻路引擎（六重防岩浆、1.21.1 跳顶零延迟搭柱、沙漠落沙清障、读取开放门页 \texttt{0.1875} AABB 侧移防挂肩）；1.21.1 精确冷却战斗引擎（自动换甲举盾、苦力怕拉距、防横扫误伤）；多格式蓝图建筑引擎（\texttt{.nbt/.schem/.litematic} + 参数化生成 + 站位黑名单断点续建）。
-  \item \textbf{0-LLM 五级事件驱动生存反射（RQ4）}：借鉴 Brooks 包容架构 \citep{brooks1986subsumption}，监听 \texttt{entityHurt}/\texttt{entitySpawn}/\texttt{health} 覆盖溺水灭火（P0）、基于真实方块 \texttt{shapes} 的实体窒息急挖且 0 误拆门梯（P1）、图腾/金苹果与避 Boss（P2）、举盾防箭与护主反击（P3）、回血穿甲（P4）；30s 连触 3 次自动升级 \texttt{SurvivalAlert} 引导 L3 换区。
-  \item \textbf{活人感微动作（\texttt{CompanionPresence}）}：修正走路俯视地板为自然平视（\texttt{pitch=0}），支持靠近眼神交流、到达连蹲 2 次礼仪及 2.5s 玩家连蹲对暗号回蹲，新任务到来 $<1$ ms 让权。
+  \item \textbf{L0 单租约与 WAL 对账（RQ2）}：所有写操作（含桥接 \texttt{machine.configure} 与 V5 主动生活流）汇聚至 L0 唯一 \texttt{ActionExecutor}，并发直报 \texttt{BUSY}；全程 \texttt{AbortSignal} 取消感知、写前落盘 \texttt{FileAgentStore}、中断先观测再 \texttt{reconcile}；\texttt{!停}/\texttt{!人设} 旁路瞬时响应。
+  \item \textbf{三大确定性引擎与 Mekanism 施工链}：安全寻路（六重防岩浆、落沙清障、开放门页 \texttt{0.1875} AABB 侧移、\texttt{navigateWithRecovery}）、1.21.1 冷却战斗、多格式蓝图建筑，以及 Mekanism \texttt{mek\_power\_line}、\texttt{mek\_logistics\_line} 与 10 格全自动 \texttt{mek\_alloy\_factory} 产线施工技能（带 \texttt{machine.inspect/configure} 服务端回执）。
+  \item \textbf{0-LLM 五级生存反射（RQ4）与活人感微动作}：借鉴 Brooks \citep{brooks1986subsumption} 监听 \texttt{entityHurt/Spawn/health} 实现溺水灭火、真实 \texttt{shapes} 窒息急挖（0 误拆门梯）、图腾金苹果、举盾防箭与护主反击；\texttt{CompanionPresence} 修正平视视线（\texttt{pitch=0}）并实现眼神交流与 MC 连蹲对暗号。
 \end{itemize}
 
-\section{实验评测与原版 1.21.1 实机验证}
+\section{实验评测与全链路实机验证}
 \label{sec:eval}
-
-本文严格坚持\textbf{“模拟测试 $\neq$ 真实服务器验证”}的学术口径。实机实验运行于本机原版 Minecraft Java 1.21.1 官方服务端与真实 \texttt{deepseek/deepseek-chat} API，并经本地诊断台（\texttt{:4318}）留存原始 JSONL 证据。
+严格坚持\textbf{“模拟 $\neq$ 实机”}口径。当前 SIM 主仓共 110 个 TS 模块（38,758 行）与 66 个测试文件（25,068 行），通过 \textbf{778/778} 自动化单测；独立规划器 \texttt{mc-industrial-planner} v2.0（2,989 行 Python）通过 \textbf{64/64} 自动化单测（含 \texttt{tick\_exact} 临界边界 \texttt{399 FE FAIL @ tick 179} vs \texttt{400 FE PASS}、Create/GregTech 基准与增量扩容回归），合计 \textbf{842 项单测全绿}。
 
 \begin{figure*}[t]
   \centering
   \includegraphics[width=\textwidth]{figures/fig3_eval_overview.png}
-  \caption{原版 Minecraft Java 1.21.1 实机评测全景：（a）七大实机验证套件通过率与观测结果；（b）三轮 68 轮真实玩家对抗压测（总计 ¥7.37）与真服专项中暴露的关键故障归零复测。}
+  \caption{SIM 与独立工业规划器评测全景：（a）原版与 NeoForge 1.21.1 九大实机验证套件均达 100\% 通过；（b）从中期基线至 V6.5 + Planner v2.0 的自动化测试规模演进（共 842 项全绿）。}
   \label{fig:eval}
 \end{figure*}
 
-\subsection{自动化回归与分层实机验收}
-仓库累计 84 个 TypeScript 模块（29,604 行源码）与 52 个测试文件（18,439 行测试代码），\textbf{597/597 项自动化模拟单测全部通过}。在真实原版 1.21.1 服务器上，七大实机套件结果如图 \ref{fig:eval}(a) 所示：\textbf{287/287} 五阶段全量底层探针（0 失败、0 协议告警）、\textbf{14/14} DeepSeek 基础回归、\textbf{4/4} 蓝图建筑实机（含 84 格木屋双联箱自动补料续建）、\textbf{4/4} 深层石洞与 3 层沙漠落沙脱困（13--28s）、\textbf{5/5} 100ms 生存监控下过门/栅栏门/梯子/活板门 0 误拆、\textbf{7/7} 活人感与人设/对暗号 E2E（平视 \texttt{avgPitch=0.000}、回蹲 2/2），以及雪地水边种麦 E2E（37s 实机清雪犁出 7 格耕地并种下 7 格小麦）。
+\subsection{原版 1.21.1 分层实机验收与对抗压测}
+如图 \ref{fig:eval}(a) 所示，原版 1.21.1 实机验收涵盖：\textbf{287/287} 五阶段探针（0 告警）、\textbf{14/14} DeepSeek 回归、\textbf{4/4} 蓝图建筑、\textbf{4/4} 深层与落沙脱困、\textbf{5/5} 100ms 监控门梯 0 误拆、\textbf{7/7} 活人感对暗号与雪地种麦（7 耕地/7 小麦）。三轮独立 LLM 玩家 \textbf{68 轮对抗压测}仅花费 \textbf{¥7.37}（占 30 元预算 24.6\%），噪音降 65\%，归零 20 余项真服故障（含 1.21.1 附魔挖掘崩溃 \texttt{104$\to$0}、协议告警 \texttt{2$\to$0}、门梯误拆 \texttt{3$\to$0}）。
 
-\subsection{答辩后 V3 认知升级五场景实机验收}
-表 \ref{tab:v3} 展示了答辩后新增的 SIM V3（\texttt{sim-v3-1}）在独立隔离原版 1.21.1 服 + 真实 DeepSeek 下的五场景端到端验收结果（总耗时 1m22s，\textbf{5/5 全通过，0 协议告警}），实证了阶段化瘦身、PIANO 并发社交流、生存知识接地、策略防盲重试与事实门禁的有效性。
+\subsection{答辩后 V3--V6.5 实机验证汇总}
+表 \ref{tab:post-live} 汇总了答辩后在原版及 NeoForge 1.21.1 真实服务器上的关键端到端实机验证结果。其中 V6.4 真实模型中文指令联调中，伙伴通过 \texttt{SIM-Bridge} 导出实时快照，依次自主调用 \texttt{mek\_plan\_factory}（\texttt{OPTIMAL/PASS}）与 \texttt{mek\_alloy\_factory}，80 秒内自动建成 10 格产线并实产 3 个灌注合金入桶（RCON 审计确认双原料桶与双漏斗全空，冷启动实测速率 \texttt{5.13/min} vs 规划稳态 \texttt{6/min}）；V6.5 实机复现小批量直烧（铁锭 $\times 12$）向大批量 2 倍富集（铁锭 $\times 180$，5 点前沿 \texttt{137s/267.38 $\leftrightarrow$ 932s/127.84}）的路线相变与耦合死锁 \texttt{add\_seed} 自动修复。
 
 \begin{table}[t]
   \centering
   \small
-  \begin{tabular}{@{}p{2.0cm}p{5.2cm}@{}}
+  \begin{tabular}{@{}p{1.95cm}p{5.25cm}@{}}
     \toprule
-    \textbf{V3 实机场景} & \textbf{实测结果与关键量化指标} \\
+    \textbf{阶段 / 套件} & \textbf{真服实测结果与核心观测证据} \\
     \midrule
-    S1 认知瘦身问答 & 1 次调用 5.16s，首轮输入 \textbf{14,908 B（-87.52\%）}，中文准确报出背包，0 调试词 \\
-    S2 并发社交跟随 & 跟随中秒回状态与背包，\texttt{follow} 批次 \textbf{0 取消/0 打断}，\texttt{!停} 干净放锁 \\
-    S3 饥饿知识接地 & 空包 \texttt{food 8$\to$12} 采食甜浆果，\textbf{0 次 \texttt{UNKNOWN\_BLOCK}} 与幽灵技能调用 \\
-    S4 建造零盲重试 & 6 次调用 13.60s 铺完 $3\times 3$ 平台（\texttt{64$\to$55}），\textbf{0 次 \texttt{NAV\_NO\_PROGRESS}} \\
-    S5 诚实合成汇报 & 3 次调用 8.89s 合成工作台并准确报余量，\textbf{0 虚假声称}与调试词泄露 \\
+    V3 认知 5 场景（原版） & \textbf{5/5 PASS}（0 告警）：首轮输入 \textbf{14,908 B (-87.52\%)}；跟随中并发问答 0 打断；饥饿采食甜浆果 0 \texttt{UNKNOWN\_BLOCK}；建造 0 \texttt{NAV\_NO\_PROGRESS} \\
+    V4.1 农夫乐事（NeoForge） & \textbf{6/6 PASS} + 主服 27s 烤鸡取料$\to$合成$\to$交付闭环；厨锅番茄酱与切菜板牛肉馅全过 \\
+    V5.1 主服回归 & \textbf{R1--R3 全过}：自动清旧炉槽烤鸡交付（20s）；满饱食度 \texttt{FOOD\_FULL} 零写婉拒（3s）；空闲诊断 0 膨胀 \\
+    V6.0--V6.2 Mekanism & 供电线（\texttt{0 J$\to$3,840 J}）、物流管（32s）与 10 格全自动灌注合金产线（42s 实产 3 成品，RCON 全过） \\
+    V6.4--V6.5 神经符号规划 & 实时快照融合复用存量机；80s 中文指令先规划后建线实产 3 成品；5 点帕累托前沿与路线相变实测通过 \\
     \bottomrule
   \end{tabular}
-  \caption{SIM V3（\texttt{sim-v3-1}）原版 1.21.1 + 真实 DeepSeek 五场景端到端实机验证结果（5/5 PASS）。}
-  \label{tab:v3}
+  \caption{答辩后 V3--V6.5 跨原版与 NeoForge 1.21.1 实机验证汇总。}
+  \label{tab:post-live}
 \end{table}
 
-\subsection{三轮真实玩家对抗压测与故障闭环}
-我们编写 \texttt{scripts/playtest-player-chat.mjs}，用独立 DeepSeek 扮演 OP4 真实玩家连续开展三轮 6 个完整剧情弧共 \textbf{68 轮对话压测}，总花费仅 \textbf{¥7.37}（占 30 元预算 24.6\%），诊断事件噪音下降 65\%。如图 \ref{fig:eval}(b) 所示，压测与真人联机共定位并归零 20 余项仅真实原版 1.21.1 暴露的缺陷，包括 1.21.1 附魔组件挖掘崩溃（\texttt{104$\to$0}）、协议 \texttt{PartialReadError} 告警（\texttt{2$\to$0}）、门梯窒息反射误拆（\texttt{3$\to$0}）及开放门页 \texttt{0.1875} 挂肩卡死。
-
 \section{结论（Conclusion）}
-本文提出并实现了面向开放世界 Minecraft 沙盒的“LLM 决策—程序验收”具身智能体系统 SIM，完整回应了 RQ1--RQ4，并完成了从 V2 可靠执行底座向 V3 持续认知四流架构的演进。实验表明，将阶段化上下文压缩、程序级证据门控、检索增强双语记忆、因果策略拦截、PIANO 并发社交流与底层单租约/0-LLM 反射深度结合，能显著提升大模型智能体在复杂实时环境中的可靠性、效率与人机共玩体验。
+本文构建了 SIM 具身智能体系统及配套通用神经符号工业规划器 \texttt{mc-industrial-planner} v2.0，将上下文压缩、三档工具路由、双语空间记忆、因果策略拦截、程序验收与事实门禁、PIANO 并发与主动对话、以及 NL-to-MILP 神经符号规划有机融合于统一的单租约安全执行底座之上，在 842 项自动化单测与多维度原版/模组 1.21.1 实机验证中完整闭环了 RQ1--RQ4。
 
 \section*{局限性（Limitations）}
-严格遵循证据边界原则，本系统当前仍存在以下局限：（1）五阶段 287 项底层探针验证了真实服务器链路与调度/反射机制，但其 Agent 环节采用确定性桩模型，而专项 E2E 与 V3 五场景虽使用真实 DeepSeek，单次/小样本通过不代表大规模开放地形的统计稳定率，后续将完成 CoCraftBench \citep{cocraftbench2025} 100 题协议外壳映射并开展多轮消融实验；（2）3 种酿造槽位动作在 1.21.1 仅验证版本拒绝，1.21.6 酿造与新载具下乘包尚未实测；（3）当前采用纯符号结构化感知（\texttt{scan\_surroundings} 与 3D 网格），对自由建造的整体审美与视觉指代存在盲区，未来拟引入按需触发的轻量多模态视觉反馈并探索多 Bot 协同。
+遵循诚实证据边界原则：（1）287 项五阶段底层探针使用确定性桩模型，专项 E2E 与 V3--V6.5 实机虽均使用真实 LLM，但小样本通过不等同于开放地形大规模统计稳定率，后续将完成 CoCraftBench \citep{cocraftbench2025} 100 题外壳映射与带置信区间的模块消融；（2）3 种酿造动作在 1.21.1 仅验证版本门拒绝，1.21.6 酿造与新载具下乘尚未实测；多机种跨层复杂产线自动施工与真实聊天自主触发 \texttt{mek\_plan\_tradeoff} 仍属后续路线图；（3）当前纯符号感知对自由建造审美与视觉指代存在盲区，未来拟引入按需轻量多模态视觉反馈并扩展多 Bot 协作。
 
 \section*{伦理与安全声明（Ethics Statement）}
-SIM 仅面向授权玩家与本地/自建 Minecraft 服务器（受 \texttt{MC\_OWNERS} 白名单约束），所有外部脚本均在隔离 Worker 线程与严格预算上限下运行，记忆系统拒绝采集世界告示牌等不可信文本以防间接提示注入；开源仓库严格排除认证凭证与 API 密钥。
+SIM 严格受 \texttt{MC\_OWNERS} 白名单约束并仅用于授权本地/自建服务器；动态脚本在独立 Worker 沙箱与硬预算上限下运行；记忆拒绝采集外部告示牌以防提示注入；规划器 NL 编译不泄露基地坐标或 API 密钥；开源仓库严格排除所有凭证。
 
 \bibliography{references}
 
