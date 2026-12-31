@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>SIM：面向开放世界沙盒的“LLM 决策—程序验收”具身智能体系统</title>
+<style>
+  @page {
+    size: A4 portrait;
+    margin: 2.35cm 2.15cm 2.35cm 2.15cm;
+    @bottom-center {
+      content: counter(page);
+      font-family: "Times New Roman", "SimSun", serif;
+      font-size: 9.5pt;
+      color: #222;
+    }
+  }
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+    padding: 0;
+    font-family: "Times New Roman", "SimSun", "NSimSun", "Songti SC", serif;
+    font-size: 9.8pt;
+    line-height: 1.38;
+    color: #111;
+    text-align: justify;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* ACL Two-Column Layout */
+  .paper {
+    column-count: 2;
+    column-gap: 0.62cm;
+    column-fill: auto;
+  }
+
+  /* Full-width Title & Author Banner (ACL standard) */
+  .title-block {
+    column-span: all;
+    text-align: center;
+    margin-bottom: 14pt;
+    padding-bottom: 6pt;
+  }
+  .paper-title {
+    font-family: "Times New Roman", "SimHei", "Microsoft YaHei", sans-serif;
+    font-size: 14.8pt;
+    font-weight: 700;
+    line-height: 1.28;
+    margin: 0 0 8pt 0;
+    color: #000;
+    letter-spacing: 0.2pt;
+  }
+  .paper-subtitle {
+    font-family: "Times New Roman", serif;
+    font-size: 10.5pt;
+    font-weight: 700;
+    color: #222;
+    margin: -3pt 0 9pt 0;
+  }
+  .authors {
+    font-size: 11.2pt;
+    font-weight: 700;
+    margin: 0 0 3pt 0;
+    color: #111;
+  }
+  .affiliation {
+    font-size: 9.5pt;
+    color: #333;
+    margin: 0 0 2pt 0;
+  }
+  .repo-url {
+    font-family: "Consolas", "Courier New", monospace;
+    font-size: 8.6pt;
+    color: #1D4E89;
+    margin: 2pt 0 0 0;
+  }
+
+  /* ACL Indented Abstract inside Column 1 */
+  .abstract-box {
+    margin: 0 0.28cm 10pt 0.28cm;
+    font-size: 9.1pt;
+    line-height: 1.35;
+  }
+  .abstract-title {
+    text-align: center;
+    font-family: "Times New Roman", "SimHei", "Microsoft YaHei", sans-serif;
+    font-size: 10.6pt;
+    font-weight: 700;
+    margin: 0 0 5pt 0;
+  }
+  .abstract-box p {
+    margin: 0 0 4pt 0;
+    text-indent: 0;
+  }
+  .keywords {
+    font-size: 8.7pt;
+    margin-top: 4pt;
+    color: #222;
+  }
+
+  /* ACL Numbered Section Headings */
+  h1 {
+    font-family: "Times New Roman", "SimHei", "Microsoft YaHei", sans-serif;
+    font-size: 11.4pt;
+    font-weight: 700;
+    margin: 11pt 0 4.5pt 0;
+    color: #000;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+  h1 .sec-num {
+    display: inline-block;
+    min-width: 15pt;
+  }
+  h2 {
+    font-family: "Times New Roman", "SimHei", "Microsoft YaHei", sans-serif;
+    font-size: 10.2pt;
+    font-weight: 700;
+    margin: 8.5pt 0 3.5pt 0;
+    color: #000;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+  h2 .sec-num {
+    display: inline-block;
+    min-width: 22pt;
+  }
+
+  p {
+    margin: 0 0 4.5pt 0;
+    text-indent: 2em;
+  }
+  p.no-indent {
+    text-indent: 0;
+  }
+
+  ul, ol {
+    margin: 2.5pt 0 5pt 0;
+    padding-left: 14pt;
+  }
+  li {
+    margin-bottom: 2.5pt;
+    text-align: justify;
+  }
+
+  code, .tt {
+    font-family: "Consolas", "Courier New", monospace;
+    font-size: 8.2pt;
+    color: #1A202C;
+    overflow-wrap: anywhere;
+  }
+
+  /* Equations */
+  .eq-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 5pt 0 6pt 0;
+    padding: 3pt 4pt;
+    font-family: "Times New Roman", serif;
+    font-size: 9.0pt;
+    break-inside: avoid;
+  }
+  .eq-body {
+    flex: 1;
+    text-align: center;
+    font-style: italic;
+  }
+  .eq-body .rm {
+    font-style: normal;
+  }
+  .eq-num {
+    font-style: normal;
+    min-width: 22pt;
+    text-align: right;
+  }
+
+  /* ACL Figures */
+  .fig-wide {
+    column-span: all;
+    margin: 8pt 0 10pt 0;
+    text-align: center;
+    break-inside: avoid;
+  }
+  .fig-wide img {
+    width: 100%;
+    max-width: 16.5cm;
+    height: auto;
+    display: block;
+    margin: 0 auto 4pt auto;
+  }
+  .fig-col {
+    margin: 7pt 0 8pt 0;
+    text-align: center;
+    break-inside: avoid;
+  }
+  .fig-col img {
+    width: 100%;
+    height: auto;
+    display: block;
+    margin: 0 auto 4pt auto;
+  }
+  .caption {
+    font-size: 8.7pt;
+    line-height: 1.32;
+    color: #222;
+    text-align: justify;
+    margin: 0 2pt;
+  }
+  .caption strong {
+    color: #000;
+  }
+
+  /* ACL Booktabs Three-Line Tables */
+  .tbl-wrap {
+    margin: 7pt 0 8pt 0;
+    break-inside: avoid;
+  }
+  .tbl-wide {
+    column-span: all;
+    margin: 8pt 0 10pt 0;
+    break-inside: avoid;
+  }
+  table.acl {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 8.2pt;
+    line-height: 1.28;
+    border-top: 1.4pt solid #000;
+    border-bottom: 1.4pt solid #000;
+    margin-bottom: 4pt;
+  }
+  table.acl thead tr {
+    border-bottom: 0.75pt solid #000;
+  }
+  table.acl th {
+    font-family: "Times New Roman", "SimHei", "Microsoft YaHei", sans-serif;
+    font-weight: 700;
+    text-align: left;
+    padding: 3.5pt 4pt;
+    color: #000;
+    vertical-align: middle;
+  }
+  table.acl td {
+    padding: 3.0pt 4pt;
+    vertical-align: top;
+    color: #111;
+    text-align: left;
+  }
+  .demo-box {
+    background: #F8FAFC;
+    border: 0.75pt solid #94A3B8;
+    border-left: 2.6pt solid #1D4E89;
+    padding: 5.5pt 7pt;
+    margin: 5pt 0 7pt 0;
+    font-size: 8.2pt;
+    line-height: 1.36;
+    text-align: left;
+    break-inside: avoid;
+  }
+  .demo-box .demo-hdr {
+    font-family: "Times New Roman", "SimHei", "Microsoft YaHei", sans-serif;
+    font-weight: 700;
+    color: #1D4E89;
+    margin-bottom: 3pt;
+  }
+  .demo-box .turn {
+    margin: 2pt 0;
+  }
+  .demo-box .u { color: #0F766E; font-weight: 700; }
+  .demo-box .b { color: #1E293B; font-weight: 700; }
+  .demo-box .meta { color: #64748B; font-size: 7.7pt; font-style: italic; }
+  table.acl tr.highlight {
+    background-color: #F1F6FA;
+    font-weight: 600;
+  }
+  .c { text-align: center !important; }
+
+  /* References */
+  .refs {
+    font-size: 8.4pt;
+    line-height: 1.32;
+  }
+  .refs p {
+    text-indent: -14pt;
+    padding-left: 14pt;
+    margin-bottom: 3.5pt;
+    text-align: justify;
+  }
+</style>
+</head>
+<body>
+<div class="paper">
+
+  <!-- FULL-WIDTH ACL TITLE BLOCK -->
+  <div class="title-block">
+    <div class="paper-title">SIM：面向开放世界沙盒的“LLM 决策—程序验收”具身智能体系统</div>
+    <div class="paper-subtitle">SIM: An LLM Decision–Programmatic Verification Embodied Agent System for Open-World Sandboxes</div>
+    <div class="authors">陈科旭 &nbsp;&nbsp;&nbsp; 蔡廷烨 &nbsp;&nbsp;&nbsp; 王德文</div>
+    <div class="affiliation">自然语言处理（NLP）课程系统演示论文（System Demonstration Paper）</div>
+    <div class="repo-url">GitHub: https://github.com/Pepperrr222/Super-Intelligent-Minecraft &nbsp;(Branch: feat/sim-actions-ts)</div>
+  </div>
+
+  <!-- ACL ABSTRACT -->
+  <div class="abstract-box">
+    <div class="abstract-title">摘要 / Abstract</div>
+    <p>将大语言模型（LLM）部署于 Minecraft 等 20 TPS 连续演化的开放世界沙盒时，现有具身智能体普遍受困于<strong>幻觉完成</strong>、<strong>并发控制冲突</strong>、<strong>上下文过载与盲目重试</strong>，以及<strong>安全与实时社交割裂</strong>等瓶颈。本文介绍开源系统 <strong>SIM（Super-Intelligent-Minecraft）</strong>，并阐述其从 V2 可靠执行内核（<code>sim-v2-37</code>）向答辩后 V3 持续认知四流架构（<code>sim-v3-1</code>）的系统演进。围绕大模型智能体与 NLP 核心技术，SIM 实现了：（1）<strong>阶段化上下文投影</strong>，在保持本地 Zod 强校验下将首轮总输入从 119.5 KB 压缩至 14.9 KB（<strong>降幅 87.52%</strong>）；（2）<strong>三档工具执行路由</strong>（48 原子动作 / 16 项 0-LLM 有界技能 / Worker 隔离沙箱 CodeAct 自编程）；（3）<strong>长程里程碑规划与因果反思</strong>（置顶小本本、<code>FailureMemory</code> 与 <code>StrategyGuard</code> 语义去重拦截）；（4）<strong>中英双语 Unigram+Bigram 与三维空间距离加权的四维检索增强记忆</strong>；（5）<strong>L1–L4 四级证据、16 类程序 <code>checks</code> 与 <code>FactLedger</code> 发言事实门禁</strong>；（6）<strong>PIANO 式并发非打断社交流</strong>与支持 <code>PERSONA.md</code> 热重载的活人感自然交互。在严格区分“模拟 ≠ 实机”的口径下，SIM 通过 <strong>597/597</strong> 自动化单测，并在原版 Minecraft Java 1.21.1 上完成 <strong>287/287</strong> 五阶段探针（0 协议告警）、多轮真实 DeepSeek 专项验收、<strong>5/5</strong> V3 认知实机验证及 68 轮对抗压测（¥7.37）。</p>
+    <p style="margin-top:4pt;"><em><strong>Abstract:</strong> We present <strong>SIM</strong>, an open-source "LLM Decision–Programmatic Verification" embodied agent system for Minecraft 1.21.1, evolving from its reliable V2 execution kernel to a V3 continuous four-stream cognitive architecture. Focusing on LLM agent planning, structured tool routing, staged context compression (-87.52% input bytes), bilingual character-bigram spatial memory, causal failure reflection, programmatic/speech fact-checking, and PIANO-style concurrent social dialogue, SIM passes 597/597 unit tests, 287/287 live Vanilla 1.21.1 probes (0 protocol warnings), and 5/5 V3 live DeepSeek evaluations.</em></p>
+    <div class="keywords"><strong>关键词：</strong>大语言模型智能体；规划与工具调用；上下文压缩；检索增强记忆；幻觉抑制；并发对话；Minecraft</div>
+  </div>
+
+  <!-- SECTION 1 -->
+  <h1><span class="sec-num">1</span>引言（Introduction）</h1>
+  <p class="no-indent">大语言模型（LLM）在思维链推理（Wei et al., 2022）、推理—行动交替闭环（Yao et al., 2023）、工具使用（Schick et al., 2023）与可执行代码生成（Wang et al., 2024）上的突破，使开放世界具身智能体成为检验现代 NLP 技术综合落地能力的关键试验床。Minecraft 兼具开放语言指令、长程科技树规划、稀疏资源探索、20 TPS 连续物理约束与突发环境威胁，对大模型智能体的可靠性提出了极高要求。</p>
+  <p>然而，直接将 LLM 接入 Minecraft 协议接口（如 Mineflayer）在真实原版服务器上运行时，会集中暴露四个核心研究问题（RQ1–RQ4）：</p>
+  <ul>
+    <li><strong>RQ1（幻觉完成与虚假汇报）</strong>：模型仅凭动作发包或接口返回便自报“已合成 / 已交付 / 正在跟随”，但世界状态并未发生真实改变；</li>
+    <li><strong>RQ2（并发控制失控）</strong>：寻路、采集、建筑、避险反射与聊天并发驱动同一角色，导致抢键冲突、取消失效与断线重启后重复执行副作用；</li>
+    <li><strong>RQ3（调用效率与上下文过载）</strong>：逐动作调 LLM 延迟高、成本昂贵；而每轮把庞大工具 Schema 全量塞入提示词又会挤占工作记忆、诱发盲目重试；</li>
+    <li><strong>RQ4（即时安全与实时社交割裂）</strong>：遇岩浆、落沙掩埋或强敌贴脸等不了模型思考；且主循环在干活途中收到闲聊便粗暴取消当前任务。</li>
+  </ul>
+  <p>围绕上述问题，本文确立三条第一性原理：<strong>（1）LLM 是会幻觉的慢速顾问，绝非电机控制器；（2）任务完成由程序重测证据验收，绝不由模型自夸；（3）一切有界、可取消、可对账，且严格区分模拟测试与真实服务器验证</strong>。据此我们设计并完整实现了 <strong>SIM</strong> 系统（TypeScript 84 模块、29,604 行源码），并在课堂答辩（2026-12-25）后进一步完成了 <strong>SIM V3（<code>sim-v3-1</code>）</strong> 持续认知四流升级（另附独立《答辩后改进说明》）。</p>
+
+  <!-- SECTION 2 -->
+  <h1><span class="sec-num">2</span>相关工作与系统定位</h1>
+  <p class="no-indent">代表性 Minecraft 智能体中，<strong>Voyager</strong>（Wang et al., 2024）以自动课程与 JavaScript 技能库开创开放探索范式；<strong>MineDojo</strong>（Fan et al., 2022）构建了互联网知识库与基准套件；<strong>GITM</strong>（Zhu et al., 2023）借助文本知识与层次分解推进科技树；<strong>Mindcraft</strong>（White et al., 2025）基于 Mineflayer 暴露高层命令与动态代码支持多智能体交互。然而，这些系统普遍侧重“能力边界扩展”，在完成判定上仍高度依赖脚本返回或模型自判，普遍缺乏统一的单机器人互斥租约、中断后对账、0-LLM 全场景生存反射以及防幻觉发言门禁。</p>
+  <p>在方法论上，SIM 继承了 <strong>ReAct</strong>（Yao et al., 2023）的观测闭环、<strong>Reflexion</strong>（Shinn et al., 2023）的失败反思、<strong>CodeAct</strong>（Wang et al., 2024）的可执行代码兜底、<strong>Brooks 包容架构</strong>（Brooks, 1986）的低层反射抢占以及 <strong>PIANO</strong>（Altera.AL et al., 2024）的并行认知流思想；同时借鉴现代编程 Agent Harness 实践，主动摒弃多角色模型转述，收敛为单决策主循环 + 强 Schema 校验 + 阶段化上下文压缩。表 1 与表 2 分别展示了 SIM 与代表系统的差异定位及各模块与 NLP 课程核心技术的映射关系。</p>
+
+  <!-- WIDE TABLE 1 -->
+  <div class="tbl-wide">
+    <table class="acl">
+      <thead>
+        <tr>
+          <th style="width:18%;">系统 / 范式</th>
+          <th style="width:27%;">核心技术机制</th>
+          <th style="width:16%;">程序级重测验收</th>
+          <th style="width:13%;">单租约对账</th>
+          <th style="width:12%;">0-LLM 反射</th>
+          <th style="width:14%;">并发社交 / 人设</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>Voyager (2024)</td><td>自动课程 + JS 技能库沉淀</td><td>△ 依赖脚本自报</td><td>✕ 无统一租约</td><td>✕ 无独立反射</td><td>✕ 单人探索</td></tr>
+        <tr><td>MineDojo (2022)</td><td>互联网知识库 + 基准奖励</td><td>✓ 基准信号</td><td>✕ 非实时伙伴</td><td>✕ 无</td><td>✕ 评测导向</td></tr>
+        <tr><td>GITM (2023)</td><td>文本知识 + 层次目标分解</td><td>△ 规则辅助</td><td>✕ 无取消对账</td><td>✕ 无</td><td>✕ 无对话人设</td></tr>
+        <tr><td>Mindcraft (2025)</td><td>Mineflayer + <code>!</code> 技能 + 动态代码</td><td>△ 依赖技能回报</td><td>✕ 无 WAL 对账</td><td>△ 局部保护</td><td>△ 耦合主循环</td></tr>
+        <tr><td>ReAct / Reflexion</td><td>推理-行动-语言反思闭环</td><td>✕ 依赖模型自判</td><td>✕ 框架无关</td><td>✕ 无</td><td>✕ 通用文本范式</td></tr>
+        <tr><td>Brooks (1986)</td><td>分层包容确定性反射控制</td><td>— 机器人控制</td><td>✓ 层级仲裁</td><td>✓ 确定性反射</td><td>— 非语言系统</td></tr>
+        <tr class="highlight"><td>SIM（本文 V2→V3）</td><td>快慢四层 + 持续认知四流 + 隔离沙箱</td><td>✓ L1–L4 + 16 checks + FactLedger</td><td>✓ 单锁 + WAL + reconcile</td><td>✓ 五级事件驱动反射弧</td><td>✓ PIANO 社交流 + PERSONA.md</td></tr>
+      </tbody>
+    </table>
+    <div class="caption"><strong>表 1：</strong>SIM 与代表性开放世界智能体及经典控制/推理范式的核心能力对比。</div>
+  </div>
+
+  <!-- WIDE FIGURE 1 -->
+  <div class="fig-wide">
+    <img src="figures/fig1_architecture.png" alt="SIM Architecture">
+    <div class="caption"><strong>图 1：</strong>SIM V2→V3 系统总体架构（“持续认知四流 + 独占身体”）。顶层通过 PIANO 快速意图路由器实现非打断并发社交流；中层由 <code>ContextProjector</code>（-87.52% 输入瘦身）、L3 唯一决策大脑与 L2 编排/反思/验收层组成；底层通过 L1 三档执行路由汇聚至 L0 唯一 <code>ActionExecutor</code> 互斥租约、三大确定性引擎与 0-LLM 五级生存反射弧。</div>
+  </div>
+
+  <div class="tbl-wrap">
+    <table class="acl">
+      <thead>
+        <tr><th style="width:34%;">NLP 课程核心主题</th><th style="width:66%;">SIM 系统中的具体技术落地</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>结构化解码与工具调用</strong></td><td>Zod 强 Schema 校验、48 动作 / 16 技能 / 16 查询契约、三档执行路由、CodeAct 隔离沙箱</td></tr>
+        <tr><td><strong>上下文工程与提示压缩</strong></td><td>64 KB UTF-8 字节预算、V3 阶段化上下文投影（<strong>-87.52%</strong>）、<code>read_evidence</code> 分片回读</td></tr>
+        <tr><td><strong>规划、思维链与语言反思</strong></td><td>长程里程碑、置顶小本本、显式 <code>thought/diagnosis/hypothesis</code>、<code>FailureMemory</code> &amp; <code>StrategyGuard</code></td></tr>
+        <tr><td><strong>检索增强记忆与 N-gram</strong></td><td>四维结构化记忆、中英双语 Unigram+Bigram 词法检索 + 3D 空间距离加权、防提示注入</td></tr>
+        <tr><td><strong>幻觉抑制与事实接地</strong></td><td>L1–L4 四级证据、16 类程序 <code>checks</code>、<code>FactLedger</code> 发言门禁、MC 1.21.1 知识词典接地</td></tr>
+        <tr><td><strong>对话系统与人设风格迁移</strong></td><td>PIANO 并发意图路由与社交流、<code>PERSONA.md</code> 热重载（6 预设含贾维斯）、记忆熟稔度自适应</td></tr>
+      </tbody>
+    </table>
+    <div class="caption"><strong>表 2：</strong>SIM 核心技术与 NLP 课程核心知识体系映射表。</div>
+  </div>
+
+  <!-- SECTION 3 -->
+  <h1><span class="sec-num">3</span>大模型智能体核心技术</h1>
+  <p class="no-indent">如图 1 所示，SIM 以 L0–L3 快慢四层为执行骨干：仅 L3 决策大脑在关键决策点调用大模型（仅输出受 Zod 校验的结构化 JSON，绝不直接写世界，且提示词变更须经 SHA-256 审批哈希校验），L2 编排层、L1 技能/沙箱层与 L0 身体/反射层全程确定性运行。下文重点剖析六大 NLP 与大模型智能体核心机制。</p>
+
+  <h2><span class="sec-num">3.1</span>上下文工程与 V3 阶段化认知瘦身</h2>
+  <p class="no-indent">在开放世界多轮交互中，上下文窗口的信噪比直接决定推理上限。V2 阶段首先构建了 64 KB 真实 UTF-8 字节预算打包器：确保玩家原话、当前验收 <code>checks</code>、置顶小本本与人设免疫裁切，历史大块证据标记 <code>omitted + ID</code> 供模型调用 <code>read_evidence</code> 按需回读，并在 12 KB 封顶前先压缩冗余 <code>batch</code> 镜像以防沙箱脚本日志丢失。</p>
+  <p>然而，对 12-25 实机诊断日志的定量尸检发现，V2 每轮将 73.89 KB 完整 JSON Schema 拼入系统提示词（总计 85,248 B）并向用户上下文塞入 17.46 KB 完整技能参数与 47 项操作目录，使首轮静态输入高达 119,452 B（极限达 161 KB）；压缩触发时反而优先丢弃了记忆、经历与失败现场。为此，答辩后 V3 引入 <strong><code>ContextProjector</code></strong>（<code>src/cognitive/context-projector.ts</code>）：</p>
+  <ol>
+    <li><strong>Schema 契约解耦</strong>：保持本地完整 Zod 强校验，提示词改用 4–8 KB 紧凑语法指南替代 74 KB 内联 JSON Schema；</li>
+    <li><strong>按阶段动态投影</strong>：<code>player_message</code> 仅暴露顶层路由类型与核心事实，省略 47 项操作目录；<code>goal_step</code> 仅以 &lt;900 B 分组摘要列出操作名，仅对刚失败的技能按需展开解析后的参数规范；</li>
+    <li><strong>高价值认知字段保护</strong>：重排裁剪顺序，优先淘汰陈旧历史事件，强制保护 <code>factLedger</code>、<code>failureDigest</code>、<code>excludedStrategies</code> 与 <code>affordances</code> 零丢失。</li>
+  </ol>
+  <p>如图 2 所示，同一 1.21.1 快照下，系统提示词从 85.2 KB 降至 9.0 KB（<code>player_message</code>）/ 10.8 KB（<code>goal_step</code>），首轮总输入从 119.5 KB 降至 <strong>14.9 KB（降幅 87.52%）</strong>，大幅降低了推理延迟与注意力稀释。</p>
+
+  <div class="fig-col">
+    <img src="figures/fig2_context_diet.png" alt="Context Diet Comparison">
+    <div class="caption"><strong>图 2：</strong>SIM V2（<code>sim-v2-37</code>）与 V3（<code>sim-v3-1</code>）在同一 1.21.1 快照下的提示词与首轮总输入体积实测对比。</div>
+  </div>
+
+  <h2><span class="sec-num">3.2</span>结构化工具体系与三档执行路由</h2>
+  <p class="no-indent">原生 Mineflayer（PrismarineJS, 2025）仅提供约 20 项底层发包 API，无 Schema 校验、互斥锁或高阶技能。SIM 在其之上扩充构建了完整的工具契约层：<strong>48 种 Zod 强校验原子动作</strong>（移动视角 8、方块交互 10、合成仓储 11、交易/附魔/铁砧/酿造/钓鱼/载具 11、战斗物品 8）、<strong>16 项 0-LLM 有界技能</strong>以及 <strong>16 种零副作用只读查询</strong>（含统一短生命周期引用 <code>ref</code>、3D 局部网格 <code>inspect_local_grid</code>、建筑空间连通聚类 <code>scan_surroundings</code>、递归配方树 <code>crafting_options</code> 与容器记忆 <code>container_memory</code>）。</p>
+  <p>借鉴 Toolformer 与 CodeAct，L3 决策后按复杂度动态分流至<strong>三档执行路由</strong>（工具选型档位 Tier 1–3 与系统分层 L0–L3 正交）：</p>
+  <ul>
+    <li><strong>Tier 1 · 原子动作批次（<code>propose</code>，落于 L0）</strong>：1–4 步精准短操作（开关门、插火把、单次交付），提交前自动做手持物品与容器窗口预检；</li>
+    <li><strong>Tier 2 · 16 项有界技能（<code>run_skill</code>，落于 L1）</strong>：覆盖靠近、限时跟随、拾取、砍树（含树冠清树叶）、挖矿、探索、合成、熔炼、双侧对账存/取箱、交付、近战交战、蓝图施工等高频任务，内部 0 LLM、未用动作额度自动退还；</li>
+    <li><strong>Tier 3 · Worker 隔离沙箱自编程（<code>run_script</code>，落于 L1）</strong>：兜底固定技能未覆盖的开放长尾需求（如雪地水边清雪犁地种麦 <code>sim.farm()</code>）。代码先经静态安全预检（拦截漏 <code>await</code> 与无 <code>await</code> 死循环），在独立 Worker 线程经单租约 RPC 执行，报错自动抓取 3D 网格助模型自愈；验收通过后可经 <code>saveAs</code> 持久化为已学技能（带版本号、成功率统计、回滚点及深度 ≤3 的组合调用）。</li>
+  </ul>
+
+  <h2><span class="sec-num">3.3</span>长程规划、因果反思与防盲重试</h2>
+  <p class="no-indent">针对开放世界跨阶段长程任务（如攀铁器科技树、建造双层木屋），SIM 在规划层采用<strong>“分步验收 + 常驻记忆 + 真进展续跑”</strong>思路：L3 将大目标拆解为 3–8 个带程序 <code>checks</code> 的依赖里程碑；L2 维护最多 24 条关键坐标、蓝图原点与阶段事实的<strong>置顶任务小本本（<code>notebook</code>）</strong>，在压缩与重启时免疫裁切；单轮额度耗尽时，仅当程序确证出现新里程碑完成、采集账本增长或存仓回执推进时才触发<strong>真进展自动续窗</strong>（硬上限 10 次），并在背包空位 ≤2 或工具耐久 ≤15 时自动插入归仓/补工具维护里程碑。</p>
+  <p>在反思机制上，针对 V2 蓝图施工中连续 7 次导航同一阻塞站位（位移为 0）的失败根因，V3 受 Reflexion 启发在决策契约中新增轻量显式认知字段 <code>thought</code>（局势判断）、<code>diagnosis</code>（失败归因）与 <code>hypothesis</code>（策略假设），并引入 <strong><code>FailureMemory</code> 与 <code>StrategyGuard</code></strong>（<code>src/cognitive/failure-memory.ts</code>）：每次失败批次由程序自动提取紧凑 <code>FailureDigest</code>（阶段、错误码、起止坐标、位移、局部障碍与语义策略签名），并支持 <code>read_evidence</code> 摘要回读消灭“证据黑洞”；提交前 <code>StrategyGuard</code> 忽略 <code>maxBlocks</code>/<code>purpose</code> 等表层微调，基于语义策略签名与局部世界指纹拦截无效重复调用并注入反事实纠偏提示，同时将进度细分为 <code>taskProgress</code> / <code>infoProgress</code> / <code>strategyProgress</code>，兼顾防空转与合理探索。</p>
+
+  <h2><span class="sec-num">3.4</span>检索增强四维双语记忆与持久世界模型</h2>
+  <p class="no-indent">受检索增强生成（RAG, Lewis et al., 2020）启发，<code>CompanionMemory</code>（<code>src/companion-memory.ts</code>）按<strong>地标（≤32）</strong>、<strong>玩家偏好（≤32）</strong>、<strong>避坑教训（≤48，相似度 ≥0.7 自动合并并累计 <code>hitCount</code>）</strong>与<strong>共同经历（≤64）</strong>四类结构化持久化。由于中文无空格，为避免引入重型分词器或外部向量检索延迟，我们采用英文词干切分 + <strong>中文单字（unigram）与双字滑动窗口（character bigram）</strong>词法特征作为检索索引，融合同维度三维空间近邻加权、时间衰减与触发频次实现微秒级动态召回：</p>
+  <div class="eq-row">
+    <div class="eq-body">
+      <span class="rm">Score</span>(q, m) = w<sub>1</sub><span class="rm">Sim</span><sub>bi</sub>(q, m) + w<sub>2</sub> · <span class="rm">𝕀</span>[<span class="rm">dim</span><sub>m</sub>=<span class="rm">dim</span><sub>p</sub>] / (1 + d(p, m)/D<sub>0</sub>) + w<sub>3</sub>e<sup>−Δt/τ</sup> + w<sub>4</sub><span class="rm">log</span>(1 + h<sub>m</sub>)
+    </div>
+    <div class="eq-num">(1)</div>
+  </div>
+  <p class="no-indent">其中 <em>d(p, m)</em> 为机器人当前坐标 <em>p</em> 与地标 <em>m</em> 的三维欧氏距离。安全边界上，玩家称呼与语气偏好严格按玩家名隔离，记忆仅作决策线索绝不冒充实时库存事实，且严禁将游戏告示牌等外部文本写入记忆以防间接提示注入。V3 进一步构建轻量持久 <strong><code>WorldModel</code></strong>（<code>src/cognitive/world-model.ts</code>），跨轮维护 16×16 扇区探索与枯竭记录、空间失败热点（邻近方块变更自动失效）及授权玩家视线与活动（共同注意力）。</p>
+
+  <h2><span class="sec-num">3.5</span>幻觉抑制：四级证据、程序 Checks 与事实门禁</h2>
+  <p class="no-indent">SIM 从<strong>任务验收</strong>与<strong>自然语言生成</strong>两个出口构筑双重防幻觉体系：</p>
+  <ul>
+    <li><strong>L1–L4 四级证据阶梯与 16 类程序 <code>checks</code></strong>：严格区分 L1 请求发出（<code>request_sent</code>）、L2 客户端观测（<code>client_observed</code>）、L3 API 完成（<code>api_completed</code>）与 L4 任务成功（<code>task_succeeded</code>）。16 类由 TypeScript 写死的程序验证器覆盖背包数量、按批次去重的采集增量账本（<code>collected_at_least</code>）、要求背包减少与容器增加双侧一致的存箱回执（<code>container_deposited_at_least</code>）、蓝图逐格匹配（<code>blueprint_completed</code>）等；建目标时强制绑定可验证 <code>checks</code>，结单时严守<strong>硬门控铁律：模型自报 <code>met</code> 绝不覆盖程序核验的 <code>false/unknown</code></strong>。</li>
+    <li><strong>领域知识词典与 <code>FactLedger</code> 发言门禁（V3）</strong>：<code>mc-knowledge.ts</code> 内置 1.21.1 物品↔来源方块↔掉落生物确定性映射（如 <code>sweet_berries → sweet_berry_bush</code>）与 &lt;700 B 生存可供性排序，根除把物品名传给方块探索导致的 <code>UNKNOWN_BLOCK</code> 语义幻觉；<code>FactLedger</code> 实时生成不可篡改事实账本，经 <code>verifySpeechAgainstFacts</code> 在 <code>socialTurn</code>、<code>respond</code> 与 <code>finish</code> 出口拦截虚假“正在跟随 / 已放置 / 已合成 / 已交付”声称。</li>
+  </ul>
+
+  <h2><span class="sec-num">3.6</span>PIANO 并发社交流与人设自适应对话</h2>
+  <p class="no-indent">为消除“一聊天就打断干活”的割裂感，V3 借鉴 PIANO（Altera.AL et al., 2024）构建了快速意图路由器 <code>classifyPlayerMessageFast</code> 与只读 <code>SocialResponder</code>（<code>src/cognitive/social-stream.ts</code>）：伙伴在跟随、采集或施工途中收到玩家闲聊、问状态或问背包时，由社交流读取 <code>FactLedger</code> 直接以自然中文物品名并发回复（模型超时或拒收时确定性回落安全回复），<strong>绝不触发 <code>epoch++</code> / <code>callAbort</code>、零打断在途执行动作</strong>；仅明确任务变更、插队、停止或到达开干指令才移交 L2 仲裁。</p>
+  <p>在风格与人设层，系统默认开启 <code>dialogueMode="natural"</code>，取消 <code>@玩家</code> 客服前缀与内部报错码，出口经 <code>sanitizePlayerSpeech</code> 兜底净化；支持项目根目录 <strong><code>PERSONA.md</code></strong> 自定义 Markdown 配置与游戏内 <code>!人设 重载</code> 零重启热更新（内置默认、佛系、活力、傲娇、骑士、<strong>贾维斯 <code>jarvis</code></strong> 六套预设），并从长期记忆自动提取称呼、禁语与熟稔度（<code>new → familiar → close</code>）驱动自然风格迁移。</p>
+
+  <!-- SECTION 4 -->
+  <h1><span class="sec-num">4</span>具身执行底座与安全工程实践</h1>
+  <p class="no-indent">可靠的上层认知离不开稳固的底层身体控制，本文同步完成了四项核心具身工程工作：</p>
+  <ul>
+    <li><strong>L0 单租约互斥与 WAL 断点对账（RQ2）</strong>：全系统所有写操作（导航、技能、沙箱、生存反射、到达礼仪）强制汇聚至 L0 唯一的 <code>ActionExecutor</code> 串行拿锁，并发直报 <code>BUSY</code>；多步操作全程检查 <code>AbortSignal</code> 且绝不提前释放仍在收尾中的原生操作租约；执行前通过 <code>FileAgentStore</code> 写前落盘（WAL），中断重启后强制先只读观测再 <code>reconcile</code>，绝不盲目重放副作用；<code>!停</code> / <code>!暂停</code> / <code>!人设</code> 走旁路绕过动作锁瞬时响应。</li>
+    <li><strong>三大 L0 确定性专用引擎</strong>：（a）<em>安全寻路引擎</em>（<code>src/navigation/</code>）：六重防岩浆、1.21.1 跳顶零延迟搭柱、沙漠落沙阶梯清障、绕过 pathfinder <code>useOne</code> 死锁并读取开放门页 <code>0.1875</code> 厚度 AABB 先侧移进净空中心再出门；（b）<em>1.21.1 精确冷却战斗引擎</em>（<code>src/combat/</code>）：自动穿甲举盾、按武器攻速冷却挥刀、苦力怕拉距防爆与防横扫误伤，退出必降盾清键；（c）<em>多源蓝图建筑引擎</em>（<code>src/building/</code>）：解析 <code>.nbt/.schem/.litematic</code> 及参数化模板生成，支持双联箱自动补料、失败站位黑名单（<code>avoidStands</code>）断点续建与程序完工验收。</li>
+    <li><strong>0-LLM 五级事件驱动生存反射弧（RQ4）</strong>：借鉴 Brooks 包容架构，监听 <code>entityHurt</code>/<code>entitySpawn</code>/<code>health</code> 实现 P0 溺水上浮与着火寻水灭火、P1 基于真实 <code>shapes</code> 严格判定完整 1×1×1 实体的窒息急挖（0 误拆门梯）、P2 ≤8 HP 切图腾/急吃金苹果与避 Boss/苦力怕/群怪、P3 举盾防箭与武装自卫/护主反击、P4 战后回血穿甲；30 秒滑动窗口连触 3 次自动升级 <code>SurvivalAlert</code> 通知 L3 换区避险。</li>
+    <li><strong>活人感视线与 MC 礼仪（<code>CompanionPresence</code>）</strong>：<code>Navigator.attachNaturalGaze</code> 将 pathfinder 默认盯地板（pitch≈−0.9）修正为自然平视（pitch=0.00），叠加靠近眼神追随、到达连蹲 2 次礼仪及 2.5 秒玩家连蹲对暗号回蹲，新任务到来 &lt;1 ms 让权。</li>
+  </ul>
+
+  <!-- SECTION 5 -->
+  <h1><span class="sec-num">5</span>实验评测与原版 1.21.1 实机验证</h1>
+  <p class="no-indent">本文严守<strong>“模拟测试 ≠ 真实服务器验证”</strong>的学术纪律，全部实验均明确标注运行载体与模型类型。实机测试运行于本机原版 <strong>Minecraft Java 1.21.1</strong> 官方服务端（Node.js 24 / Mineflayer 4.39 / <code>deepseek-chat</code>），配套本地只读诊断台（<code>:4318</code>）与 JSONL 事件账本留存原始证据。</p>
+
+  <!-- WIDE FIGURE 3 -->
+  <div class="fig-wide">
+    <img src="figures/fig3_eval_overview.png" alt="Live Evaluation and Playtest Overview">
+    <div class="caption"><strong>图 3：</strong>原版 Minecraft Java 1.21.1 分层实机评测结果。（a）七大原版 1.21.1 实机验证套件均达 100% 通过；（b）三轮 68 轮独立大模型扮演真实玩家对抗压测（总花费 ¥7.37，占预算 24.6%）及真服专项中暴露的典型真实世界故障归零复测。</div>
+  </div>
+
+  <h2><span class="sec-num">5.1</span>系统演进规模与全量分层验证</h2>
+  <p class="no-indent">表 3 汇总了 SIM 从中期基线经 V2 至答辩后 V3 认知版的量化演进。当前代码库涵盖 <strong>84 个 TypeScript 模块（29,604 行）</strong>与 <strong>52 个测试套件（18,439 行）</strong>，全量自动化模拟单测 <strong>597/597 全部通过（0 失败）</strong>。如图 3(a) 所示，在真实原版 1.21.1 服务器上完成了七大实机验收：<strong>287/287</strong> 五阶段底层探针（覆盖 48 动作 / 47 模型操作 / 16 查询 / 调度 / 反射，0 失败、0 协议告警）、<strong>14/14</strong> DeepSeek 基础回归、<strong>4/4</strong> 蓝图建筑（含 84 格木屋双联箱自动补料断点续建）、<strong>4/4</strong> 深层石洞与 3 层沙漠落沙脱困（13–28 s）、<strong>5/5</strong> 100 ms 生存监控下过门/栅栏门/梯子/活板门 0 误拆、<strong>7/7</strong> 活人感与人设/对暗号 E2E（平视 <code>avgPitch=0.000</code>、回蹲 2/2）以及雪地水边种麦 E2E（37 s 实机清雪犁出 7 格耕地并种下 7 格小麦）。</p>
+
+  <div class="tbl-wrap">
+    <table class="acl">
+      <thead>
+        <tr><th>量化指标</th><th class="c">中期基线</th><th class="c">V2 (12-24)</th><th class="c">V3 (12-26)</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>TS 源码规模</td><td class="c">基础底座</td><td class="c">78 / 25,957</td><td class="c"><strong>84 / 29,604</strong></td></tr>
+        <tr><td>模拟单测 PASS</td><td class="c">388</td><td class="c">549</td><td class="c"><strong>597 / 597</strong></td></tr>
+        <tr><td>1.21.1 底层探针</td><td class="c">239 (2警)</td><td class="c">287 (0警)</td><td class="c"><strong>287 (0警)</strong></td></tr>
+        <tr><td>技能 / 查询数</td><td class="c">3 / 14</td><td class="c">16 / 16</td><td class="c"><strong>16 / 16</strong></td></tr>
+        <tr><td>首轮输入字节</td><td class="c">—</td><td class="c">119,452 B</td><td class="c"><strong>14,908 B (-87.5%)</strong></td></tr>
+      </tbody>
+    </table>
+    <div class="caption"><strong>表 3：</strong>SIM 从中期基线至期末 V2、答辩后 V3 的核心工程与认知效率量化演进。</div>
+  </div>
+
+  <h2><span class="sec-num">5.2</span>答辩后 V3 认知五场景实机验收</h2>
+  <p class="no-indent">答辩后我们在独立隔离原版 1.21.1 测试服（端口 25566）+ 真实 <code>deepseek-chat</code> 下运行 <code>scripts/probe-v3-cognitive-live.mjs</code>，<strong>5/5 场景全部通过、0 协议告警</strong>（总耗时 1m22s，原始报告 <code>logs/v3-cognitive-live/2026-12-26T13-53-08-275Z/report.json</code>），实测结果见表 4。</p>
+
+  <div class="tbl-wrap">
+    <table class="acl">
+      <thead>
+        <tr><th style="width:29%;">V3 实机场景</th><th style="width:71%;">真实原版 1.21.1 + DeepSeek 观测结果</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>S1 认知瘦身问答</strong></td><td>1 次调用 5.16s，首轮输入 <strong>14,908 B（-87.52%）</strong>；准确报出 4 原木 2 面包，0 调试词泄露</td></tr>
+        <tr><td><strong>S2 并发社交跟随</strong></td><td>跟随中并发准确回答状态与背包；在途 <code>follow</code> <strong>0 取消/0 打断</strong>，<code>!停</code> 干净放锁</td></tr>
+        <tr><td><strong>S3 饥饿知识接地</strong></td><td>空包 <code>food 8→12</code> 采食甜浆果；<strong>0 次 <code>UNKNOWN_BLOCK</code></strong> 与 <code>hunt_animals</code> 幽灵调用</td></tr>
+        <tr><td><strong>S4 建造零盲重试</strong></td><td>6 次调用 13.60s 铺完 3×3 木板平台（<code>64→55</code>）；<strong>0 次 <code>NAV_NO_PROGRESS</code></strong></td></tr>
+        <tr><td><strong>S5 诚实合成汇报</strong></td><td>3 次调用 8.89s 合成工作台并如实汇报余量；<strong>0 虚假声称</strong>与调试词泄露</td></tr>
+      </tbody>
+    </table>
+    <div class="caption"><strong>表 4：</strong>答辩后 SIM V3（<code>sim-v3-1</code>）五场景端到端实机验证细项（5/5 PASS，0 协议告警）。</div>
+  </div>
+
+  <h2><span class="sec-num">5.3</span>三轮真实玩家对抗压测与故障闭环</h2>
+  <p class="no-indent">为暴露单元测试无法覆盖的开放联机故障，我们编写 <code>scripts/playtest-player-chat.mjs</code>，由独立 DeepSeek 模型扮演 OP4 真人玩家连续执行三轮 6 剧情弧共 <strong>68 轮对话压测</strong>，累计花费仅 <strong>¥7.37</strong>（占 30 元预算 24.6%），诊断噪音下降 65%。如图 3(b) 所示，结合真人联机共闭环 20 余项真实世界故障：通过幂等 <code>patchBotCompatibility</code> 归一化 1.21.1 新版附魔组件将附魔挖掘崩溃从 <strong>104 降至 0</strong>；消除协议 <code>PartialReadError</code>（<strong>2→0</strong>）；基于真实方块 <code>shapes</code> 根除门梯窒息反射误拆（<strong>3→0</strong>）；读取开放门页 <code>0.1875</code> 碰撞箱根除偏心挂肩卡死；并修复跟随期间忽略“到了/这里”口令与作物种子映射缺失问题。</p>
+
+  <!-- SECTION 6 -->
+  <h1><span class="sec-num">6</span>结论（Conclusion）</h1>
+  <p class="no-indent">本文设计并实现了面向开放世界 Minecraft 沙盒的“LLM 决策—程序验收”具身智能体系统 SIM，并完成了从 V2 可靠执行底座向 V3 持续认知四流架构的演进。通过阶段化上下文瘦身（-87.52%）、三档执行路由与隔离沙箱自编程、长程里程碑与因果反思拦截、中英双语 Bigram + 空间距离检索增强记忆、L1–L4 程序验收与 <code>FactLedger</code> 发言门禁、PIANO 并发社交流、<code>PERSONA.md</code> 活人感人设封装，以及 L0 单租约 WAL 对账与 0-LLM 五级生存反射，SIM 在 597 项自动化单测与多维度原版 1.21.1 实机测试中完整闭环了 RQ1–RQ4，为开放世界大模型具身智能体的工程化落地提供了可复现范本。</p>
+
+  <!-- ACL MANDATORY LIMITATIONS SECTION -->
+  <h1>局限性（Limitations）</h1>
+  <p class="no-indent">本着严格区分证据级别的学术原则，SIM 当前仍有以下边界与待推进方向：（1）<strong>统计消融评测</strong>：287 项五阶段底层探针使用真实服务器链路与确定性桩模型，而真实 DeepSeek 专项 E2E、V3 五场景及 68 轮压测虽验证了核心机制闭环，单次或小样本通过不代表大规模随机地形的统计稳定率；后续将完成 CoCraftBench（100 题）协议外壳映射并开展带置信区间的模块消融实验（开/关程序验收、策略拦截与生存反射）。（2）<strong>版本与局部接口</strong>：三种酿造槽位动作在 1.21.1 仅验证版本门安全拒绝，1.21.6 实机酿造与新载具下乘包尚未实测；<code>vehicle_control</code> 仅验证输入持续不宣称路线位移。（3）<strong>按需轻量视觉与多智能体协作</strong>：当前纯结构化符号感知（<code>scan_surroundings</code> + 3D 网格）在自由建造审美与视觉指代上存在盲区，未来拟引入按需触发的轻量多模态视觉反馈，并基于清晰的 L0 单租约边界扩展多 Bot 协作与端侧小模型降本。</p>
+
+  <!-- ACL ETHICS STATEMENT -->
+  <h1>伦理与安全声明（Ethics Statement）</h1>
+  <p class="no-indent">SIM 仅面向授权玩家与本地/自建 Minecraft 服务器（受 <code>MC_OWNERS</code> 白名单隔离），所有动态生成脚本均受静态预检、独立 Worker 线程与硬超时/动作预算约束；长期记忆严禁录入世界告示牌文本以防间接提示注入；开源仓库已通过安全扫描，严格排除登录凭证与 API 密钥。</p>
+
+  <!-- ACL REFERENCES -->
+  <h1>参考文献（References）</h1>
+  <div class="refs">
+    <p>Altera.AL, Andrew Ahn, Nic Becker, et al. 2024. Project Sid: Many-agent simulations toward AI civilization. <em>arXiv preprint arXiv:2411.00114</em>.</p>
+    <p>Rodney A. Brooks. 1986. A robust layered control system for a mobile robot. <em>IEEE Journal on Robotics and Automation</em>, 2(1):14–23.</p>
+    <p>CoCraftBench Contributors. 2025. CoCraftBench: A benchmark for multi-step crafting and collaboration in Minecraft. Reference snapshot, commit <code>be20878</code>.</p>
+    <p>Linxi Fan, Guanzhi Wang, Yunfan Jiang, et al. 2022. MineDojo: Building open-ended embodied agents with internet-scale knowledge. In <em>Advances in Neural Information Processing Systems (NeurIPS)</em>, volume 35, pages 18343–18362.</p>
+    <p>Patrick Lewis, Ethan Perez, Aleksandra Piktus, et al. 2020. Retrieval-augmented generation for knowledge-intensive NLP tasks. In <em>Advances in Neural Information Processing Systems (NeurIPS)</em>, volume 33, pages 9459–9474.</p>
+    <p>PrismarineJS. 2025. Mineflayer: Create Minecraft bots with a powerful, stable, and high-level JavaScript API. GitHub repository.</p>
+    <p>Timo Schick, Jane Dwivedi-Yu, Roberto Dessì, et al. 2023. Toolformer: Language models can teach themselves to use tools. In <em>Advances in Neural Information Processing Systems (NeurIPS)</em>, volume 36.</p>
+    <p>Noah Shinn, Federico Cassano, Ashwin Gopinath, et al. 2023. Reflexion: Language agents with verbal reinforcement learning. In <em>Advances in Neural Information Processing Systems (NeurIPS)</em>, volume 36.</p>
+    <p>Guanzhi Wang, Yuqi Xie, Yunfan Jiang, et al. 2024. Voyager: An open-ended embodied agent with large language models. <em>Transactions on Machine Learning Research (TMLR)</em>.</p>
+    <p>Xingyao Wang, Yangyi Chen, Lifan Yuan, et al. 2024. Executable code actions elicit better LLM agents (CodeAct). In <em>International Conference on Machine Learning (ICML)</em>.</p>
+    <p>Jason Wei, Xuezhi Wang, Dale Schuurmans, et al. 2022. Chain-of-thought prompting elicits reasoning in large language models. In <em>Advances in Neural Information Processing Systems (NeurIPS)</em>, volume 35, pages 24824–24837.</p>
+    <p>Isadora White, Kolby Nottingham, Ayush Maniar, et al. 2025. Collaborating action by action: A multi-agent LLM framework for embodied reasoning (Mindcraft / MineCollab). <em>arXiv preprint arXiv:2504.17950</em>.</p>
+    <p>Shunyu Yao, Jeffrey Zhao, Dian Yu, et al. 2023. ReAct: Synergizing reasoning and acting in language models. In <em>International Conference on Learning Representations (ICLR)</em>.</p>
+    <p>Xizhou Zhu, Yuntao Chen, Hao Tian, et al. 2023. Ghost in the Minecraft: Generally capable agents for open-world environments via large language models with text-based knowledge and memory (GITM). <em>arXiv preprint arXiv:2305.17144</em>.</p>
+  </div>
+
+  <!-- APPENDIX A: LIVE SYSTEM DEMONSTRATION TRACES -->
+  <h1><span class="sec-num">A</span>附录：系统实机演示交互示例</h1>
+  <p class="no-indent">为直观展示 SIM 在原版 Minecraft Java 1.21.1 + 真实 DeepSeek 下的端到端运行效果，下文摘录两段未剪辑实机交互日志（均经本地诊断台 <code>:4318</code> 与测试报告验证）。</p>
+
+  <div class="demo-box">
+    <div class="demo-hdr">示例 1：贾维斯人设（PERSONA.md）蓝图建造 + 多目标抢占与自动恢复</div>
+    <div class="turn"><span class="u">Player：</span>贾维斯，帮我找个大点的木房蓝图并建造</div>
+    <div class="turn"><span class="b">SIM (Jarvis)：</span>已找到并下载 11×6×11 的大橡木屋蓝图，接下来准备备料。这一阶段已妥善完成，先生。</div>
+    <div class="turn"><span class="u">Player：</span>你在干什么</div>
+    <div class="turn"><span class="b">SIM (Jarvis)：</span>先生，我正在为您的木屋备料——刚从旁边的箱子里取出了橡木木板、云杉木板、原木、玻璃和门，不过木板还差一些，正打算继续凑齐材料，随后就动工。</div>
+    <div class="turn"><span class="u">Player：</span>贾维斯，先过来和村民打个招呼</div>
+    <div class="turn"><span class="b">SIM (Jarvis)：</span>先生，如您所愿，手头那事我先放放，先弄这个——已暂停大木房施工，走到村民身边并打了招呼；接下来可继续大木房建造。刚才那事弄完了，我接着忙之前的。</div>
+    <div class="meta">机制体现：PERSONA.md 风格一致、GoalArbiter 插队挂起与自动恢复、0 调试码泄露。</div>
+  </div>
+
+  <div class="demo-box">
+    <div class="demo-hdr">示例 2：SIM V3（sim-v3-1）PIANO 并发只读社交流（跟随 0 打断）</div>
+    <div class="turn"><span class="u">Player：</span>跟着我走一会儿</div>
+    <div class="turn"><span class="meta">[L1 技能 follow_player_for 启动，L0 保持唯一租约与平视眼神追随]</span></div>
+    <div class="turn"><span class="u">Player：</span>你在干嘛？顺便看看背包里有什么？</div>
+    <div class="turn"><span class="b">SIM (V3 SocialStream)：</span>我正在跟着你呢。背包里有：橡木原木×2、面包×1。</div>
+    <div class="turn"><span class="meta">[实测诊断：follow_player_for 批次 0 取消、0 打断；FactLedger 校验 100% 匹配真实背包]</span></div>
+    <div class="turn"><span class="u">Player：</span>!停</div>
+    <div class="turn"><span class="b">SIM：</span>先生，如您所愿，停下了</div>
+    <div class="meta">机制体现：PIANO 快速分类零打断响应、FactLedger 中文事实接地、旁路 !停 瞬时放锁。</div>
+  </div>
+
+  <div class="demo-box">
+    <div class="demo-hdr">快速复现与一键启动说明</div>
+    <div class="turn"><strong>环境要求：</strong>Node.js ≥ 22、pnpm、原版 Minecraft Java 1.21.1 服务器。</div>
+    <div class="turn"><strong>构建与全量验证：</strong><code>pnpm install &amp;&amp; pnpm build &amp;&amp; pnpm test</code>（597/597 PASS）。</div>
+    <div class="turn"><strong>启动伙伴与诊断台：</strong>运行 <code>scripts/start-companion.ps1</code> 启动 V3 伙伴并自动开启 <code>http://127.0.0.1:4318</code> 全链路只读诊断界面；编辑根目录 <code>PERSONA.md</code> 后在游戏内发送 <code>!人设 重载</code> 即可零重启热生效。</div>
+  </div>
+
+</div>
+</body>
+</html>
