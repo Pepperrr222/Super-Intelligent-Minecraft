@@ -1,8 +1,8 @@
 @echo off
 setlocal
 set SIM_AGENT_MODE=v2
-cd /d "%~dp0"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\start-all-test.ps1" %*
+cd /d "%~dp0..\.."
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\start-all-test.ps1" %*
 set EXIT_CODE=%ERRORLEVEL%
 if not "%EXIT_CODE%"=="0" (
   echo.

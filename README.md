@@ -112,7 +112,7 @@ Super-Intelligent-Minecraft/
 ├─ PERSONA.md                      可热重载 Markdown 伙伴人设配置
 ├─ PROJECT_STATUS.md               全周期研发进度与实机验证证据账本
 ├─ AGENTS.md                       工程协作与诚实校验规范
-├─ src/                            TypeScript 核心源码（110 模块，~3.9 万行）
+├─ src/                            纯 TypeScript 核心源码（110 模块，~3.9 万行）
 │  ├─ actions.ts / executor.ts     L0 48 种动作与唯一互斥租约 ActionExecutor
 │  ├─ agent-*.ts / runtime.ts      L2/L3 单模型决策循环、上下文打包与运行时总装
 │  ├─ cognitive/                   持续认知模块（ContextProjector / FailureMemory / FactLedger / WorldModel / SocialStream / McKnowledge）
@@ -122,11 +122,14 @@ Super-Intelligent-Minecraft/
 │  ├─ companion-*.ts / survival.ts 16+ 技能、四维双语记忆、人设、活人感与 0-LLM 生存反射
 │  └─ script-sandbox.ts            Worker 隔离沙箱自我编程与技能沉淀
 ├─ mods/sim-bridge-neoforge-1.21.1/ NeoForge 1.21.1 Java 桥接模组（目录/拓扑/机器自省与配置）
-├─ test/                           自动化单元测试套件（66 文件，791/791 PASS）
-├─ scripts/                        实机探针、对抗压测与 Schema/Prompt 导出脚本
+├─ test/                           自动化单元测试套件（67 文件，791/791 PASS）
+├─ scripts/                        Schema/Prompt 导出工具、Windows 一键启动器（launchers/）与实机探针
+├─ designs/                        Minecraft 蓝图建筑模板库
+├─ examples/                       CLI、伙伴与诊断台运行入口
+├─ gui/                            本地只读诊断界面（:4318）
 ├─ docs/
 │  ├─ academic/                    ACL 演示论文 PDF & LaTeX、答辩 PPT、答辩后改进说明与开题/中期材料
 │  ├─ actions.md / *.schema.json   完整动作、技能与查询契约文档及生成 Schema
 │  └─ README.md / ROADMAP.md       完整文档索引与后续路线图
-└─ gui/                            本地只读诊断界面（:4318）
+└─ archive/legacy-python/          早期 Python 原型归档（不参与当前构建）
 ```

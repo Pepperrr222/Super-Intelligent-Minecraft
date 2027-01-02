@@ -1,12 +1,6 @@
 # 文档导航
 
-当前版本为 **sim-v2-16**。本页只负责分流：当前事实看 [PROJECT_STATUS.md](../PROJECT_STATUS.md)，未来计划看 [ROADMAP.md](ROADMAP.md)，启动与调用看 [项目 README](../README.md)。
-
-**2026-11-26 已批准 sim-v2-16 真实 DeepSeek 回归：** 本地 Minecraft 1.21.1 的 14 场景 **14/14 通过**，包括限时跟随验收、40 格已加载坐标导航、歧义箱子询问和显式指定箱子存入；显式存入由背包/容器双侧回执验收并完成目标。原始证据见 [report.json](../logs/real-llm-live/2026-11-26T11-30-00-036Z/report.json) 和 [scenarios.csv](../logs/real-llm-live/2026-11-26T11-30-00-036Z/scenarios.csv)。真实模型操作 76/76、技能/调度 30/30、441 项自动测试通过。历史 sim-v2-15 的 9/12 基线仍保留；单次通过不代表稳定长任务成功率，详见 [当前进度](../PROJECT_STATUS.md) 和 [实机手册](live-test.md)。
-
-**2026-11-26 树叶挡路针对性实机：** `gather_wood` 在 7×7 橡树树冠挡住直达寻路时，改从树冠外接近并显式清理 8 块树叶，随后挖掘、拾取并使背包 `oak_log` 增加 1，结果 `ok`；原始证据见 [leaf-recovery-live.json](../logs/leaf-recovery-live.json)。通用寻路仍禁止自动挖掘，未调用真实 LLM。
-
-**2026-11-25 全量实机：** Minecraft 1.21.1 固定脚本探针 **239/239 通过、0 失败、0 跳过**，覆盖原生动作/查询 110、模型操作 76、技能/调度 30、Agent/反射 15、聚焦 8。完整原始证据在 [CSV](../logs/all-live/all-current/all-live.csv) 和 [JSONL](../logs/all-live/all-current/all-live.jsonl)。未调用真实 LLM；酿造版本门、载具位移与安全落地、协议告警等边界见 [当前进度](../PROJECT_STATUS.md)。
+本页负责仓库文档分流：当前项目与实机事实看 [PROJECT_STATUS.md](../PROJECT_STATUS.md)，后续规划看 [ROADMAP.md](ROADMAP.md)，项目总览与快速启动看 [README.md](../README.md)，课程论文与答辩交付材料在 [academic/](academic/)。
 
 ## 先看什么
 

@@ -86,7 +86,7 @@ try {
     # 2. Read companion config for target host/port/owner
     $companionCfgPath = Join-Path $projectRoot '.companion.local.json'
     if (-not (Test-Path -LiteralPath $companionCfgPath)) {
-        throw '找不到 .companion.local.json，请先运行一次 启动AI伙伴V2.cmd 完成基础配置。'
+        throw '找不到 .companion.local.json，请先运行一次 scripts\launchers\启动AI伙伴.cmd 完成基础配置。'
     }
     $companionCfg = Get-Content -LiteralPath $companionCfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
     $serverHost = if ($companionCfg.host) { [string]$companionCfg.host } else { '127.0.0.1' }
