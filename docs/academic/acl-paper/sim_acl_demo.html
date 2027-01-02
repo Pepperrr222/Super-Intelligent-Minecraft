@@ -265,14 +265,14 @@
     <div class="paper-subtitle">SIM: An LLM Decision–Programmatic Verification Embodied Agent &amp; Neuro-Symbolic Planning System</div>
     <div class="authors">陈科旭 &nbsp;&nbsp;&nbsp; 蔡廷烨 &nbsp;&nbsp;&nbsp; 王德文</div>
     <div class="affiliation">自然语言处理（NLP）课程系统演示论文（System Demonstration Paper）</div>
-    <div class="repo-url">GitHub: https://github.com/Pepperrr222/Super-Intelligent-Minecraft &nbsp;(Branch: feat/sim-v5.2-mekanism)</div>
+    <div class="repo-url">GitHub: https://github.com/Pepperrr222/Super-Intelligent-Minecraft</div>
   </div>
 
   <!-- ACL ABSTRACT -->
   <div class="abstract-box">
     <div class="abstract-title">摘要 / Abstract</div>
-    <p>将大语言模型（LLM）部署于 Minecraft 等 20 TPS 连续演化的开放世界沙盒时，现有具身智能体普遍受困于<strong>幻觉完成</strong>、<strong>并发控制冲突</strong>、<strong>上下文过载与盲目重试</strong>、<strong>安全与实时社交割裂</strong>，以及<strong>复杂工业产线中纯语言规划缺乏数学最优性保障</strong>等瓶颈。本文介绍开源具身伙伴系统 <strong>SIM（Super-Intelligent-Minecraft）</strong> 及其配套通用神经符号工业规划器 <strong><code>mc-industrial-planner</code> v2.0</strong>，阐述从 V2 可靠执行底座（<code>sim-v2-37</code>）到答辩后 V3 持续认知四流、V4 开放模组语义桥接、V5 在世主动伙伴及 V6 神经符号工业自动化的完整演进。围绕 NLP 与大模型智能体核心技术，SIM 实现了：（1）<strong>阶段化上下文投影</strong>，将首轮总输入从 119.5 KB 压缩至 14.9 KB（<strong>降幅 87.52%</strong>）；（2）<strong>三档工具路由</strong>（48 原子动作 / 16+ 有界技能 / Worker 隔离沙箱 CodeAct）与 <strong>NeoForge <code>SIM-Bridge</code> 开放模组语义接地</strong>；（3）<strong>长程规划、因果反思与 NL-to-MILP 神经符号规划</strong>（置顶小本本、<code>FailureMemory</code>/<code>StrategyGuard</code>、中文口语消歧编译至 HiGHS MILP 帕累托与自举求解器）；（4）<strong>中英双语 Unigram+Bigram 与 3D 空间加权四维记忆</strong>；（5）<strong>L1–L4 四级证据、16 类程序 <code>checks</code> 与 <code>FactLedger</code> 发言门禁</strong>；（6）<strong>PIANO 并发社交流、V5 主动在世生活流与 <code>PERSONA.md</code> 热重载人设</strong>。严守“模拟 ≠ 实机”口径，系统累计 110 个 TS 模块（38,758 行）、2,989 行 Python 规划器与 Java 桥接模组，通过 <strong>778+64 = 842 项自动化单测</strong>，并在原版与 NeoForge 1.21.1 真服上完成 287/287 五阶段探针、V3 5/5、农夫乐事 6/6、V5.1 主服回归及 Mekanism V6.0–V6.5“先规划再全自动建线实产”全链路实机验证。</p>
-    <p style="margin-top:3.5pt;"><em><strong>Abstract:</strong> We present <strong>SIM</strong> and its companion neuro-symbolic planner <strong>mc-industrial-planner v2.0</strong>, an open-source "LLM Decision–Programmatic Verification" embodied agent system for vanilla and modded Minecraft 1.21.1. Spanning staged context compression (-87.52% input bytes), three-tier tool/CodeAct routing, bilingual character-bigram spatial memory, causal reflection, programmatic/FactLedger hallucination gates, PIANO concurrent &amp; proactive dialogue, and NL-to-MILP industrial optimization with Pareto/bootstrap solving, the system passes 842 unit tests (778 SIM + 64 planner) and extensive live Vanilla/NeoForge 1.21.1 evaluations.</em></p>
+    <p>将大语言模型（LLM）部署于 Minecraft 等 20 TPS 连续演化的开放世界沙盒时，现有具身智能体普遍受困于<strong>幻觉完成</strong>、<strong>并发控制冲突</strong>、<strong>上下文过载与盲目重试</strong>、<strong>安全与实时社交割裂</strong>，以及<strong>复杂工业产线中纯语言规划缺乏数学最优性保障</strong>等瓶颈。本文介绍开源具身伙伴系统 <strong>SIM（Super-Intelligent-Minecraft）</strong> 及其配套通用神经符号工业规划器 <strong><code>mc-industrial-planner</code></strong>，系统阐述其可靠执行底座、持续认知四流、开放模组语义桥接、主动在世交互及神经符号工业自动化架构。围绕 NLP 与大模型智能体核心技术，SIM 实现了：（1）<strong>阶段化上下文投影</strong>，将首轮总输入从 119.5 KB 压缩至 14.9 KB（<strong>降幅 87.52%</strong>）；（2）<strong>三档工具路由</strong>（48 原子动作 / 16+ 有界技能 / Worker 隔离沙箱 CodeAct）与 <strong>NeoForge <code>SIM-Bridge</code> 开放模组语义接地</strong>；（3）<strong>长程规划、因果反思与 NL-to-MILP 神经符号规划</strong>（置顶小本本、<code>FailureMemory</code>/<code>StrategyGuard</code>、中文口语消歧编译至 HiGHS MILP 帕累托与自举求解器）；（4）<strong>中英双语 Unigram+Bigram 与 3D 空间加权四维记忆</strong>；（5）<strong>L1–L4 四级证据、16 类程序 <code>checks</code> 与 <code>FactLedger</code> 发言门禁</strong>；（6）<strong>PIANO 并发社交流、主动在世生活流与 <code>PERSONA.md</code> 热重载人设</strong>。严守“模拟 ≠ 实机”口径，系统累计 110 个 TS 模块（38,758 行）、独立 Python 规划器与 Java 桥接模组，通过 <strong>791+95 = 886 项自动化单测</strong>，并在原版与 NeoForge 1.21.1 真服上完成 287/287 五阶段探针、持续认知 5/5、农夫乐事 6/6、主服可靠性回归及 Mekanism“先规划再全自动建线实产”全链路实机验证。</p>
+    <p style="margin-top:3.5pt;"><em><strong>Abstract:</strong> We present <strong>SIM</strong> and its companion neuro-symbolic planner <strong>mc-industrial-planner</strong>, an open-source "LLM Decision–Programmatic Verification" embodied agent system for vanilla and modded Minecraft 1.21.1. Spanning staged context compression (-87.52% input bytes), three-tier tool/CodeAct routing, bilingual character-bigram spatial memory, causal reflection, programmatic/FactLedger hallucination gates, PIANO concurrent &amp; proactive dialogue, and NL-to-MILP industrial optimization with Pareto/bootstrap solving, the system passes 886 unit tests (791 SIM + 95 planner) and extensive live Vanilla/NeoForge 1.21.1 evaluations.</em></p>
     <div class="keywords"><strong>关键词：</strong>大模型智能体；规划与工具调用；上下文压缩；检索增强记忆；神经符号 MILP；幻觉抑制；并发对话</div>
   </div>
 
@@ -286,7 +286,7 @@
     <li><strong>RQ3（认知过载与长程/工业规划失真）</strong>：逐动作调 LLM 延迟高、成本贵，堆砌庞大 Schema 又会挤占工作记忆诱发盲重试；在大型工业产线中，纯 LLM 推理难以保障物料守恒、能量平衡与耗材最优；</li>
     <li><strong>RQ4（即时安全与实时共玩割裂）</strong>：遇岩浆、落沙窒息或强敌无法等待模型思考；且主循环在干活时收到一句闲聊便粗暴取消在途任务，缺乏真实伙伴的在世陪伴感。</li>
   </ul>
-  <p>围绕上述问题，本文确立三条第一性原理：<strong>（1）LLM 是会幻觉的慢速顾问，绝非电机控制器；（2）任务完成由程序重测证据验收，绝不由模型自夸；（3）一切有界、可取消、可对账，且严格区分模拟测试与真实服务器验证</strong>。基于此我们实现了 <strong>SIM</strong>（110 个 TypeScript 模块、38,758 行源码 + NeoForge 1.21.1 Java 桥接模组）与独立神经符号工业规划器 <strong><code>mc-industrial-planner</code> v2.0</strong>（2,989 行 Python），并在答辩后（12-26 至 12-31）完成了从 V3 认知升级至 V6.5 工业规划自动化的四代迭代（详录于独立《答辩后改进说明》）。</p>
+  <p>围绕上述问题，本文确立三条第一性原理：<strong>（1）LLM 是会幻觉的慢速顾问，绝非电机控制器；（2）任务完成由程序重测证据验收，绝不由模型自夸；（3）一切有界、可取消、可对账，且严格区分模拟测试与真实服务器验证</strong>。基于此我们实现了 <strong>SIM</strong>（110 个 TypeScript 模块、38,758 行源码 + NeoForge 1.21.1 Java 桥接模组）与独立神经符号工业规划器 <strong><code>mc-industrial-planner</code></strong>，并在答辩后完成了持续认知瘦身、开放模组桥接、主动在世交互与神经符号工业规划等关键拓展（详录于独立《答辩后改进说明》）。</p>
 
   <!-- SECTION 2 -->
   <h1><span class="sec-num">2</span>相关工作与系统定位</h1>
@@ -313,7 +313,7 @@
         <tr><td>Mindcraft (2025)</td><td>Mineflayer + <code>!</code> 技能 + 动态代码</td><td>△ 依赖技能回报</td><td>✕ 无 WAL 对账</td><td>△ 局部保护</td><td>△ 耦合主循环</td></tr>
         <tr><td>ReAct / Reflexion</td><td>推理-行动-语言反思闭环</td><td>✕ 依赖模型自判</td><td>✕ 框架无关</td><td>✕ 无</td><td>✕ 通用文本范式</td></tr>
         <tr><td>Brooks (1986)</td><td>分层包容确定性反射控制</td><td>— 机器人控制</td><td>✓ 层级仲裁</td><td>✓ 确定性反射</td><td>— 非语言系统</td></tr>
-        <tr class="highlight"><td>SIM（V2→V6.5）</td><td>快慢四层 + 认知四流 + 模组桥接 + MILP</td><td>✓ L1–L4 + 16 checks + 守恒 + FactLedger</td><td>✓ 单锁 + WAL + reconcile</td><td>✓ 五级事件驱动反射弧</td><td>✓ PIANO/V5 主动流 + NL-to-MILP</td></tr>
+        <tr class="highlight"><td>SIM（本文）</td><td>快慢四层 + 认知四流 + 模组桥接 + MILP</td><td>✓ L1–L4 + 16 checks + 守恒 + FactLedger</td><td>✓ 单锁 + WAL + reconcile</td><td>✓ 五级事件驱动反射弧</td><td>✓ PIANO/主动流 + NL-to-MILP</td></tr>
       </tbody>
     </table>
     <div class="caption"><strong>表 1：</strong>SIM 与代表性开放世界智能体及经典推理/控制范式的核心能力对比。</div>
@@ -322,22 +322,22 @@
   <!-- WIDE FIGURE 1 -->
   <div class="fig-wide">
     <img src="figures/fig1_architecture.png" alt="SIM Architecture">
-    <div class="caption"><strong>图 1：</strong>SIM 系统总体架构（“持续认知四流 + 独占身体”）。顶层通过 PIANO 快速意图路由器实现非打断并发社交流与自然人设出口；中层由 <code>ContextProjector</code>（-87.52% 输入瘦身）、L3 唯一决策大脑与 L2 编排/反思/验收层组成；底层通过 L1 三档执行路由汇聚至 L0 唯一 <code>ActionExecutor</code> 互斥租约、三大确定性引擎与 0-LLM 生存反射弧；V4–V6 进一步横向耦合 <code>SIM-Bridge</code> 模组注水、V5 主动生活流与独立 <code>mc-industrial-planner</code> v2.0 神经符号规划服务。</div>
+    <div class="caption"><strong>图 1：</strong>SIM 系统总体架构（“持续认知四流 + 独占身体”）。顶层通过 PIANO 快速意图路由器实现非打断并发社交流与自然人设出口；中层由 <code>ContextProjector</code>（-87.52% 输入瘦身）、L3 唯一决策大脑与 L2 编排/反思/验收层组成；底层通过 L1 三档执行路由汇聚至 L0 唯一 <code>ActionExecutor</code> 互斥租约、三大确定性引擎与 0-LLM 生存反射弧；并横向耦合 <code>SIM-Bridge</code> 模组注水、主动生活流与独立 <code>mc-industrial-planner</code> 神经符号规划服务。</div>
   </div>
 
   <div class="tbl-wrap">
     <table class="acl">
       <thead>
-        <tr><th style="width:33%;">NLP 课程核心主题</th><th style="width:67%;">SIM 与 Planner v2.0 中的具体技术落地</th></tr>
+        <tr><th style="width:33%;">NLP 课程核心主题</th><th style="width:67%;">SIM 与 Planner 中的具体技术落地</th></tr>
       </thead>
       <tbody>
         <tr><td><strong>结构化解码与工具调用</strong></td><td>Zod 强 Schema、48 动作 / 16+ 技能 / 16 查询契约、三档执行路由、CodeAct 隔离沙箱、模组技能动态挂载</td></tr>
-        <tr><td><strong>上下文工程与提示压缩</strong></td><td>64 KB 字节预算、V3 阶段化上下文投影（<strong>-87.52%</strong>）、<code>read_evidence</code> 摘要分片回读</td></tr>
+        <tr><td><strong>上下文工程与提示压缩</strong></td><td>64 KB 字节预算、阶段化上下文投影（<strong>-87.52%</strong>）、<code>read_evidence</code> 摘要分片回读</td></tr>
         <tr><td><strong>规划、思维链与语言反思</strong></td><td>长程里程碑、置顶小本本、显式 <code>thought/diagnosis/hypothesis</code>、<code>FailureMemory</code> &amp; <code>StrategyGuard</code></td></tr>
         <tr><td><strong>神经符号语义解析</strong></td><td>NL-to-MILP 中文口语编译（<code>/v1/nl-compile</code>）、歧义消解与假设显式化、优雅确定性回退</td></tr>
         <tr><td><strong>检索增强记忆与 N-gram</strong></td><td>四维双语 Unigram+Bigram + 3D 空间距离加权召回、防提示注入、<code>WorldModel</code> 与模组配方注水</td></tr>
         <tr><td><strong>幻觉抑制与事实接地</strong></td><td>L1–L4 四级证据、16 类程序 <code>checks</code>、转移守恒律、<code>FactLedger</code> 发言门禁、MC 1.21.1 知识图谱</td></tr>
-        <tr><td><strong>并发/主动对话与人设</strong></td><td>PIANO 并发社交流、V5 <code>LivingInnerState</code> 主动生活流、多模型路由、<code>PERSONA.md</code> 热重载</td></tr>
+        <tr><td><strong>并发/主动对话与人设</strong></td><td>PIANO 并发社交流、<code>LivingInnerState</code> 主动生活流、多模型路由、<code>PERSONA.md</code> 热重载</td></tr>
       </tbody>
     </table>
     <div class="caption"><strong>表 2：</strong>SIM 核心技术与 NLP 课程核心知识体系映射表。</div>
@@ -347,29 +347,29 @@
   <h1><span class="sec-num">3</span>大模型智能体核心技术</h1>
   <p class="no-indent">如图 1 所示，SIM 以 L0–L3 快慢四层为执行骨干：仅 L3 决策大脑在关键决策点调用大模型（仅输出受 Zod 校验的结构化 JSON，绝不直接写世界，且基础提示词变更须匹配 SHA-256 审批哈希），L2 编排层、L1 技能/沙箱层与 L0 身体/反射层全程确定性运行。下文重点阐述七大 NLP 与大模型智能体核心机制。</p>
 
-  <h2><span class="sec-num">3.1</span>上下文工程与 V3 阶段化认知瘦身</h2>
-  <p class="no-indent">V2 首先实现了基于真实 UTF-8 字节预算（64 KB）的上下文打包器，保护玩家原话、验收 <code>checks</code>、置顶小本本与人设永不被静默截断，并在 12 KB 封顶前先压缩冗余 <code>batch</code> 镜像。然而对 12-25 实机诊断日志的定量剖析表明，V2 每轮将 73.89 KB 完整 JSON Schema 拼入 system prompt（总计 85,248 B）并向用户上下文塞入 17.46 KB 技能与 47 项操作目录，导致首轮静态输入高达 119,452 B（极限 161 KB），压缩触发时反而先裁掉记忆与失败现场。</p>
-  <p>为此，答辩后 V3 引入 <strong><code>ContextProjector</code></strong>（<code>src/cognitive/context-projector.ts</code>）：（1）保留本地完整 Zod 校验，提示词改用 4–8 KB 紧凑契约指南替代 74 KB 内联 Schema；（2）按触发阶段动态投影——<code>player_message</code> 仅暴露路由类型与核心事实并省略 47 项底层目录，<code>goal_step</code> 仅以 &lt;900 B 分组摘要列出操作名并只对刚失败技能展开完整参数；（3）重排裁剪优先级，强制保护 <code>factLedger</code>、<code>failureDigest</code>、<code>excludedStrategies</code> 与 <code>affordances</code>。如图 2 所示，同一 1.21.1 快照下首轮总输入由 119.5 KB 降至 <strong>14.9 KB（降幅 87.52%）</strong>。</p>
+  <h2><span class="sec-num">3.1</span>上下文工程与阶段化认知瘦身</h2>
+  <p class="no-indent">系统首先实现了基于真实 UTF-8 字节预算（64 KB）的上下文打包器，保护玩家原话、验收 <code>checks</code>、置顶小本本与人设永不被静默截断，并在 12 KB 封顶前先压缩冗余 <code>batch</code> 镜像。然而对前期实机诊断日志的定量剖析表明，若每轮将 73.89 KB 完整 JSON Schema 拼入 system prompt（总计 85,248 B）并向用户上下文塞入 17.46 KB 技能与 47 项操作目录，会导致首轮静态输入高达 119,452 B（极限 161 KB），压缩触发时反而先裁掉记忆与失败现场。</p>
+  <p>为此，我们引入 <strong><code>ContextProjector</code></strong>（<code>src/cognitive/context-projector.ts</code>）：（1）保留本地完整 Zod 校验，提示词改用 4–8 KB 紧凑契约指南替代 74 KB 内联 Schema；（2）按触发阶段动态投影——<code>player_message</code> 仅暴露路由类型与核心事实并省略 47 项底层目录，<code>goal_step</code> 仅以 &lt;900 B 分组摘要列出操作名并只对刚失败技能展开完整参数；（3）重排裁剪优先级，强制保护 <code>factLedger</code>、<code>failureDigest</code>、<code>excludedStrategies</code> 与 <code>affordances</code>。如图 2 所示，同一 1.21.1 快照下首轮总输入由 119.5 KB 降至 <strong>14.9 KB（降幅 87.52%）</strong>。</p>
 
   <div class="fig-col">
     <img src="figures/fig2_context_diet.png" alt="Context Diet Comparison">
-    <div class="caption"><strong>图 2：</strong>SIM V2（<code>sim-v2-37</code>）与 V3（<code>sim-v3-1</code>）在同一 1.21.1 快照下的系统提示词与首轮总输入体积对比。</div>
+    <div class="caption"><strong>图 2：</strong>同一 1.21.1 快照下，优化前全量静态提示与优化后阶段化上下文投影的系统提示词及首轮总输入体积对比。</div>
   </div>
 
-  <h2><span class="sec-num">3.2</span>结构化工具路由与开放模组语义接地（V4）</h2>
+  <h2><span class="sec-num">3.2</span>结构化工具路由与开放模组语义接地</h2>
   <p class="no-indent">原生 Mineflayer 仅提供约 20 项底层发包 API，无 Schema、互斥锁或高阶技能。SIM 在其之上扩充了 <strong>48 种 Zod 强校验原子动作</strong>（移动视角 8、方块交互 10、合成仓储 11、交易/附魔/铁砧/酿造/钓鱼/载具 11、战斗物品 8）、<strong>16 项原版 0-LLM 有界技能</strong>与 <strong>16 种零副作用只读查询</strong>（含统一短引用 <code>ref</code>、3D 局部网格 <code>inspect_local_grid</code>、建筑连通聚类 <code>scan_surroundings</code> 与本地递归配方树 <code>crafting_options</code>）。借鉴 Toolformer 与 CodeAct，L3 决策后按复杂度走<strong>三档执行路由</strong>：Tier 1 原子动作批次（1–4 步带手持/窗口前置预检）；Tier 2 有界固定技能（内部 0 LLM、余额自动退还）；Tier 3 Worker 隔离沙箱自编程（静态查漏 <code>await</code> 与死循环，报错自动抓 3D 网格自愈，验收通过经 <code>saveAs</code> 入库复用并支持深度 ≤3 的组合调用）。</p>
-  <p>为突破原版物品局限（V4–V4.1），我们开发了零额外依赖的 WebSocket JSON-RPC 2.0 NeoForge 1.21.1 <strong><code>SIM-Bridge</code></strong> Java 模组，握手时自动向 Mineflayer 注册表注水 <strong>185 种模组物品与 132 种模组方块</strong>，配合 Mod-Ready Tag 注册表、AND/OR 任务依赖 DAG 与离线配方提取器（从 Farmer's Delight JAR 确定性提取 302 条静态配方含 28 道厨锅、72 条切菜板与 237 个官方中文译名），使大模型在零微调下精准理解模组工作站语义并按服务端握手动态挂载模组专属技能。</p>
+  <p>为突破原版物品局限，我们开发了零额外依赖的 WebSocket JSON-RPC 2.0 NeoForge 1.21.1 <strong><code>SIM-Bridge</code></strong> Java 模组，握手时自动向 Mineflayer 注册表注水 <strong>185 种模组物品与 132 种模组方块</strong>，并支持实时目录导出（<code>catalog.export</code>）与管线 BFS 拓扑扫描（<code>world_topology.export</code>）；配合 Mod-Ready Tag 注册表、AND/OR 任务依赖 DAG 与离线配方提取器（提取 Farmer's Delight 302 条静态配方与 237 个官方中文译名），使大模型在零微调下精准理解模组工作站语义并按服务端握手动态挂载模组专属技能。</p>
 
   <h2><span class="sec-num">3.3</span>长程规划、因果反思与策略防盲重试</h2>
   <p class="no-indent">面向跨阶段生存与建筑任务，L3 将目标拆解为 3–8 个带程序 <code>checks</code> 的依赖里程碑，由置顶小本本（≤24 条）锁定关键坐标不被上下文裁切，仅程序确证出现新里程碑、采集账本增长或存仓回执推进时才触发<strong>真进展自动续窗</strong>（硬上限 10 次），并在满包/低耐久时自动插入运维里程碑。</p>
-  <p>针对 V2 蓝图施工连续 7 次导航同一阻塞站位（位移为 0）的实机失效案例，V3 受 Reflexion 启发在决策契约中新增轻量显式思考字段 <code>thought</code> / <code>diagnosis</code> / <code>hypothesis</code>，并引入 <strong><code>FailureMemory</code> 与 <code>StrategyGuard</code></strong>：每次失败批次由程序自动提取紧凑 <code>FailureDigest</code>（阶段、错误码、位移、障碍与语义策略签名），并支持 <code>read_evidence</code> 摘要分片回读消灭“证据黑洞”；提交前 <code>StrategyGuard</code> 忽略 <code>maxBlocks</code>/<code>purpose</code> 等表层微调，基于语义策略签名与局部世界指纹拦截无效重复调用并注入反事实纠偏指令，配合三层进度指标区分真实推进与空转。</p>
+  <p>针对早期蓝图施工连续 7 次导航同一阻塞站位（位移为 0）的实机失效案例，系统受 Reflexion 启发在决策契约中新增轻量显式思考字段 <code>thought</code> / <code>diagnosis</code> / <code>hypothesis</code>，并引入 <strong><code>FailureMemory</code> 与 <code>StrategyGuard</code></strong>：每次失败批次由程序自动提取紧凑 <code>FailureDigest</code>（阶段、错误码、位移、障碍与语义策略签名），并支持 <code>read_evidence</code> 摘要分片回读消灭“证据黑洞”；提交前 <code>StrategyGuard</code> 忽略 <code>maxBlocks</code>/<code>purpose</code> 等表层微调，基于语义策略签名与局部世界指纹拦截无效重复调用并注入反事实纠偏指令，配合三层进度指标区分真实推进与空转。</p>
 
-  <h2><span class="sec-num">3.4</span>神经符号 NL-to-MILP 工业规划（V6 &amp; Planner v2.0）</h2>
-  <p class="no-indent">面对高阶工业模组产线（多级合成、电网储能、循环催化与耗材权衡），纯 LLM 推理极易出现算术幻觉与不可行规划。为此，答辩后我们在独立仓库实现了跨模组通用神经符号规划器 <strong><code>mc-industrial-planner</code> v2.0</strong>（Python 3.14 + SciPy HiGHS MILP + Pydantic v2，2,989 行代码，端口 <code>4325</code>），通过只读 HTTP 接口与 <code>SIM-Bridge</code> 的 <code>snapshot.export</code> 实时快照接入 SIM（<code>mek_plan_factory</code> / <code>mek_plan_tradeoff</code>）：</p>
+  <h2><span class="sec-num">3.4</span>神经符号 NL-to-MILP 工业规划与动态知识库</h2>
+  <p class="no-indent">面对高阶工业模组产线（多级合成、电网储能、循环催化与耗材权衡），纯 LLM 推理极易出现算术幻觉与不可行规划。为此，我们在独立仓库实现了跨模组通用神经符号规划器 <strong><code>mc-industrial-planner</code></strong>（Python 3.14 + SciPy HiGHS MILP + Pydantic，端口 <code>4325</code>），通过只读 HTTP 接口与 <code>SIM-Bridge</code> 的实时快照及目录接入 SIM（<code>mek_plan_factory</code> / <code>mek_plan_tradeoff</code> / <code>mod_lookup_knowledge</code>）：</p>
   <ul>
     <li><strong>NL-to-MILP 中文口语编译器（<code>POST /v1/nl-compile</code>）</strong>：仅向 LLM 传入本次口语与当前快照资源/标签/机器目录（不泄露基地坐标或密钥），编译为严格 Pydantic 校验的稳态 <code>PlanRequest</code> 或两阶段权衡 <code>TradeoffRequest</code>，显式透明输出假设 <code>assumptions</code>；遇中文歧义词（如“铁”）主动拦截返回 <code>AMBIGUOUS_TARGET</code> 与候选追问；无密钥、超时或校验失败时自动优雅回退确定性离线解析器 <code>resolver.py</code>。</li>
-    <li><strong>跨模组通用 MILP 与双模式独立校核</strong>：统一建模多物理总线（<code>FE</code> / <code>J</code> / <code>EU</code> / <code>SU</code>）、Tag 流量分配、概率副产期望守恒、电压等级硬门禁（覆盖 Mekanism、Create 机械动力与 GregTech 三大工业范式）、多方块 BOM、Tarjan 强连通分量（SCC）死锁检测与不可行最小修复建议 <code>minimal_fixes</code>；独立校核器内置 <code>tick_exact</code> 逐 tick 冷启动储能边界复核。</li>
-    <li><strong>帕累托前沿、耦合自举与基地增量扩容</strong>：V6.5 <code>two_phase</code> 联合优化建机 CapEx 与原料 OpEx，自动涌现小批量直烧（铁锭×12）向大批量 2 倍富集（铁锭×180）的<strong>路线相变</strong>；<code>bootstrap</code> <em>K</em> 阶段时间轴 MILP 自动检出双向耦合死锁（<code>BOOTSTRAP_DEADLOCK</code>）并给出 <code>add_seed</code> 修复；v2.0 <code>POST /v1/delta-plan</code> 支持基于基地已有生产图（<code>world_factory.v1</code>）扣减存量净产出、0-CapEx 复用空闲资产与多子网电网裕量抵扣，并经可视化工作台（<code>http://127.0.0.1:4325</code>）输出存量+增量叠加 Mermaid/Graphviz 流程图。</li>
+    <li><strong>跨模组通用 MILP、双模式校核与动态 <code>ModDB</code></strong>：统一建模多物理总线（<code>FE</code> / <code>J</code> / <code>EU</code> / <code>SU</code>）、Tag 流量分配、概率副产期望守恒、电压等级硬门禁（覆盖 Mekanism、Create 机械动力与 GregTech 三大工业范式）、多方块 BOM、Tarjan 强连通分量（SCC）死锁检测与不可行最小修复建议 <code>minimal_fixes</code>；独立校核器内置 <code>tick_exact</code> 逐 tick 冷启动储能边界复核；配合版本化 SQLite <code>ModDB</code> 与纯声明式 <code>ModProfile</code> 动态编译整合包配方。</li>
+    <li><strong>帕累托前沿、耦合自举与基地增量扩容</strong>：<code>two_phase</code> 联合优化建机 CapEx 与原料 OpEx，自动涌现小批量直烧（铁锭×12）向大批量 2 倍富集（铁锭×180）的<strong>路线相变</strong>；<code>bootstrap</code> <em>K</em> 阶段时间轴 MILP 自动检出双向耦合死锁（<code>BOOTSTRAP_DEADLOCK</code>）并给出 <code>add_seed</code> 修复；<code>POST /v1/delta-plan</code> 支持基于基地已有生产图扣减存量净产出、0-CapEx 复用空闲资产与多子网电网裕量抵扣，并经可视化工作台（<code>http://127.0.0.1:4325</code>）输出存量+增量叠加 Mermaid/Graphviz 流程图。</li>
   </ul>
 
   <h2><span class="sec-num">3.5</span>四维双语检索增强记忆与世界模型</h2>
@@ -380,63 +380,63 @@
     </div>
     <div class="eq-num">(1)</div>
   </div>
-  <p class="no-indent">玩家偏好严格按玩家名隔离，记忆仅作线索不冒充实时库存，且拒绝采集游戏告示牌文本以防间接提示注入。V3 同步维护持久 <code>WorldModel</code>（16×16 扇区探索/枯竭图、邻近方块变更自动失效的失败热点与玩家共同注意力）。</p>
+  <p class="no-indent">玩家偏好严格按玩家名隔离，记忆仅作线索不冒充实时库存，且拒绝采集游戏告示牌文本以防间接提示注入。系统同步维护持久 <code>WorldModel</code>（16×16 扇区探索/枯竭图、邻近方块变更自动失效的失败热点与玩家共同注意力）。</p>
 
   <h2><span class="sec-num">3.6</span>幻觉抑制：四级证据、守恒律与事实门禁</h2>
-  <p class="no-indent">SIM 从<strong>验收</strong>与<strong>生成</strong>两侧构筑防幻觉闭环：（1）<strong>L1–L4 四级证据阶梯、16 类程序 <code>checks</code> 与转移守恒律</strong>：严格区分 L1 请求发出、L2 客户端观测、L3 API 完成与 L4 任务成功，覆盖采集增量账本、双侧容器对账、蓝图完工及 V4 统一的转移守恒核验；结单严守<strong>程序 <code>false/unknown</code> 不可被模型自报 <code>met</code> 覆盖</strong>。（2）<strong>领域知识词典与 <code>FactLedger</code> 发言门禁</strong>：<code>mc-knowledge.ts</code> 内置 1.21.1 物品↔方块↔生物映射消除 <code>UNKNOWN_BLOCK</code>；<code>FactLedger</code> 汇总实时背包、增量与在途动作，经 <code>verifySpeechAgainstFacts</code> 在 <code>socialTurn</code>、<code>respond</code>、<code>finish</code> 及主动搭话出口拦截虚假跟随、放置、合成与交付声称。</p>
+  <p class="no-indent">SIM 从<strong>验收</strong>与<strong>生成</strong>两侧构筑防幻觉闭环：（1）<strong>L1–L4 四级证据阶梯、16 类程序 <code>checks</code> 与转移守恒律</strong>：严格区分 L1 请求发出、L2 客户端观测、L3 API 完成与 L4 任务成功，覆盖采集增量账本、双侧容器对账、蓝图完工及统一的转移守恒核验；结单严守<strong>程序 <code>false/unknown</code> 不可被模型自报 <code>met</code> 覆盖</strong>。（2）<strong>领域知识词典与 <code>FactLedger</code> 发言门禁</strong>：<code>mc-knowledge.ts</code> 内置 1.21.1 物品↔方块↔生物映射消除 <code>UNKNOWN_BLOCK</code>；<code>FactLedger</code> 汇总实时背包、增量与在途动作，经 <code>verifySpeechAgainstFacts</code> 在 <code>socialTurn</code>、<code>respond</code>、<code>finish</code> 及主动搭话出口拦截虚假跟随、放置、合成与交付声称。</p>
 
-  <h2><span class="sec-num">3.7</span>PIANO 并发社交、V5 主动在世流与人设封装</h2>
-  <p class="no-indent">V3 借鉴 PIANO 构建快速意图路由器与只读 <code>SocialResponder</code>，在跟随、采集或施工途中并发只读回答状态与背包（自然中文品名，失败时确定性回落），<strong>0 取消、0 打断在途动作</strong>。答辩后 V5 进一步落地<strong>去工单化“在世伙伴”</strong>：维护有界内在心智状态 <code>LivingInnerState</code>（≤400 B 投影）与 <code>LivingCompanionLoop</code>（黄昏、下雨、玩家受伤、共处协同、玩家走远、自主进食、静默漫步 7 类自然触发器，单租约 &lt;50 ms 即时让权，60 s/180–300 s 防刷屏冷却，主动发言须过 <code>FactLedger</code> 门禁），并支持主决策、轻量社交与主动搭话（<code>proactiveLlm</code>）多模型路由。表达层默认自然模式，支持根目录 <code>PERSONA.md</code> 热重载（含默认、佛系、活力、傲娇、骑士、搭子 <code>buddy</code>、<strong>贾维斯 <code>jarvis</code></strong> 预设）与记忆自适应熟稔度风格迁移。</p>
+  <h2><span class="sec-num">3.7</span>PIANO 并发社交、主动在世生活流与人设封装</h2>
+  <p class="no-indent">借鉴 PIANO 架构，系统构建了快速意图路由器与只读 <code>SocialResponder</code>，在跟随、采集或施工途中并发只读回答状态与背包（自然中文品名，失败时确定性回落），<strong>0 取消、0 打断在途动作</strong>。在此基础上进一步落地<strong>去工单化“在世伙伴”</strong>：维护有界内在心智状态 <code>LivingInnerState</code>（≤400 B 投影）与 <code>LivingCompanionLoop</code>（黄昏、下雨、玩家受伤、共处协同、玩家走远、自主进食、静默漫步 7 类自然触发器，单租约 &lt;50 ms 即时让权，60 s/180–300 s 防刷屏冷却，主动发言须过 <code>FactLedger</code> 门禁），并支持主决策、轻量社交与主动搭话（<code>proactiveLlm</code>）多模型路由。表达层默认自然模式，支持根目录 <code>PERSONA.md</code> 热重载（含默认、佛系、活力、傲娇、骑士、搭子 <code>buddy</code>、<strong>贾维斯 <code>jarvis</code></strong> 预设）与记忆自适应熟稔度风格迁移。</p>
 
   <!-- SECTION 4 -->
   <h1><span class="sec-num">4</span>具身执行底座与安全工程实践</h1>
   <p class="no-indent">上层智能体认知依托以下四项高可靠底层工程机制：</p>
   <ul>
-    <li><strong>L0 单租约互斥与 WAL 断点对账（RQ2）</strong>：全部写操作（含桥接 <code>machine.configure</code> 与 V5 主动生活流）汇聚至 L0 唯一 <code>ActionExecutor</code> 串行拿锁，并发直报 <code>BUSY</code>；多步操作全程检查 <code>AbortSignal</code> 且绝不提前放锁；提交前落盘 <code>FileAgentStore</code>，中断后先观测再 <code>reconcile</code>；<code>!停</code> / <code>!人设</code> 走旁路瞬时响应。</li>
-    <li><strong>三大专用引擎与 Mekanism 自动化施工链</strong>：安全寻路（六重防岩浆、1.21.1 零延迟搭柱、落沙清障、开放门页 <code>0.1875</code> AABB 侧移、<code>navigateWithRecovery</code> 降级恢复）、1.21.1 精确冷却战斗、多格式蓝图建筑（含 <code>avoidStands</code> 站位黑名单）、V5.1 16 步合成自补工作台与熔炉自动选燃料清旧槽，以及 Mekanism <code>mek_power_line</code>、<code>mek_logistics_line</code> 与 10 格全自动 <code>mek_alloy_factory</code> 产线施工（带服务端能源/侧面配置严格回执）。</li>
+    <li><strong>L0 单租约互斥与 WAL 断点对账（RQ2）</strong>：全部写操作（含桥接 <code>machine.configure</code> 与主动生活流）汇聚至 L0 唯一 <code>ActionExecutor</code> 串行拿锁，并发直报 <code>BUSY</code>；多步操作全程检查 <code>AbortSignal</code> 且绝不提前放锁；提交前落盘 <code>FileAgentStore</code>，中断后先观测再 <code>reconcile</code>；<code>!停</code> / <code>!人设</code> 走旁路瞬时响应。</li>
+    <li><strong>三大专用引擎与 Mekanism 自动化施工链</strong>：安全寻路（六重防岩浆、1.21.1 零延迟搭柱、落沙清障、开放门页 <code>0.1875</code> AABB 侧移、<code>navigateWithRecovery</code> 降级恢复）、1.21.1 精确冷却战斗、多格式蓝图建筑（含 <code>avoidStands</code> 站位黑名单）、16 步合成自补工作台与熔炉自动选燃料清旧槽，以及 Mekanism <code>mek_power_line</code>、<code>mek_logistics_line</code> 与 10 格全自动 <code>mek_alloy_factory</code> 产线施工（带服务端能源/侧面配置严格回执）。</li>
     <li><strong>0-LLM 五级事件驱动生存反射弧（RQ4）</strong>：监听 <code>entityHurt/Spawn/health</code> 实现溺水灭火（P0）、基于真实 <code>shapes</code> 的完整实体窒息急挖且 0 误拆门梯（P1）、图腾金苹果与避 Boss（P2）、举盾防箭与护主反击（P3）、回血穿甲（P4）；30 s 连触 3 次自动升级 <code>SurvivalAlert</code> 通知 L3 换区。</li>
     <li><strong>活人感视线与 MC 礼仪（<code>CompanionPresence</code>）</strong>：修正走路盯地板为自然平视（<code>pitch=0.00</code>），叠加眼神交流、到达连蹲 2 次与 2.5 s 玩家连蹲对暗号回蹲，新任务到来 &lt;1 ms 让权。</li>
   </ul>
 
   <!-- SECTION 5 -->
   <h1><span class="sec-num">5</span>实验评测与全链路实机验证</h1>
-  <p class="no-indent">本文严守<strong>“模拟测试 ≠ 真实服务器验证”</strong>口径，全部数据均明确标注载体（模拟 Bot / 原版 1.21.1 / NeoForge 1.21.1 模组服）与模型类型。当前 SIM 主仓累计 <strong>110 个 TypeScript 模块（38,758 行）</strong>与 66 个测试文件（25,068 行），通过 <strong>778/778</strong> 自动化单测；独立规划器 <code>mc-industrial-planner</code> v2.0（2,989 行 Python）通过 <strong>64/64</strong> 自动化单测（含 <code>tick_exact</code> 边界 <code>399 FE FAIL @ tick 179</code> vs <code>400 FE PASS</code>、Create/GregTech 基准与增量扩容回归），合计 <strong>842 项单测 100% 通过</strong>（如图 3(b)）。</p>
+  <p class="no-indent">本文严守<strong>“模拟测试 ≠ 真实服务器验证”</strong>口径，全部数据均明确标注载体（模拟 Bot / 原版 1.21.1 / NeoForge 1.21.1 模组服）与模型类型。当前 SIM 主仓累计 <strong>110 个 TypeScript 模块（38,758 行）</strong>与 66 个测试文件，通过 <strong>791/791</strong> 自动化单测；独立规划器 <code>mc-industrial-planner</code> 通过 <strong>95/95</strong> 自动化单测（含 <code>tick_exact</code> 边界 <code>399 FE FAIL @ tick 179</code> vs <code>400 FE PASS</code>、Create/GregTech 基准、增量扩容与动态 <code>ModDB</code> 回归），合计 <strong>886 项单测 100% 通过</strong>（如图 3(b)）。</p>
 
   <!-- WIDE FIGURE 3 -->
   <div class="fig-wide">
-    <img src="figures/fig3_eval_overview.png" alt="Live Evaluation and Multi-Version Growth">
-    <div class="caption"><strong>图 3：</strong>SIM 与独立工业规划器评测全景。（a）原版与 NeoForge 1.21.1 九大实机验证套件均达 100% 通过；（b）从中期基线至期末 V6.5 + Planner v2.0 的自动化测试规模演进（778 + 64 = 842 项全绿）。</div>
+    <img src="figures/fig3_eval_overview.png" alt="Live Evaluation and Test Growth">
+    <div class="caption"><strong>图 3：</strong>SIM 与独立工业规划器评测全景。（a）原版与 NeoForge 1.21.1 九大实机验证套件均达 100% 通过；（b）全开发周期自动化测试规模增长（791 + 95 = 886 项全绿）。</div>
   </div>
 
   <h2><span class="sec-num">5.1</span>原版 1.21.1 实机验收与 68 轮对抗压测</h2>
   <p class="no-indent">如图 3(a) 所示，原版 1.21.1 实机验收包括：<strong>287/287</strong> 五阶段底层探针（0 失败、0 协议告警）、<strong>14/14</strong> DeepSeek 回归、<strong>4/4</strong> 蓝图建筑（含 84 格木屋双联箱自动补料续建）、<strong>4/4</strong> 深层石洞与 3 层沙漠落沙脱困（13–28 s）、<strong>5/5</strong> 100 ms 监控下门/栅栏门/梯子/活板门 0 误拆、<strong>7/7</strong> 活人感对暗号（平视 <code>avgPitch=0.000</code>、回蹲 2/2）与雪地种麦（37 s 犁 7 格种 7 小麦）。此外，独立 DeepSeek 扮演 OP4 玩家连续开展三轮 <strong>68 轮对抗压测</strong>，总花费仅 <strong>¥7.37</strong>（占 30 元预算 24.6%），噪音降 65%，定位并归零 20 余项真实世界故障（含 1.21.1 附魔挖掘崩溃 <strong>104→0</strong>、协议 <code>PartialReadError</code> <strong>2→0</strong>、门梯误拆 <strong>3→0</strong> 与开放门页 <code>0.1875</code> 挂肩卡死）。</p>
 
-  <h2><span class="sec-num">5.2</span>答辩后 V3–V6.5 跨原版与模组服实机验证</h2>
-  <p class="no-indent">表 3 汇总了答辩后在原版及 NeoForge 1.21.1（Farmer's Delight 1.3.4 / Mekanism 10.7.20.86 / <code>SIM-Bridge</code> + <code>mc-industrial-planner</code>）真实服务器上的核心端到端实机验证结果。</p>
+  <h2><span class="sec-num">5.2</span>跨原版与模组服端到端实机验证</h2>
+  <p class="no-indent">表 3 汇总了在原版及 NeoForge 1.21.1（Farmer's Delight 1.3.4 / Mekanism 10.7.20.86 / <code>SIM-Bridge</code> + <code>mc-industrial-planner</code>）真实服务器上的核心端到端实机验证结果。</p>
 
   <div class="tbl-wrap">
     <table class="acl">
       <thead>
-        <tr><th style="width:27%;">演进阶段 / 套件</th><th style="width:73%;">真服实测结果与核心观测证据</th></tr>
+        <tr><th style="width:27%;">实机验证套件</th><th style="width:73%;">真服实测结果与核心观测证据</th></tr>
       </thead>
       <tbody>
-        <tr><td><strong>V3 认知 5 场景</strong><br>（原版 1.21.1）</td><td><strong>5/5 PASS（0 告警，1m22s）</strong>：首轮输入 <strong>14,908 B (-87.52%)</strong>；跟随并发问答 0 打断；空包饥饿采食甜浆果 0 <code>UNKNOWN_BLOCK</code>；3×3 建造 0 <code>NAV_NO_PROGRESS</code>；合成汇报 0 虚假声称</td></tr>
-        <tr><td><strong>V4.1 农夫乐事</strong><br>（NeoForge 1.21.1）</td><td><strong>6/6 PASS</strong> + 主服 27 s 烤鸡自取料→工作台合成→交付→自动结算闭环；加热厨锅番茄酱与切菜板牛肉馅全过</td></tr>
-        <tr><td><strong>V5.1 主服回归</strong><br>（主服 25565）</td><td><strong>R1–R3 全过</strong>：自动清旧炉槽烤鸡交付（20 s）；满饱食度 <code>FOOD_FULL</code> 零写自然婉拒（3 s）；空闲诊断日志 0 B 增长</td></tr>
-        <tr><td><strong>V6.0–V6.2 工业线</strong><br>（Mekanism）</td><td>绕障供电线（断路 <code>0 J→3,840 J</code>）、物流管道（32 s）及 10 格全自动灌注合金产线（真实模型 42 s 实产 3 成品入桶，RCON 独立审计全过）</td></tr>
-        <tr><td><strong>V6.4–V6.5 神经符号</strong><br>（跨服务实机）</td><td><code>snapshot.export(16)</code> 实时复用存量灌注机；80 s 中文指令自主完成“规划核验→建线→实产 3 成品”（冷启动实测 <code>5.13/min</code> vs 稳态 <code>6/min</code>）；实测 <code>铁锭×12</code> 直烧向 <code>×180</code> 2倍富集的 5 点帕累托路线相变与耦合死锁 <code>add_seed</code> 修复</td></tr>
+        <tr><td><strong>持续认知 5 场景</strong><br>（原版 1.21.1）</td><td><strong>5/5 PASS（0 告警，1m22s）</strong>：首轮输入 <strong>14,908 B (-87.52%)</strong>；跟随并发问答 0 打断；空包饥饿采食甜浆果 0 <code>UNKNOWN_BLOCK</code>；3×3 建造 0 <code>NAV_NO_PROGRESS</code>；合成汇报 0 虚假声称</td></tr>
+        <tr><td><strong>农夫乐事全链路</strong><br>（NeoForge 1.21.1）</td><td><strong>6/6 PASS</strong> + 主服 27 s 烤鸡自取料→工作台合成→交付→自动结算闭环；加热厨锅番茄酱与切菜板牛肉馅全过</td></tr>
+        <tr><td><strong>主服可靠性回归</strong><br>（主服 25565）</td><td><strong>R1–R3 全过</strong>：自动清旧炉槽烤鸡交付（20 s）；满饱食度 <code>FOOD_FULL</code> 零写自然婉拒（3 s）；空闲诊断日志 0 B 增长</td></tr>
+        <tr><td><strong>Mekanism 工业线</strong><br>（NeoForge 1.21.1）</td><td>绕障供电线（断路 <code>0 J→3,840 J</code>）、物流管道（32 s）及 10 格全自动灌注合金产线（真实模型 42 s 实产 3 成品入桶，RCON 独立审计全过）</td></tr>
+        <tr><td><strong>神经符号规划联调</strong><br>（跨服务实机）</td><td><code>snapshot.export(16)</code> 实时复用存量灌注机；80 s 中文指令自主完成“规划核验→建线→实产 3 成品”（冷启动实测 <code>5.13/min</code> vs 稳态 <code>6/min</code>）；实测 <code>铁锭×12</code> 直烧向 <code>×180</code> 2倍富集的 5 点帕累托路线相变与耦合死锁 <code>add_seed</code> 修复</td></tr>
       </tbody>
     </table>
-    <div class="caption"><strong>表 3：</strong>答辩后 V3–V6.5 跨原版与 NeoForge 1.21.1 实机端到端验证结果汇总。</div>
+    <div class="caption"><strong>表 3：</strong>跨原版与 NeoForge 1.21.1 关键端到端实机验证结果汇总。</div>
   </div>
 
   <!-- SECTION 6 -->
   <h1><span class="sec-num">6</span>结论（Conclusion）</h1>
-  <p class="no-indent">本文提出并实现了 SIM 具身智能体系统及配套通用神经符号规划器 <code>mc-industrial-planner</code> v2.0，将阶段化上下文压缩（-87.52%）、三档工具与隔离沙箱路由、双语 Bigram 空间记忆、因果策略拦截、L1–L4 程序验收与 <code>FactLedger</code> 发言门禁、PIANO 并发与 V5 主动对话，以及 NL-to-MILP 跨模组帕累托/自举规划有机集成于统一的单租约与 0-LLM 生存反射底座之上，在 842 项单测与多维度原版/模组 1.21.1 实机验证中完整闭环了 RQ1–RQ4。</p>
+  <p class="no-indent">本文提出并实现了 SIM 具身智能体系统及配套通用神经符号规划器 <code>mc-industrial-planner</code>，将阶段化上下文压缩（-87.52%）、三档工具与隔离沙箱路由、双语 Bigram 空间记忆、因果策略拦截、L1–L4 程序验收与 <code>FactLedger</code> 发言门禁、PIANO 并发与主动对话，以及 NL-to-MILP 跨模组帕累托/自举规划有机集成于统一的单租约与 0-LLM 生存反射底座之上，在 886 项单测与多维度原版/模组 1.21.1 实机验证中完整闭环了 RQ1–RQ4。</p>
 
   <!-- ACL MANDATORY LIMITATIONS -->
   <h1>局限性（Limitations）</h1>
-  <p class="no-indent">严守诚实证据边界：（1）<strong>统计消融评测</strong>：287 项五阶段底层探针使用确定性桩模型，专项 E2E 与 V3–V6.5 虽均采用真实 LLM，但小样本通过不等同于大规模开放地形统计稳定率，后续将完成 CoCraftBench（100 题）外壳映射并开展带置信区间的消融实验；（2）<strong>局部版本与复杂产线施工</strong>：3 种酿造动作在 1.21.1 仅验版本拒绝，1.21.6 酿造与新载具下乘尚未实测；多机种跨层复杂工厂自动建造蓝图及聊天自主触发 <code>mek_plan_tradeoff</code> 建线仍属后续路线图；（3）<strong>视觉与多 Bot 协同</strong>：当前纯结构化符号感知在自由建造审美与视觉指代上存在盲区，未来拟引入按需轻量多模态视觉反馈并扩展多智能体自然语言协作。</p>
+  <p class="no-indent">严守诚实证据边界：（1）<strong>统计消融评测</strong>：287 项五阶段底层探针使用确定性桩模型，专项 E2E 与模组实机虽均采用真实 LLM，但小样本通过不等同于大规模开放地形统计稳定率，后续将完成 CoCraftBench（100 题）外壳映射并开展带置信区间的消融实验；（2）<strong>局部版本与复杂产线施工</strong>：3 种酿造动作在 1.21.1 仅验版本拒绝，1.21.6 酿造与新载具下乘尚未实测；多机种跨层复杂工厂自动建造蓝图及聊天自主触发 <code>mek_plan_tradeoff</code> 建线仍属后续路线图；（3）<strong>视觉与多 Bot 协同</strong>：当前纯结构化符号感知在自由建造审美与视觉指代上存在盲区，未来拟引入按需轻量多模态视觉反馈并扩展多智能体自然语言协作。</p>
 
   <!-- ACL ETHICS STATEMENT -->
   <h1>伦理与安全声明（Ethics Statement）</h1>
@@ -463,7 +463,7 @@
 
   <!-- APPENDIX A -->
   <h1><span class="sec-num">A</span>附录：系统实机演示交互示例</h1>
-  <p class="no-indent">以下摘录三段真实 1.21.1 服务器与真实大模型下的端到端运行记录，直观展示人设交互、V3 并发社交与 V6 神经符号工业自动化。</p>
+  <p class="no-indent">以下摘录三段真实 1.21.1 服务器与真实大模型下的端到端运行记录，直观展示人设交互、并发社交与神经符号工业自动化。</p>
 
   <div class="demo-box">
     <div class="demo-hdr">示例 1：贾维斯人设（PERSONA.md）蓝图建造 + 多目标抢占与自动恢复</div>
@@ -473,17 +473,17 @@
   </div>
 
   <div class="demo-box">
-    <div class="demo-hdr">示例 2：SIM V3（sim-v3-1）PIANO 并发只读社交流（跟随 0 打断）</div>
+    <div class="demo-hdr">示例 2：PIANO 并发只读社交流（跟随途中 0 打断问答）</div>
     <div class="turn"><span class="u">Player：</span>跟着我走一会儿 → <span class="u">跟随途中问：</span>你在干嘛？顺便看看背包里有什么？</div>
     <div class="turn"><span class="b">SIM (SocialStream)：</span>我正在跟着你呢。背包里有：橡木原木×2、面包×1。</div>
     <div class="meta">实测诊断：follow_player_for 批次 0 取消/0 打断；FactLedger 校验 100% 匹配真实背包。</div>
   </div>
 
   <div class="demo-box">
-    <div class="demo-hdr">示例 3：V6.4/V6.5 神经符号 NL→MILP 规划与全自动 Mekanism 产线闭环</div>
+    <div class="demo-hdr">示例 3：神经符号 NL→MILP 规划与全自动 Mekanism 产线闭环</div>
     <div class="turn"><span class="u">Player：</span>先用规划器核验每分钟 6 个灌注合金的方案，再帮我建全自动产线生产 3 个成品</div>
-    <div class="turn"><span class="b">SIM + Planner v2.0：</span>经 <code>SIM-Bridge</code> 导出实时资产 → <code>mek_plan_factory</code> 求解并独立校核 <code>OPTIMAL/PASS</code> → <code>mek_alloy_factory</code> 施工 10 格、配面自动弹出、投料运行 → 80 s 实产 <code>3× mekanism:alloy_infused</code> 入成品桶（RCON 审计全过）。</div>
-    <div class="meta">复现入口：SIM (<code>pnpm build &amp;&amp; pnpm test</code> 778/778) + Planner v2.0 (<code>python -m mc_planner.server</code>，工作台 <code>http://127.0.0.1:4325</code>，64/64 PASS)。</div>
+    <div class="turn"><span class="b">SIM + Planner：</span>经 <code>SIM-Bridge</code> 导出实时资产 → <code>mek_plan_factory</code> 求解并独立校核 <code>OPTIMAL/PASS</code> → <code>mek_alloy_factory</code> 施工 10 格、配面自动弹出、投料运行 → 80 s 实产 <code>3× mekanism:alloy_infused</code> 入成品桶（RCON 审计全过）。</div>
+    <div class="meta">复现入口：SIM (<code>pnpm build &amp;&amp; pnpm test</code> 791/791) + Planner (<code>python -m mc_planner.server</code>，工作台 <code>http://127.0.0.1:4325</code>，95/95 PASS)。</div>
   </div>
 
 </div>
