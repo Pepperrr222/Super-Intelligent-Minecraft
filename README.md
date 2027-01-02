@@ -6,7 +6,7 @@
 
 [![Tests](https://img.shields.io/badge/SIM%20Unit%20Tests-791%2F791%20PASS-brightgreen)](#四验证与实机评测总览)
 [![Live Probes](https://img.shields.io/badge/Vanilla%201.21.1%20Probes-287%2F287%20(0%20Warn)-blue)](#四验证与实机评测总览)
-[![Paper](https://img.shields.io/badge/Paper-ACL%20System%20Demo%20(PDF)-orange)](docs/academic/SIM-ACL系统演示论文.pdf)
+[![Paper](https://img.shields.io/badge/Paper-ACL%20System%20Demo%20(PDF)-orange)](docs/academic/paper.pdf)
 [![Minecraft](https://img.shields.io/badge/Minecraft-Java%201.21.1%20%2B%20NeoForge-success)](#五快速安装与运行)
 
 ---
@@ -15,7 +15,7 @@
 
 | 提交材料 | 仓库路径（点击直达） | 说明 |
 | :--- | :--- | :--- |
-| 📄 **ACL 系统演示论文（PDF）** | [docs/academic/SIM-ACL系统演示论文.pdf](docs/academic/SIM-ACL系统演示论文.pdf) | 统一 ACL 官方双栏格式（6 页完整版，含配图、实机数据、Limitations、参考文献与实机演示附录） |
+| 📄 **ACL 系统演示论文（PDF）** | [docs/academic/paper.pdf](docs/academic/paper.pdf) | 统一 ACL 官方双栏格式（6 页完整版，含配图、实机数据、Limitations、参考文献与实机演示附录） |
 | 📝 **ACL LaTeX 源码与配图** | [docs/academic/acl-paper/](docs/academic/acl-paper/) | Overleaf / XeLaTeX 可编译源码（`sim_acl_demo.tex`、`references.bib`、300-DPI 配图） |
 | 📊 **课堂 5 分钟答辩 PPT** | [docs/academic/SIM-NLP期末答辩-5分钟MC版-9页定稿-思路版.pptx](docs/academic/SIM-NLP期末答辩-5分钟MC版-9页定稿-思路版.pptx) | 9 页精简少字 MC 主题答辩版（配套口播稿：[5分钟逐字稿](docs/academic/SIM-NLP期末答辩-5分钟逐字稿.md)） |
 | 🔄 **答辩后改进说明** | [docs/academic/答辩后改进说明.md](docs/academic/答辩后改进说明.md) | 详述答辩后新增的上下文瘦身与持续认知、开放模组桥接、主动在世交互及神经符号工业规划升级 |
