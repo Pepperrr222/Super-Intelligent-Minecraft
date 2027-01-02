@@ -1,5 +1,25 @@
 # SIM 项目进度
 
+## 2027-01-01 · V6.6 Phase 2.5 服务端实测和部署
+
+- [隔离探针报告](logs/v66-live/1798793580877.json) 记录了 Minecraft 1.21.1、NeoForge 21.1.262 的真实目录和方块读数。服务端目录与四个 JAR 合并后有 3,073 个物品、940 个标签、5,914 条配方和 78 个机器条目。重新启动同一探针服后，目录摘要仍为 `1d3db606…d882148f`。独立存档 `sim-p25-isolated` 已保存停服。
+- 三个目标均由真实规划器返回 `OPTIMAL / PASS`，分别为精密构件 4 件（按概率期望）、氯化氢 1,000（分离水与盐水，允许储能）、牛肉炖菜 4 份。均允许丢弃副产物，只验证规划和计算复核，未实际生产收货。无储能氯化氢尝试超过 90 秒，后续为每次原生 MILP 调用设置 30 秒上限，超限返回 HTTP 408。另用两条虚构的 `thermal_lab` 配方调用真实模型，驱动通过验证，4 个核心的计划消耗铁锭、红石各 16。
+- 实测风机 60 J/t，灌注机速度升级 4、能量升级 2。水车及辊压机在同一动能网，均为 −8 RPM，水车容量 256 SU。移除水源后读数和规划器余量均为零。分别向两个快照提交各自子网，未测带载净余量。探针客户端有一条 `world_particles` 包长度告警。
+- [主服报告](logs/phase25-20270101/main.json) 记录 14 个已加载模组。桥接 JAR 已备份并更新主服和 PrismLauncher 的 `1.21.1-FD-SIM` 客户端。伙伴本地诊断 4318 HTTP 200，同一进程已连接 Minecraft 25565 和桥接 4319。规划器 4325 自动入库 1,933 个物品、3,219 条配方。另合并三个主服 JAR 后为 2,060 个物品、3,873 条配方，中文检索命中冶金灌注机。J 快照 `main-p25` 编译 2,552 个模式，801 条提示中有 726 条缺规则、62 条标签未解析、12 条总线不符和 1 条资源推断汇总。服务端目录本身的 `dataGaps` 为空。
+- 针对 JEI 的 JDK Stream 调用改用公开接口，空目录不覆盖旧文件。已验证本地接口签名与 Java 测试，尚未在游戏内执行客户端命令。本轮为接手复核，未另做独立盲审。
+- `pnpm build`、`pnpm schema`、`pnpm test`（791/791）、Gradle 离线 `protocolTest build`、规划器 `python -m unittest discover -s tests`（95/95）通过。未修改模型提示词或动作参数。SQLite 主库快速检查通过。D 盘空间紧张，独立测试库迁至 C 盘，156 个历史日志文件启用 NTFS 压缩并核对内容哈希。
+
+复测脚本 [probe-v66-live.mjs](scripts/probe-v66-live.mjs) 仅供可丢弃的超平坦服使用，会清空测试区并通过 RCON 布置夹具。使用本地游戏端口 25566、RCON 25576、桥接 4320（控制 `SIMCompanion`）、隔离规划器 4326 和独立 `MC_PLANNER_DB_PATH`。设置 `SIM_POWER_PROBE=isolated-superflat`、`SIM_PROBE_MODS` 和本地 `RCON_PASSWORD`，构建后运行 `node scripts/probe-v66-live.mjs`。可选 `--model` 仅向已配置的模型提交虚构配方。
+
+## 2026-12-31 · Phase 2.5 初版离线记录
+
+- **Java `SIM-Bridge`（[JeiDumpSupport.java](mods/sim-bridge-neoforge-1.21.1/src/main/java/org/simbridge/JeiDumpSupport.java)、[WorldTopologyExport.java](mods/sim-bridge-neoforge-1.21.1/src/main/java/org/simbridge/WorldTopologyExport.java)）**：
+  - 客户端 `/sim-dump-jei` 通过反射读取 JEI `RecipeTypes.INFORMATION` 真实 Info 页并写入 `jeiInfo` 字符串数组，`ponderText` 字段改为空数组；按客户端当前语言仅填充 `zhCn` 或 `enUs`（省略另一字段）；命令向玩家发送聊天栏成功统计/输出路径或明确的不可用/失败原因，仍与 `SimBridge` 保持 100% 反射隔离。
+  - `world_topology.export` 增加 Mekanism 发电与升级计数、Create 转速和应力读数、动力源分类及动能网络分组。当前读数语义见 [动作目录](docs/actions.md)。
+- **TypeScript（[bridge-protocol.ts](src/modding/bridge-protocol.ts)、[runtime.ts](src/runtime.ts)、[test/v66-phase2-ingestion.test.ts](test/v66-phase2-ingestion.test.ts)、[docs/actions.md](docs/actions.md)）**：
+  - `worldTopologyExportSchema` 接受可选 `generationPerTick`/`upgrades`/`rpm`/`stressCapacity`/`stressImpact`；`CompanionRuntime` 在桥接握手 `catalogExport === true` 且配置规划器时启动一次非阻塞、去重、可取消的 `catalog.export` → `POST /v1/moddb/ingest` 自动同步，暴露只读 `lastModDbSyncDigest`，失败/离线只记录结构化诊断，不抛错不阻塞；`sim-v4-0` 提示词哈希保持 `b76810fee3b540a7b44b97278e63fe38452705cf41502e8b64b2c5c0e85d0505` 不变。
+- **离线验证（尚未实机复核，未重启或部署服务）**：Gradle 离线 `protocolTest build` 通过；`pnpm build`、`pnpm schema`、`pnpm test` **790/790 全绿（0 失败、0 跳过）**；`git diff --check` 通过。
+
 ## 2026-12-31 · Phase 2（V6.6）动态数据接入层、版本化 `ModDB`、声明式 `ModProfile` 跨模组编译与实时世界拓扑图
 
 在独立规划器仓库 `D:\Projects\mc-industrial-planner` 与分支 `feat/sim-v5.2-mekanism` 上落地工业泛化路线图 **Phase 2（动态数据接入层与跨模组知识库）**（共享契约 [DESIGN_PHASE2_DATA_INGESTION.md](file:///D:/Projects/mc-industrial-planner/DESIGN_PHASE2_DATA_INGESTION.md)），并经独立盲审加固与真实双体系跨模组服务器实机验收通过：

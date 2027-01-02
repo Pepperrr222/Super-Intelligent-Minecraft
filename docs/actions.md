@@ -5,9 +5,15 @@
 SIM-Bridge 握手新增 `catalogExport: true` 与 `worldTopologyExport: true`。两个新增 RPC 均为**严格只读**（`isBridgeWrite` 返回 `false`，不产生世界写操作），参数只接受标量，且仅在服务端主线程执行：
 
 - `catalog.export`（参数：`modFilter?: string` 逗号分隔模组 ID、`maxRecipes?: int` 1–5000 默认 2000、`includeTags?: boolean` 默认 `true`）返回 `sim-catalog-export.v1`：`loadedMods`、`catalogDigest`、`items`（ID/模组/堆叠上限/物品标签）、`tags`（物品标签到成员 ID）、`recipes`（通过 `Recipe.CODEC` 编码真实有效配方，单条失败记入 `dataGaps` 不中断整体导出）、`configs`（Mekanism 配置摘要与 Create 配置尽力反射）及 `dataGaps`。
-- `world_topology.export`（参数：`radius?: int` 1–32 默认 24）返回 `sim-world-topology.v1`：在玩家附近已加载区块优先基于 NeoForge `ItemHandler` / `EnergyStorage` / `FluidHandler` Capability 与 Mekanism / Create / 原版容器、漏斗等识别节点与管道/线缆/传送带，按物品、能量、流体、动能介质执行有界只读 BFS 重建邻接与线缆连通边，并为能量子网分配 `powerGridId`（`grid-N`）；输出 `nodes`、`edges` 及截断/缺口 `dataGaps`。
+- `world_topology.export` 接受可选的 `radius`（1–32，默认 24），在玩家附近已加载区块识别容器、机器、发电机和传输方块。返回 `sim-world-topology.v1`，含节点、按介质重建的连接边和截断记录。能量子网标为 `grid-N`，Create 的动能网络标为 `kinetic-<network>`。连接边只描述连通性。
 
-客户端选项在 `FMLEnvironment.dist == Dist.CLIENT` 时注册 `/sim-dump-jei` 命令，通过纯反射访问 JEI 运行时导出 `sim-jei-dump.v1` 到 `sim-exports/jei-dump.json`（类别与催化剂、物品中英文名/提示/JEI/Ponder 字段）；Dedicated Server 不加载 JEI 客户端类，也不依赖 JEI，未安装 JEI 时命令静默跳过。
+Mekanism 节点可带升级计数 `upgrades` 和发电读数 `generationPerTick`（优先读取 `getCurrentGeneration`，不可用时读取 `getProductionRate`）。Create 可带 `rpm`、`stressImpact` 与 `stressCapacity`，动力源的 SU 容量为 `|rpm| × stressCapacity`。测得零时保留零，缺失读数时规划器才可能根据唯一模式估算。规划器每个快照使用一条能源总线，混合拓扑应按总线分别提交节点及其内部边。
+
+计算 `catalogDigest` 前递归排序配方和配置对象的键，保留数组顺序。旧版摘要可能变化，跨版本补入 JAR 或 JEI 元数据时应使用当前服务器的摘要。
+
+客户端选项在 `FMLEnvironment.dist == Dist.CLIENT` 时注册 `/sim-dump-jei` 命令，通过纯反射访问 JEI 运行时导出 `sim-jei-dump.v1` 到 `sim-exports/jei-dump.json`（类别与催化剂、物品当前语言名/提示、`jeiInfo`/`ponderText` 字符串数组；通过 `RecipeTypes.INFORMATION` 反射导出真实 JEI Info 页并按物品去重）；命令成功时在聊天栏反馈物品/分类/JEI 信息条目数与输出路径，JEI 未加载、运行时未就绪或失败时给出明确原因。Dedicated Server 不加载 JEI 或客户端类，也不依赖 JEI。
+
+当 `SIM-Bridge` 握手返回 `catalogExport: true` 且同时配置规划器时，`CompanionRuntime` 在启动完成后以非阻塞方式自动执行一次 `catalog.export({ includeTags: true, maxRecipes: 5000 })` → 规划器 `POST /v1/moddb/ingest`（按运行时实例去重、停止时经 `AbortSignal` 取消），成功记录 `lastModDbSyncDigest` 与诊断 `info` 事件，规划器离线/失败仅记录结构化诊断事件，不阻塞 Bot 启动或动作。
 
 配置 `SIM_PLANNER_URL`（或运行选项 `plannerUrl`）即挂载只读技能 `mod_lookup_knowledge`（`risk: "low"`、`idempotent: true`，不要求服务端加载 Mekanism；参数见 [mekanism-skills.schema.json](mekanism-skills.schema.json)），调用规划器 `GET /v1/moddb/search` 检索已入库 ModDB，返回结构化 `items` / `recipes` / `machines` / `entries` 与精炼中文 `summary`（含物品中英文名、配方输入产物链路、机器催化剂与 JEI/Ponder 用法提示）：
 
@@ -16,7 +22,7 @@ SIM-Bridge 握手新增 `catalogExport: true` 与 `worldTopologyExport: true`。
 | `query` | 必填，1–100 字符，中英文名、物品/配方/机器 ID、Tag、JEI/Ponder 关键词 |
 | `kind` | `"all"`（默认）、`"item"`、`"recipe"` 或 `"machine"` |
 | `limit` | 1–15，默认 6，每类返回上限 |
-| `packDigest` | 可选，指定已入库 `pack_digest`；省略时规划器使用最新入库包 |
+| `packDigest` | 可选。显式指定优先，省略时使用伙伴本次已同步的摘要。尚未同步时沿用规划器默认包 |
 
 TypeScript 侧 `ModBridgeClient` 新增 `exportCatalog` / `exportWorldTopology`，`IndustrialPlannerClient` 新增 `ingestModDb`、`searchModDb`、`ingestWorldTopology` 与 `createDeltaPlan`，供后续数据入库与增量建厂调度层复用。`sim-v4-0` 基础提示词哈希保持不变。
 

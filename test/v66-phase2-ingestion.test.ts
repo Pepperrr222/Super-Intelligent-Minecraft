@@ -7,12 +7,14 @@ import { CompanionRuntime } from '../src/runtime.js';
 import { fixture } from './fixtures.js';
 import { SkillRegistry, SkillRunner, type SkillContext } from '../src/skill-runtime.js';
 import {
+  InMemoryModBridge,
   ModBridgeClient,
   bridgeRequestSchema,
   catalogExportSchema,
   isBridgeWrite,
   worldTopologyExportSchema,
   type BridgeRequest,
+  type BridgeResponse,
   type CatalogExport,
   type ModBridgeTransport,
   type WorldTopologyExport,
@@ -99,18 +101,18 @@ const topologyFixture: WorldTopologyExport = {
 type RecordedRequest = { method: string; url: string; body: any };
 type MockResponse = { status?: number; body: unknown };
 
-async function startPlanner(handler: (url: string, body: any) => MockResponse) {
+async function startPlanner(handler: (url: string, body: any) => MockResponse | Promise<MockResponse>) {
   const requests: RecordedRequest[] = [];
   const server = http.createServer((req, res) => {
     let raw = '';
     req.on('data', chunk => { raw += chunk; });
-    req.on('end', () => {
+    req.on('end', async () => {
       let body: any;
       if (raw) {
         try { body = JSON.parse(raw); } catch { body = raw; }
       }
       requests.push({ method: req.method ?? '', url: req.url ?? '', body });
-      const response = handler(req.url ?? '', body);
+      const response = await handler(req.url ?? '', body);
       res.writeHead(response.status ?? 200, { 'content-type': 'application/json' });
       res.end(JSON.stringify(response.body));
     });
@@ -144,6 +146,38 @@ class FixtureTransport implements ModBridgeTransport {
     signal.throwIfAborted();
     this.requests.push(message);
     return { jsonrpc: '2.0', id: message.id, result: this.resultFor(message) };
+  }
+}
+
+function autoSyncBridgeTransport() {
+  const memory = new InMemoryModBridge();
+  const catalogRequests: BridgeRequest[] = [];
+  const transport: ModBridgeTransport = {
+    async request(message: BridgeRequest, signal: AbortSignal): Promise<BridgeResponse> {
+      signal.throwIfAborted();
+      if (message.method === 'bridge.handshake') {
+        const response = await memory.request(message, signal);
+        if ('error' in response) return response;
+        return {
+          ...response,
+          result: { ...(response.result as Record<string, unknown>), catalogExport: true },
+        };
+      }
+      if (message.method === 'catalog.export') {
+        catalogRequests.push(message);
+        return { jsonrpc: '2.0', id: message.id, result: structuredClone(catalogFixture) };
+      }
+      return memory.request(message, signal);
+    },
+  };
+  return { transport, catalogRequests };
+}
+
+async function waitUntil(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error('Timed out waiting for condition');
+    await new Promise(resolve => setTimeout(resolve, 10));
   }
 }
 
@@ -556,6 +590,199 @@ test('V6.6 CatalogExport 输出真实 items 数组且 schema 拒绝对象形态'
   assert.match(source, /holders\.removeIf\(holder -> !modFilter\.contains\(holder\.id\(\)\.getNamespace\(\)\)\);/);
   assert.match(source, /MAX_MOD_FILTER_LENGTH = 512/);
   assert.match(source, /MAX_MOD_FILTER_ENTRIES = 32/);
+});
+
+test('V6.6 worldTopologyExportSchema 接受实时输出、升级与 Create 动能遥测字段', () => {
+  const liveTopology: WorldTopologyExport = {
+    ...topologyFixture,
+    nodes: [
+      {
+        ...topologyFixture.nodes[0]!,
+        upgrades: { speed: 2, energy: 1, chemical: 3, filter: 1, muffling: 2 },
+      },
+      {
+        ...topologyFixture.nodes[1]!,
+        kind: 'generator',
+        powerGridId: 'kinetic-42',
+        generationPerTick: 2048,
+        rpm: 16,
+        stressCapacity: 128,
+        stressImpact: 0,
+      },
+      {
+        nodeId: 'create:mechanical_press@5,80,3',
+        kind: 'machine',
+        machineType: 'create:mechanical_press',
+        label: 'mechanical_press@(5,80,3)',
+        position: { x: 5, y: 80, z: 3 },
+        dimension: 'minecraft:overworld',
+        powerGridId: 'kinetic-42',
+        idleFraction: 0,
+        rpm: -32,
+        stressCapacity: 0,
+        stressImpact: 8,
+      },
+    ],
+    edges: [{
+      fromNode: topologyFixture.nodes[1]!.nodeId,
+      toNode: 'create:mechanical_press@5,80,3',
+      medium: 'kinetic',
+      powerGridId: 'kinetic-42',
+      viaBlocks: 2,
+    }],
+  };
+  const parsed = worldTopologyExportSchema.parse(liveTopology);
+  assert.equal(parsed.nodes[0]?.upgrades?.speed, 2);
+  assert.equal(parsed.nodes[1]?.generationPerTick, 2048);
+  assert.equal(parsed.nodes[1]?.stressCapacity, 128);
+  assert.equal(parsed.nodes[2]?.rpm, -32);
+  assert.equal(parsed.nodes[2]?.stressImpact, 8);
+  assert.equal(parsed.edges[0]?.medium, 'kinetic');
+
+  const reject = (node: Record<string, unknown>) => worldTopologyExportSchema.safeParse({
+    ...liveTopology,
+    nodes: [{ ...topologyFixture.nodes[0]!, ...node }],
+  }).success;
+  assert.equal(reject({ generationPerTick: -1 }), false);
+  assert.equal(reject({ upgrades: { speed: -1 } }), false);
+  assert.equal(reject({ upgrades: { speed: 1.5 } }), false);
+  assert.equal(reject({ rpm: Number.POSITIVE_INFINITY }), false);
+  assert.equal(reject({ stressCapacity: -1 }), false);
+  assert.equal(reject({ stressImpact: -1 }), false);
+});
+
+test('V6.6 CompanionRuntime 启动后非阻塞自动同步 ModDB 并记录 digest', async () => {
+  let releaseIngest!: () => void;
+  const ingestGate = new Promise<void>(resolve => { releaseIngest = resolve; });
+  const planner = await startPlanner(async (url, body) => {
+    if (url.startsWith('/v1/moddb/search?')) {
+      return { body: { ...searchResponse, pack_digest: new URL(url, 'http://mock').searchParams.get('pack_digest') } };
+    }
+    if (url === '/v1/moddb/ingest') {
+      assert.deepEqual(body, { catalog_export: catalogFixture });
+      await ingestGate;
+      return {
+        body: {
+          pack_digest: 'pack-auto',
+          counts: { items: 1, tags: 1, recipes: 1, machines: 1 },
+          compiled_snapshot_id: 'auto',
+          compiled_modes: 1,
+          warnings: [],
+        },
+      };
+    }
+    return { status: 404, body: { error: 'not found' } };
+  });
+  const { transport, catalogRequests } = autoSyncBridgeTransport();
+  const previousBridgeUrl = process.env.SIM_MOD_BRIDGE_URL;
+  delete process.env.SIM_MOD_BRIDGE_URL;
+  const { bot, actions } = fixture('1.21.1');
+  actions.dispose();
+  bot.whisper = () => {};
+  const runtime = new CompanionRuntime(bot, {
+    owners: ['alice'],
+    modBridge: new ModBridgeClient(transport, 2000),
+    plannerUrl: planner.url,
+    living: false,
+    agent: { approvedPromptHash: brainPromptManifest().hash },
+    llm: { complete: async () => '{}' },
+  });
+  try {
+    await runtime.ready;
+    await waitUntil(() => planner.requests.some(request => request.url === '/v1/moddb/ingest'));
+    assert.equal(runtime.lastModDbSyncDigest, undefined);
+    assert.equal(catalogRequests.length, 1);
+    assert.deepEqual(catalogRequests[0]?.params, { includeTags: true, maxRecipes: 5000 });
+    releaseIngest();
+    await waitUntil(() => runtime.lastModDbSyncDigest === 'pack-auto');
+    assert.equal(catalogRequests.length, 1);
+    const events = runtime.diagnostics.snapshot().events;
+    const synced = events.find(event => event.stage === 'runtime' && event.label === 'ModDB 自动同步完成');
+    assert.equal(synced?.state, 'info');
+    assert.deepEqual((synced?.data as { packDigest?: string; counts?: unknown } | undefined)?.counts, {
+      items: 1, tags: 1, recipes: 1, machines: 1,
+    });
+    assert.equal((synced?.data as { packDigest?: string } | undefined)?.packDigest, 'pack-auto');
+    const registry = (runtime.interaction as unknown as { options: { skills: SkillRegistry } }).options.skills;
+    for (const packDigest of [undefined, 'pack-explicit']) {
+      const result = await new SkillRunner(registry).run('mod_lookup_knowledge', { query: '灌注', packDigest }, makeContext());
+      assert.equal(result.status, 'succeeded');
+      assert.equal((result.output as { pack_digest: string }).pack_digest, packDigest ?? 'pack-auto');
+    }
+  } finally {
+    releaseIngest();
+    runtime.stop();
+    await runtime.whenStopped();
+    await planner.close();
+    if (previousBridgeUrl === undefined) delete process.env.SIM_MOD_BRIDGE_URL;
+    else process.env.SIM_MOD_BRIDGE_URL = previousBridgeUrl;
+  }
+});
+
+test('V6.6 停止运行时取消尚未完成的自动入库且不发布成功事件', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const planner = await startPlanner(async () => {
+    await gate;
+    return { body: { pack_digest: 'late', counts: {}, warnings: [] } };
+  });
+  const { transport } = autoSyncBridgeTransport();
+  const { bot, actions } = fixture('1.21.1');
+  actions.dispose();
+  bot.whisper = () => {};
+  const runtime = new CompanionRuntime(bot, {
+    owners: ['alice'], living: false, plannerUrl: planner.url,
+    modBridge: new ModBridgeClient(transport, 2000),
+    agent: { approvedPromptHash: brainPromptManifest().hash },
+    llm: { complete: async () => '{}' },
+  });
+  try {
+    await runtime.ready;
+    await waitUntil(() => planner.requests.length === 1);
+    runtime.stop();
+    await runtime.whenStopped();
+    assert.equal(runtime.lastModDbSyncDigest, undefined);
+    assert.equal(runtime.diagnostics.snapshot().events.some(event => event.label.startsWith('ModDB 自动同步')), false);
+  } finally {
+    release();
+    runtime.stop();
+    await planner.close();
+  }
+});
+
+test('V6.6 CompanionRuntime 自动同步在规划器离线时静默降级且不阻塞启动', async () => {
+  const { transport, catalogRequests } = autoSyncBridgeTransport();
+  const previousBridgeUrl = process.env.SIM_MOD_BRIDGE_URL;
+  delete process.env.SIM_MOD_BRIDGE_URL;
+  const { bot, actions } = fixture('1.21.1');
+  actions.dispose();
+  bot.whisper = () => {};
+  const runtime = new CompanionRuntime(bot, {
+    owners: ['alice'],
+    modBridge: new ModBridgeClient(transport, 2000),
+    plannerUrl: 'http://127.0.0.1:1',
+    living: false,
+    agent: { approvedPromptHash: brainPromptManifest().hash },
+    llm: { complete: async () => '{}' },
+  });
+  try {
+    await runtime.ready;
+    assert.ok(runtime.ready);
+    await waitUntil(() => runtime.diagnostics.snapshot().events.some(
+      event => event.stage === 'runtime' && event.label === 'ModDB 自动同步未完成',
+    ));
+    assert.equal(runtime.lastModDbSyncDigest, undefined);
+    assert.equal(catalogRequests.length, 1);
+    const events = runtime.diagnostics.snapshot().events;
+    const failed = events.find(event => event.stage === 'runtime' && event.label === 'ModDB 自动同步未完成');
+    assert.equal(failed?.state, 'blocked');
+    assert.equal((failed?.data as { code?: string } | undefined)?.code, 'PLANNER_UNAVAILABLE');
+  } finally {
+    runtime.stop();
+    await runtime.whenStopped();
+    if (previousBridgeUrl === undefined) delete process.env.SIM_MOD_BRIDGE_URL;
+    else process.env.SIM_MOD_BRIDGE_URL = previousBridgeUrl;
+  }
 });
 
 test('V6.6 Phase 2 数据接入后 sim-v4-0 提示词哈希保持不变', () => {

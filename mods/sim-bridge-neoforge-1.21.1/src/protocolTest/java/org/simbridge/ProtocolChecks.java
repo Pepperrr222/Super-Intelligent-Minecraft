@@ -349,6 +349,11 @@ public final class ProtocolChecks {
 
     public static void main(String[] args) throws IOException, InterruptedException {
         routing();
+        var recipe = JsonParser.parseString("[{ \"z\": [2,1], \"a\": {\"c\":2,\"b\":1} }]");
+        check(CatalogExport.sortedKeys(recipe).toString().equals("[{\"a\":{\"b\":1,\"c\":2},\"z\":[2,1]}]"));
+        boolean[] closed = {false};
+        var pages = java.util.stream.Stream.of("a", "b").filter(s -> !s.isEmpty()).onClose(() -> closed[0] = true);
+        check(JeiDumpSupport.streamValues(pages).equals(java.util.List.of("a", "b")) && closed[0]);
         connectionLimit();
         try (var server = new SimBridgeWebSocketServer(HOST, 0, RPC::reply)) {
             frames(server.port());

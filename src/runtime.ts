@@ -74,6 +74,8 @@ export class CompanionRuntime {
   readonly plannerClient?: IndustrialPlannerClient;
   readonly ready?: Promise<void>;
   private readonly shutdown = new AbortController();
+  private modDbSyncDigest?: string;
+  private modDbSyncPromise?: Promise<void>;
   readonly actions: MinecraftActions;
   readonly controller: ActionController;
   readonly scheduler: TaskScheduler;
@@ -111,7 +113,9 @@ export class CompanionRuntime {
     this.learnedSkills = options.agent?.learnedSkills ?? options.learnedSkills ?? new MemoryLearnedSkillStore();
     this.blueprintCatalog = options.blueprintCatalog ?? new BlueprintCatalog();
     const registry = createCompanionSkills(this.learnedSkills, this.blueprintCatalog);
-    registerPlannerSkills(registry, undefined, [], this.plannerClient);
+    registerPlannerSkills(registry, undefined, [], this.plannerClient, {
+      currentPackDigest: () => this.lastModDbSyncDigest,
+    });
     this.controller = new ActionController(this.actions, registry);
     this.scheduler = new TaskScheduler(this.controller, undefined, registry);
     const prefixOverride = process.env.SIM_CHAT_PREFIX_PLAYER === 'true'
@@ -414,6 +418,9 @@ export class CompanionRuntime {
       currentMekWindowId: () => typeof bot.currentWindow?.type === 'string'
         && bot.currentWindow.type.includes('metallurgic_infuser') ? bot.currentWindow.id : undefined,
     });
+    if (handshake.catalogExport === true && this.modBridge && this.plannerClient) {
+      this.modDbSyncPromise ??= this.syncModDbFromBridge();
+    }
     function syncBridgeInventory(
       item: string, expected: number, check: () => void, lease: { sleep(ms: number): Promise<void> },
       label: string, currentKnowledge: typeof knowledge,
@@ -437,6 +444,41 @@ export class CompanionRuntime {
       })();
     }
   }
+
+  private async syncModDbFromBridge(): Promise<void> {
+    const bridge = this.modBridge;
+    const planner = this.plannerClient;
+    if (!bridge || !planner) return;
+    const signal = this.shutdown.signal;
+    try {
+      signal.throwIfAborted();
+      const catalog = await bridge.exportCatalog({ includeTags: true, maxRecipes: 5000 }, signal);
+      signal.throwIfAborted();
+      const result = await planner.ingestModDb({ catalog_export: catalog }, signal);
+      if (signal.aborted) return;
+      if (!result.ok) {
+        const offline = result.error.code === 'PLANNER_UNAVAILABLE' || result.error.code === 'PLANNER_TIMEOUT';
+        this.diagnostics.emit('runtime', offline ? 'blocked' : 'error', 'ModDB 自动同步未完成', {
+          code: result.error.code,
+          message: result.error.message,
+          ...(result.error.status === undefined ? {} : { status: result.error.status }),
+        });
+        return;
+      }
+      this.modDbSyncDigest = result.data.pack_digest;
+      this.diagnostics.emit('runtime', 'info', 'ModDB 自动同步完成', {
+        packDigest: result.data.pack_digest,
+        counts: result.data.counts,
+      });
+    } catch (error) {
+      if (signal.aborted) return;
+      this.diagnostics.emit('runtime', 'error', 'ModDB 自动同步失败', {
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  get lastModDbSyncDigest(): string | undefined { return this.modDbSyncDigest; }
 
   get living(): LivingCompanionLoop { return this.livingLoop; }
 
@@ -477,5 +519,6 @@ export class CompanionRuntime {
   async whenStopped(): Promise<void> {
     await this.interaction.whenIdle();
     if (this.modBridge) await this.actions.executor.whenIdle();
+    if (this.modDbSyncPromise) await this.modDbSyncPromise;
   }
 }

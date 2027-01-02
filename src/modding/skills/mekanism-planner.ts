@@ -22,7 +22,7 @@ import { mekPlanFactoryParams, mekPlanTradeoffParams, modLookupKnowledgeParams }
 export const MEKANISM_STATIC_SNAPSHOT = 'mekanism-1.21.1';
 
 export type PlannerBridge = Partial<Pick<ModBridgeClient, 'exportSnapshot'>>;
-export type PlannerSkillOptions = { snapshotExport?: boolean };
+export type PlannerSkillOptions = { snapshotExport?: boolean; currentPackDigest?: () => string | undefined };
 
 type PlanParams = z.infer<typeof mekPlanFactoryParams>;
 type TradeoffParams = z.infer<typeof mekPlanTradeoffParams>;
@@ -733,13 +733,15 @@ async function planModLookup(
   p: LookupParams,
   ctx: SkillContext,
   planner: IndustrialPlannerClient,
+  defaultPackDigest?: string,
 ): Promise<SkillRunResult> {
   ctx.check();
+  const digest = p.packDigest ?? defaultPackDigest;
   const found = await planner.searchModDb({
     q: p.query,
     kind: p.kind,
     limit: p.limit,
-    ...(p.packDigest ? { pack_digest: p.packDigest } : {}),
+    ...(digest ? { pack_digest: digest } : {}),
   }, ctx.signal);
   ctx.check();
   if (!found.ok) return plannerFailure(found);
@@ -802,6 +804,9 @@ export function registerPlannerSkills(
   snapshotExportOrOptions: boolean | PlannerSkillOptions = {},
 ): SkillRegistry {
   if (!plannerClient) return registry;
+  const options: PlannerSkillOptions = typeof snapshotExportOrOptions === 'boolean'
+    ? { snapshotExport: snapshotExportOrOptions }
+    : snapshotExportOrOptions;
   if (!registry.get('mod_lookup_knowledge')) {
     registry.register({
       id: 'mod_lookup_knowledge',
@@ -811,13 +816,10 @@ export function registerPlannerSkills(
       risk: 'low',
       requiredCapabilities: [],
       idempotent: true,
-      run: (p, ctx) => planModLookup(p, ctx, plannerClient),
+      run: (p, ctx) => planModLookup(p, ctx, plannerClient, options.currentPackDigest?.()),
     });
   }
   if (!mods.includes('mekanism')) return registry;
-  const options: PlannerSkillOptions = typeof snapshotExportOrOptions === 'boolean'
-    ? { snapshotExport: snapshotExportOrOptions }
-    : snapshotExportOrOptions;
   if (!registry.get('mek_plan_factory')) registry.register({
     id: 'mek_plan_factory',
     description: '只读调用本地工业生产规划器：解析目标产物、产能与电网约束，必要时合并 SIM-Bridge 实时机器快照，输出机器新建/复用、功率、物流、不可行原因与最小修复及建议蓝图。',

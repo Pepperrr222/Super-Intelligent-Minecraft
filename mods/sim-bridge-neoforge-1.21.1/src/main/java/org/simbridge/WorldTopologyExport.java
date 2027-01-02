@@ -11,6 +11,8 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.capabilities.Capabilities;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -30,6 +32,14 @@ final class WorldTopologyExport {
     private static final int MAX_CONDUITS = 2048;
     private static final int MAX_EDGES = 512;
     private static final String[] MEDIA = {"energy", "item", "fluid", "kinetic"};
+    private static final Class<?> UPGRADE_TILE = lookupClass("mekanism.common.tile.interfaces.IUpgradeTile");
+    private static final Class<?> UPGRADE_ENUM = lookupClass("mekanism.api.Upgrade");
+    private static final Class<?> KINETIC_BLOCK_ENTITY =
+            lookupClass("com.simibubi.create.content.kinetics.base.KineticBlockEntity");
+    private static final String[][] MEKANISM_UPGRADES = {
+            {"SPEED", "speed"}, {"ENERGY", "energy"}, {"CHEMICAL", "chemical"},
+            {"FILTER", "filter"}, {"MUFFLING", "muffling"}
+    };
 
     private WorldTopologyExport() { }
 
@@ -48,11 +58,14 @@ final class WorldTopologyExport {
         final boolean energyCapable;
         final boolean itemCapable;
         final boolean fluidCapable;
+        final boolean kineticCapable;
         final JsonObject json;
+        final String kineticGridId;
         int grid = -1;
 
         Node(int index, BlockPos pos, String nodeId, String blockId, Kind kind,
-             boolean energyCapable, boolean itemCapable, boolean fluidCapable, JsonObject json) {
+             boolean energyCapable, boolean itemCapable, boolean fluidCapable, boolean kineticCapable,
+             JsonObject json, String kineticGridId) {
             this.index = index;
             this.pos = pos;
             this.nodeId = nodeId;
@@ -61,7 +74,9 @@ final class WorldTopologyExport {
             this.energyCapable = energyCapable;
             this.itemCapable = itemCapable;
             this.fluidCapable = fluidCapable;
+            this.kineticCapable = kineticCapable;
             this.json = json;
+            this.kineticGridId = kineticGridId;
         }
     }
 
@@ -134,6 +149,7 @@ final class WorldTopologyExport {
             truncatedEdges += stats.truncated;
             if (medium.equals("energy")) assignGrids(nodes, edges, medium);
         }
+        assignKineticGrids(nodes, edges);
         if (truncatedEdges > 0) dataGaps.add("topology_edges_truncated: " + truncatedEdges + " edges omitted at limit " + MAX_EDGES);
 
         JsonArray nodeArray = new JsonArray();
@@ -163,12 +179,21 @@ final class WorldTopologyExport {
         JsonObject energy = MachineInspect.energy(level, pos, state, entity, blockId);
         if (energy != null) energyCap = true;
         String path = path(blockId);
+        KineticTelemetry kinetic = kineticTelemetry(entity);
+        boolean kineticGenerator = kinetic != null && kinetic.generator();
         Kind kind;
-        if (isGeneratorId(blockId)) kind = Kind.GENERATOR;
+        if (kineticGenerator || isGeneratorId(blockId)) kind = Kind.GENERATOR;
+        else if (kinetic != null) kind = Kind.MACHINE;
         else if (SnapshotExport.isMachineBlock(blockId) || energyCap || isMachinePath(path)) kind = Kind.MACHINE;
         else if (itemCap || fluidCap) kind = isContainerPath(path) ? Kind.CONTAINER : Kind.MACHINE;
         else return null;
-        if (kind == Kind.GENERATOR) energyCap = true;
+        if (kind == Kind.GENERATOR && kinetic == null) energyCap = true;
+
+        Double generationPerTick = null;
+        if (kind == Kind.GENERATOR) {
+            generationPerTick = kinetic == null ? mekanismGeneration(entity) : Double.valueOf(kinetic.generatedPerTick());
+        }
+        JsonObject upgrades = mekanismUpgrades(entity);
 
         String nodeId = blockId + "@" + pos.getX() + "," + pos.getY() + "," + pos.getZ();
         JsonObject json = new JsonObject();
@@ -182,18 +207,179 @@ final class WorldTopologyExport {
         position.addProperty("z", pos.getZ());
         json.add("position", position);
         json.addProperty("dimension", dimension);
+        if (generationPerTick != null) {
+            json.addProperty("generationPerTick", generationPerTick);
+        }
+        if (kinetic != null) {
+            json.addProperty("rpm", kinetic.rpm());
+            json.addProperty("stressImpact", kinetic.stressImpact());
+            json.addProperty("stressCapacity", kinetic.stressCapacity());
+        }
+        if (upgrades != null) json.add("upgrades", upgrades);
         boolean active = Boolean.TRUE.equals(MachineInspect.active(state, entity));
         if (kind == Kind.GENERATOR) {
-            boolean producing = active
-                    || (energy != null && energy.has("stored") && energy.get("stored").getAsDouble() > 0)
-                    || path.contains("wind_generator")
-                    || path.contains("water_wheel");
+            boolean producing = generationPerTick != null ? generationPerTick > 0 : active;
             json.addProperty("idleFraction", producing ? 0.0d : 1.0d);
         } else {
             json.addProperty("idleFraction", active ? 0.0d : 1.0d);
         }
         if (energy != null) json.add("energy", energy);
-        return new Node(index, pos, nodeId, blockId, kind, energyCap, itemCap, fluidCap, json);
+        return new Node(index, pos, nodeId, blockId, kind, energyCap, itemCap, fluidCap, kinetic != null, json,
+                kinetic == null ? null : kinetic.kineticGridId());
+    }
+
+    private record KineticTelemetry(double rpm, double stressImpact, double stressCapacity,
+                                    boolean source, String kineticGridId) {
+        boolean generator() {
+            return source && Math.abs(rpm) > 0 && stressCapacity > 0;
+        }
+
+        double generatedPerTick() {
+            return generator() ? Math.abs(rpm) * stressCapacity : 0.0d;
+        }
+    }
+
+    private static Class<?> lookupClass(String name) {
+        try {
+            return Class.forName(name, false, WorldTopologyExport.class.getClassLoader());
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static KineticTelemetry kineticTelemetry(BlockEntity entity) {
+        if (entity == null || KINETIC_BLOCK_ENTITY == null || !KINETIC_BLOCK_ENTITY.isInstance(entity)) return null;
+        Double rpm = finiteNumber(invoke(entity, "getSpeed"));
+        Double stressImpact = finiteNumber(invoke(entity, "calculateStressApplied"));
+        Double stressCapacity = finiteNumber(invoke(entity, "calculateAddedStressCapacity"));
+        Object sourceRaw = invoke(entity, "isSource");
+        boolean source = sourceRaw instanceof Boolean value && value;
+        double rpmValue = rpm == null ? 0.0d : rpm;
+        double impactValue = stressImpact == null ? 0.0d : Math.max(0.0d, stressImpact);
+        double capacityValue = stressCapacity == null ? 0.0d : Math.max(0.0d, stressCapacity);
+        Long network = null;
+        Object networkRaw = readField(entity, "network");
+        if (networkRaw instanceof Number number) network = number.longValue();
+        if (network == null) {
+            Object fallback = invoke(entity, "getNetwork");
+            if (fallback instanceof Number number) network = number.longValue();
+        }
+        String gridId = network == null ? null : "kinetic-" + network;
+        return new KineticTelemetry(rpmValue, impactValue, capacityValue, source, gridId);
+    }
+
+    private static Double mekanismGeneration(BlockEntity entity) {
+        if (entity == null) return null;
+        // A measured zero must not be replaced with the machine's rated maximum.
+        for (String name : new String[]{"getCurrentGeneration", "getProductionRate"}) {
+            Double value = finiteNumber(invoke(entity, name));
+            if (value != null && value >= 0) return value;
+        }
+        return null;
+    }
+
+    private static JsonObject mekanismUpgrades(BlockEntity entity) {
+        if (entity == null || UPGRADE_TILE == null || UPGRADE_ENUM == null || !UPGRADE_TILE.isInstance(entity)) {
+            return null;
+        }
+        Object supported = invoke(entity, "supportsUpgrades");
+        if (!(supported instanceof Boolean flag) || !flag) return null;
+        Object component = invoke(entity, "getComponent");
+        if (component == null) return null;
+        JsonObject out = new JsonObject();
+        for (String[] pair : MEKANISM_UPGRADES) {
+            Object upgrade = staticField(UPGRADE_ENUM, pair[0]);
+            if (upgrade == null) continue;
+            Object raw = invoke(component, "getUpgrades", upgrade);
+            if (!(raw instanceof Number number)) continue;
+            int count = number.intValue();
+            if (count > 0) out.addProperty(pair[1], count);
+        }
+        return out.size() > 0 ? out : null;
+    }
+
+    private static Double finiteNumber(Object value) {
+        if (!(value instanceof Number number)) return null;
+        double result = number.doubleValue();
+        return Double.isFinite(result) ? result : null;
+    }
+
+    private static Object staticField(Class<?> type, String name) {
+        try {
+            Field field = type.getField(name);
+            field.setAccessible(true);
+            return field.get(null);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            return null;
+        }
+    }
+
+    private static Object readField(Object target, String name) {
+        for (Class<?> type = target.getClass(); type != null; type = type.getSuperclass()) {
+            try {
+                Field field = type.getDeclaredField(name);
+                field.setAccessible(true);
+                return field.get(target);
+            } catch (NoSuchFieldException ignored) {
+                // continue to superclass
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static Object invoke(Object target, String name, Object... args) {
+        if (target == null) return null;
+        Method method = findMethod(target.getClass(), name, args, new LinkedHashSet<>());
+        if (method == null) return null;
+        try {
+            method.setAccessible(true);
+            return method.invoke(target, args);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            return null;
+        }
+    }
+
+    private static Method findMethod(Class<?> type, String name, Object[] args, Set<Class<?>> visited) {
+        if (type == null || !visited.add(type)) return null;
+        for (Method method : type.getDeclaredMethods()) {
+            if (method.isBridge() || method.isSynthetic()) continue;
+            if (!method.getName().equals(name) || method.getParameterCount() != args.length) continue;
+            if (!compatible(method.getParameterTypes(), args)) continue;
+            return method;
+        }
+        Method found = findMethod(type.getSuperclass(), name, args, visited);
+        if (found != null) return found;
+        for (Class<?> iface : type.getInterfaces()) {
+            found = findMethod(iface, name, args, visited);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private static boolean compatible(Class<?>[] params, Object[] args) {
+        for (int i = 0; i < params.length; i++) {
+            if (args[i] == null) {
+                if (params[i].isPrimitive()) return false;
+                continue;
+            }
+            if (!box(params[i]).isInstance(args[i])) return false;
+        }
+        return true;
+    }
+
+    private static Class<?> box(Class<?> type) {
+        if (!type.isPrimitive()) return type;
+        if (type == int.class) return Integer.class;
+        if (type == long.class) return Long.class;
+        if (type == boolean.class) return Boolean.class;
+        if (type == double.class) return Double.class;
+        if (type == float.class) return Float.class;
+        if (type == short.class) return Short.class;
+        if (type == byte.class) return Byte.class;
+        if (type == char.class) return Character.class;
+        return Void.class;
     }
 
     private static boolean hasEnergy(ServerLevel level, BlockPos pos, BlockState state, BlockEntity entity) {
@@ -249,7 +435,8 @@ final class WorldTopologyExport {
             case "energy" -> node.energyCapable;
             case "item" -> node.itemCapable;
             case "fluid" -> node.fluidCapable;
-            default -> true;
+            case "kinetic" -> node.kineticCapable;
+            default -> false;
         };
     }
 
@@ -297,6 +484,8 @@ final class WorldTopologyExport {
     private static void addEdge(JsonArray edges, Set<String> edgeKeys, Node a, Node b, String medium,
                                 int viaBlocks, EdgeStats stats) {
         if (a.index == b.index) return;
+        if (medium.equals("kinetic") && a.kineticGridId != null && b.kineticGridId != null
+                && !a.kineticGridId.equals(b.kineticGridId)) return;
         Node from = a.nodeId.compareTo(b.nodeId) <= 0 ? a : b;
         Node to = from == a ? b : a;
         String key = from.nodeId + "|" + to.nodeId + "|" + medium;
@@ -342,6 +531,28 @@ final class WorldTopologyExport {
             edge.remove("gridPending");
             Node a = byId.get(edge.get("fromNode").getAsString());
             if (a != null && a.grid > 0) edge.addProperty("powerGridId", "grid-" + a.grid);
+        }
+    }
+
+    private static void assignKineticGrids(List<Node> nodes, JsonArray edges) {
+        Map<String, Node> byId = new HashMap<>();
+        boolean any = false;
+        for (Node node : nodes) {
+            byId.put(node.nodeId, node);
+            if (node.kineticGridId != null) {
+                node.json.addProperty("powerGridId", node.kineticGridId);
+                any = true;
+            }
+        }
+        if (!any) return;
+        for (var element : edges) {
+            JsonObject edge = element.getAsJsonObject();
+            if (!edge.has("medium") || !"kinetic".equals(edge.get("medium").getAsString())) continue;
+            Node a = byId.get(edge.get("fromNode").getAsString());
+            Node b = byId.get(edge.get("toNode").getAsString());
+            if (a != null && b != null && a.kineticGridId != null && a.kineticGridId.equals(b.kineticGridId)) {
+                edge.addProperty("powerGridId", a.kineticGridId);
+            }
         }
     }
 

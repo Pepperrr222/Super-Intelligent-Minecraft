@@ -150,8 +150,8 @@ final class CatalogExport {
         digestSource.append("mods:").append(loadedMods).append('\n');
         digestSource.append("items:").append(items).append('\n');
         digestSource.append("tags:").append(tags).append('\n');
-        digestSource.append("recipes:").append(recipes).append('\n');
-        digestSource.append("configs:").append(configs).append('\n');
+        digestSource.append("recipes:").append(sortedKeys(recipes)).append('\n');
+        digestSource.append("configs:").append(sortedKeys(configs)).append('\n');
 
         JsonObject result = new JsonObject();
         result.addProperty("schema", "sim-catalog-export.v1");
@@ -176,6 +176,23 @@ final class CatalogExport {
     private static String namespace(String id) {
         int colon = id.indexOf(':');
         return colon < 0 ? "minecraft" : id.substring(0, colon);
+    }
+
+    // Recipe codecs can iterate maps in a different order after a JVM restart.
+    // Arrays, especially assembly steps and shaped crafting rows, remain ordered.
+    static JsonElement sortedKeys(JsonElement value) {
+        if (value.isJsonObject()) {
+            JsonObject result = new JsonObject();
+            JsonObject source = value.getAsJsonObject();
+            source.keySet().stream().sorted().forEach(k -> result.add(k, sortedKeys(source.get(k))));
+            return result;
+        }
+        if (value.isJsonArray()) {
+            JsonArray result = new JsonArray();
+            value.getAsJsonArray().forEach(item -> result.add(sortedKeys(item)));
+            return result;
+        }
+        return value;
     }
 
     private static String sha256(String value) {

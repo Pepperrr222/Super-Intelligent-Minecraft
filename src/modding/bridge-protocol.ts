@@ -171,6 +171,11 @@ export const worldTopologyNodeSchema = z.strictObject({
   powerGridId: z.string().min(1).optional(),
   idleFraction: z.number().min(0).max(1),
   energy: topologyEnergySchema.optional(),
+  generationPerTick: z.number().finite().nonnegative().optional(),
+  upgrades: z.record(z.string(), z.int().nonnegative()).optional(),
+  rpm: z.number().finite().optional(),
+  stressCapacity: z.number().finite().nonnegative().optional(),
+  stressImpact: z.number().finite().nonnegative().optional(),
 });
 export const worldTopologyEdgeSchema = z.strictObject({
   fromNode: z.string().min(1),
